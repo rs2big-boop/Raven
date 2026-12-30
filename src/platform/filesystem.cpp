@@ -1,5 +1,7 @@
 #include "raven/platform/filesystem.hpp"
 #include <filesystem>
+#include <cstdlib>
+#include <random>
 
 #if defined(_WIN32) || defined(_WIN64)
 #include <windows.h>
@@ -71,6 +73,36 @@ std::string fs_executable_dir() {
         return {};
     }
     return fs::path(exe).parent_path().string();
+}
+
+TemporaryDirectory::TemporaryDirectory() {
+    std::error_code ec;
+    const auto base = fs::temp_directory_path(ec);
+    if (ec) return;
+#if defined(_WIN32) || defined(_WIN64)
+    std::random_device random;
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        auto candidate = base / ("raven-" + std::to_string(random()) +
+                                 "-" + std::to_string(random()));
+        if (fs::create_directory(candidate, ec)) {
+            path_ = std::move(candidate);
+            return;
+        }
+        if (ec) return;
+    }
+#else
+    auto pattern = (base / "raven-XXXXXX").string();
+    if (char* result = mkdtemp(pattern.data())) {
+        path_ = result;
+    }
+#endif
+}
+
+TemporaryDirectory::~TemporaryDirectory() {
+    if (!path_.empty()) {
+        std::error_code ec;
+        fs::remove_all(path_, ec);
+    }
 }
 
 } // namespace raven::platform

@@ -22,6 +22,7 @@
 #include "raven/packages/package_manager.hpp"
 #include "raven/platform/filesystem.hpp"
 #include "raven/platform/env.hpp"
+#include "raven/platform/process.hpp"
 
 namespace raven {
 
@@ -369,38 +370,47 @@ int main(int argc, char* argv[]) {
             }
 
             if (output_file.empty()) {
-                auto dot = input_file.find_last_of('.');
-                if (emit_c) {
-                    output_file = (dot != std::string::npos) ? input_file.substr(0, dot) + ".cpp" : (input_file + ".cpp");
-                } else {
-                    output_file = (dot != std::string::npos) ? input_file.substr(0, dot) : (input_file + (native ? "" : ".rvc"));
-                }
+                auto output = std::filesystem::path(input_file);
+                if (emit_c) output.replace_extension(".cpp");
+                else if (!native) output.replace_extension(".rvc");
+#ifdef _WIN32
+                else output.replace_extension(".exe");
+#else
+                else if (output.has_extension()) output.replace_extension();
+                else output += ".bin";
+#endif
+                output_file = output.string();
             }
 
-            std::string ravenc_bin = "ravenc";
-            std::vector<std::filesystem::path> candidates = {
-                std::filesystem::current_path() / "ravenc",
-                std::filesystem::current_path() / "build" / "ravenc",
-                std::filesystem::current_path() / "build" / "Release" / "ravenc"
-            };
-
-            std::string self_dir = raven::platform::fs_executable_dir();
+#ifdef _WIN32
+            const std::string compiler_name = "ravenc.exe";
+#else
+            const std::string compiler_name = "ravenc";
+#endif
+            std::string ravenc_bin = compiler_name;
+            std::vector<std::filesystem::path> candidates;
+            const std::string self_dir = raven::platform::fs_executable_dir();
             if (!self_dir.empty()) {
-                candidates.push_back(std::filesystem::path(self_dir) / "ravenc");
-                candidates.push_back(std::filesystem::path(self_dir) / "build" / "ravenc");
-                candidates.push_back(std::filesystem::path(self_dir) / "build" / "Release" / "ravenc");
+                candidates.push_back(std::filesystem::path(self_dir) / compiler_name);
+                candidates.push_back(std::filesystem::path(self_dir) / "build" / compiler_name);
+                candidates.push_back(std::filesystem::path(self_dir) / "build" / "Release" / compiler_name);
             }
+            candidates.push_back(std::filesystem::current_path() / compiler_name);
+            candidates.push_back(std::filesystem::current_path() / "build" / compiler_name);
+            candidates.push_back(std::filesystem::current_path() / "build" / "Release" / compiler_name);
 
             for (const auto& candidate : candidates) {
-                if (std::filesystem::exists(candidate) && !std::filesystem::is_directory(candidate)) {
+                if (std::filesystem::is_regular_file(candidate)) {
                     ravenc_bin = candidate.string();
                     break;
                 }
             }
 
-            std::string mode_flag = emit_c ? "--emit-c " : (native ? "--native " : "");
-            std::string cmd = "\"" + ravenc_bin + "\" " + mode_flag + input_file + " -o " + output_file;
-            return std::system(cmd.c_str()) == 0 ? 0 : 1;
+            std::vector<std::string> args;
+            if (emit_c) args.push_back("--emit-c");
+            else if (native) args.push_back("--native");
+            args.insert(args.end(), {input_file, "-o", output_file});
+            return raven::platform::run_process(ravenc_bin, args);
         }
 
         if (first_arg == "lsp") {

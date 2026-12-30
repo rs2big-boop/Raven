@@ -70,7 +70,7 @@ void print_usage() {
               << "Usage: ravenc [options] <input.rvn>\n\n"
               << "Options:\n"
               << "  -o <file>       Output compiled file (default: <input>.rvc or executable)\n"
-              << "  --native        Compile directly to a standalone executable with Raven's own engine (zero dependencies, no GCC)\n"
+              << "  --native        Package a standalone executable with Raven's own engine (no host C++ compiler)\n"
               << "  --c-backend     (Optional) Compile using host C++ compiler\n"
               << "  --emit-c, --cpp Emit generated C++ native source code\n"
               << "  -O, --optimize  Enable optimizations\n"
@@ -79,26 +79,30 @@ void print_usage() {
 }
 
 static std::string find_rvm_runtime() {
-    std::vector<fs::path> candidates = {
-        fs::current_path() / "rvm",
-        fs::current_path() / "build" / "rvm",
-        fs::current_path() / "build" / "Release" / "rvm",
-        fs::current_path() / "bin" / "rvm"
-    };
-
-    std::string exe_dir = raven::platform::fs_executable_dir();
+#ifdef _WIN32
+    const std::string runtime_name = "rvm.exe";
+#else
+    const std::string runtime_name = "rvm";
+#endif
+    std::vector<fs::path> candidates;
+    const std::string exe_dir = raven::platform::fs_executable_dir();
     if (!exe_dir.empty()) {
         fs::path exe_root(exe_dir);
-        candidates.push_back(exe_root / "rvm");
-        candidates.push_back(exe_root / "build" / "rvm");
-        candidates.push_back(exe_root / "build" / "Release" / "rvm");
-        candidates.push_back(exe_root / ".." / "bin" / "rvm");
+        candidates.push_back(exe_root / runtime_name);
+        candidates.push_back(exe_root / "build" / runtime_name);
+        candidates.push_back(exe_root / "build" / "Release" / runtime_name);
+        candidates.push_back(exe_root / ".." / "bin" / runtime_name);
     }
-
+    candidates.push_back(fs::current_path() / runtime_name);
+    candidates.push_back(fs::current_path() / "build" / runtime_name);
+    candidates.push_back(fs::current_path() / "build" / "Release" / runtime_name);
+    candidates.push_back(fs::current_path() / "bin" / runtime_name);
     if (const char* home = std::getenv("HOME")) {
-        candidates.push_back(fs::path(home) / ".local" / "bin" / "rvm");
+        candidates.push_back(fs::path(home) / ".local" / "bin" / runtime_name);
     }
+#ifndef _WIN32
     candidates.push_back(fs::path("/usr/local/bin/rvm"));
+#endif
 
     for (const auto& path : candidates) {
         if (fs::exists(path) && !fs::is_directory(path)) {
@@ -156,14 +160,16 @@ int main(int argc, char* argv[]) {
     }
 
     if (output_path.empty()) {
-        auto dot = input_path.find_last_of('.');
-        if (emit_c) {
-            output_path = (dot != std::string::npos) ? input_path.substr(0, dot) + ".cpp" : (input_path + ".cpp");
-        } else if (native) {
-            output_path = (dot != std::string::npos) ? input_path.substr(0, dot) : (input_path + ".bin");
-        } else {
-            output_path = (dot != std::string::npos) ? input_path.substr(0, dot) + ".rvc" : (input_path + ".rvc");
-        }
+        auto output = fs::path(input_path);
+        if (emit_c) output.replace_extension(".cpp");
+        else if (!native) output.replace_extension(".rvc");
+#ifdef _WIN32
+        else output.replace_extension(".exe");
+#else
+        else if (output.has_extension()) output.replace_extension();
+        else output += ".bin";
+#endif
+        output_path = output.string();
     }
 
     std::ifstream file(input_path);
@@ -264,7 +270,7 @@ int main(int argc, char* argv[]) {
 
         std::cout << "⚡ Successfully compiled standalone executable with Raven engine: '" << output_path << "'\n"
                   << "   Binary size: " << fs::file_size(output_path) << " bytes\n"
-                  << "   Zero external dependencies (No GCC or Clang required)\n"
+                  << "   No host C++ compiler required; runtime shared libraries may still be needed\n"
                   << "   Direct execution: ./" << output_path << "\n";
         return 0;
     }
