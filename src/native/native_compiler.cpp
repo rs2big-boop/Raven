@@ -866,7 +866,12 @@ bool NativeCompiler::compile_to_file(const std::string& input_path,
     }
 
     // Write generated C++ code to temporary file
-    fs::path tmp_cpp = fs::temp_directory_path() / ("raven_native_" + std::to_string(std::rand()) + ".cpp");
+    platform::TemporaryDirectory temp_dir;
+    if (temp_dir.path().empty()) {
+        std::cerr << "Error: Failed to create temporary directory for C++ generation.\n";
+        return false;
+    }
+    const fs::path tmp_cpp = temp_dir.path() / "source.cpp";
     {
         std::ofstream out(tmp_cpp);
         if (!out.is_open()) {
@@ -879,7 +884,7 @@ bool NativeCompiler::compile_to_file(const std::string& input_path,
     std::ostringstream cmd;
     cmd << host_comp << " -std=c++20 ";
     cmd << (options.optimize ? "-O3 " : "-O0 -g ");
-    cmd << tmp_cpp.string() << " ";
+    cmd << "\"" << tmp_cpp.string() << "\" ";
     if (!raven_inc.empty()) {
         cmd << "-I\"" << raven_inc << "\" ";
     }
@@ -900,10 +905,6 @@ bool NativeCompiler::compile_to_file(const std::string& input_path,
     }
 
     int ret = std::system(cmd.str().c_str());
-
-    // Clean up temporary file
-    std::error_code ec;
-    fs::remove(tmp_cpp, ec);
 
     if (ret != 0) {
         std::cerr << "Error: Host C++ compilation failed with code " << ret << "\n";

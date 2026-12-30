@@ -1411,11 +1411,13 @@ TEST(MemoryTest, SafepointManagerUnregisterDuringActiveSTWDoesNotHang) {
 
     // GC requests safepoint with 2-second timeout
     sp_mgr.request_safepoint(std::chrono::milliseconds(2000));
-    EXPECT_TRUE(unregister_done.load());
     EXPECT_EQ(sp_mgr.registered_thread_count(), 0u);
 
     sp_mgr.resume_mutators();
     mutator.join();
+    // The coordinator may wake after unregister_thread releases its mutex
+    // but before the worker stores unregister_done. Join before observing it.
+    EXPECT_TRUE(unregister_done.load());
     sp_mgr.reset();
 }
 

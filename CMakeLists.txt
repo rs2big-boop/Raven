@@ -122,6 +122,7 @@ add_library(raven_core
     src/platform/filesystem.cpp
     src/platform/system_info.cpp
     src/platform/env.cpp
+    src/platform/process.cpp
 
     # Developer Tooling (Linter/Vet, Formatter, Documentation Generator, Language Server, Debugger)
     src/tools/linter.cpp
@@ -180,6 +181,13 @@ endif()
 if(RAVEN_BUILD_TESTS)
     include(GoogleTest)
     enable_testing()
+    add_test(NAME CLI.BuildPathsWithSpaces
+        COMMAND ${CMAKE_COMMAND}
+            -DRAVEN=$<TARGET_FILE:raven>
+            -DRVM=$<TARGET_FILE:rvm>
+            -DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}
+            -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_build_test
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/build_paths.cmake)
 
     add_executable(lexer_tests tests/lexer_tests.cpp)
     target_link_libraries(lexer_tests PRIVATE raven_core GTest::gtest_main)

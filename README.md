@@ -27,8 +27,8 @@ Discover why Raven exists, the problems it solves, its unique design, and the 5-
 
 Raven was designed to provide a modern, ergonomic, and rock-solid scripting and systems language experience:
 
-- **True AOT Native Machine Code Compilation (`raven build` / `ravenc --native`)**: Compile your Raven script directly into a standalone native executable (ELF on Linux) via an Ahead-of-Time (AOT) backend with host GCC/Clang (`-O3`), auto-vectorization, and zero interpreter overhead. Supports `--emit-c` to inspect generated native C++ source.
-- **Self-Contained Bytecode Binary Packaging (`raven build --bytecode`)**: Alternative packaging bundling bytecode and the embedded Corvus runtime into a single portable binary.
+- **Native AOT Machine Code Backend (`ravenc --c-backend`)**: Compile a supported Raven program through the host C++ compiler. Supports `--emit-c` to inspect generated C++ source.
+- **Standalone Executable Packaging (`raven build` / `ravenc --native`)**: Package bytecode (or source for features requiring the interpreter) with the Raven runtime, without invoking a host C++ compiler. Use `raven build --bytecode` to produce a separate `.rvc` file for RVM.
 - **Native CSP Concurrency**: Real multi-threaded `spawn()` and native thread-safe channels (`chan_create()`, `chan_send()`, `chan_recv()`).
 - **Default Function Parameters**: `fn greet(name = "World") { ... }` supported in functions and closures.
 - **Null Coalescing Operator (`??`)**: Short-circuiting fallback operator (`let host = env("HOST") ?? "localhost"`).
@@ -51,7 +51,7 @@ Raven provides a complete Go-like developer ecosystem and dual-engine runtime:
 
 | Tool / Command | Analogous to | Description |
 |---|---|---|
-| **`raven build <file> [-o bin]`** | `go build` / `cargo build` | **Native AOT Compilation**: Compile directly into a standalone native machine code binary (ELF on Linux) with host GCC/Clang `-O3` optimizations. |
+| **`raven build <file> [-o bin]`** | `go build` / `cargo build` | **Standalone executable**: Bundle the Raven runtime with the compiled program, without a host C++ compiler. |
 | **`raven run <file>`** | `go run` / `python` | Execute Raven script with automatic module resolution and instant startup. |
 | **`raven init [name]`** | `go mod init` / `cargo init` | Initialize a new structured Raven project with `raven.json` manifest and `src/main.rvn`. |
 | **`raven fmt [-w] <file>`** | `gofmt` | Canonical code formatter (aesthetically formats indentation, spacing, and braces). |
@@ -60,7 +60,7 @@ Raven provides a complete Go-like developer ecosystem and dual-engine runtime:
 | **`raven bench <file>`** | `go test -bench` | Microsecond-accurate benchmark runner for scripts and modules. |
 | **`raven debug <file>`** | `dlv` / `gdb` / `pdb` | Interactive step-through debugger (`rvndb`) with breakpoints, stack inspection, variable inspection, and step over/into. |
 | **`raven lsp`** | `gopls` | Official Language Server Protocol (LSP) server providing diagnostics, completions, formatting, and hover. |
-| **`ravenc`** | `gcc` / `javac` | Dedicated compiler: Compiles `.rvn` source code into standalone native machine code (`--native`), emitted C++ (`--emit-c`), or optimized `.rvc` bytecode. |
+| **`ravenc`** | `gcc` / `javac` | Dedicated compiler: Compiles `.rvn` into standalone executables (`--native`), native machine code via the host C++ compiler (`--c-backend`), emitted C++ (`--emit-c`), or optimized `.rvc` bytecode. |
 | **`rvm`** | `java` (JVM) | High-speed Corvus Virtual Machine executing pre-compiled `.rvc` bytecode. |
 
 ---
@@ -104,7 +104,7 @@ flowchart TD
 
 Standard Go-style root scripts are provided for fast development:
 - `./make.bash` — Fast compile and link
-- `./all.bash` — Full rebuild, test execution (272/272 tests), and stdlib tour run
+- `./all.bash` — Full rebuild, test execution (all tests), and stdlib tour run
 - `./run.bash <file>` — Quick-run any Raven script
 - `./clean.bash` — Clean build artifacts
 - `./dist.bash` — Package full standalone distribution tarball with SHA-256 checksum
@@ -120,15 +120,15 @@ Standard Go-style root scripts are provided for fast development:
 
 ## Quickstart
 
-### 1. Compile to a Self-Contained Portable Executable (Zero External Dependencies)
-Compile your Raven script into a single portable binary that bundles the bytecode and the embedded Corvus runtime — no GCC or Clang needed at run time:
+### 1. Compile to a Standalone Executable (No Host Compiler)
+Package your Raven script with the Raven runtime into a single executable, without invoking GCC or Clang. The executable targets the host platform and still needs any shared libraries linked by the Raven runtime:
 ```bash
 ./build/raven build examples/fibonacci.rvn -o fib_app
 ./fib_app
 ```
 *Output:*
 ```text
-⚡ Successfully compiled standalone native binary: 'fib_app'
+⚡ Successfully compiled standalone executable with Raven engine: 'fib_app'
    Binary size: 505575 bytes
    Direct execution: ./fib_app
 fib(0) = 0
@@ -386,10 +386,10 @@ curl -fsSL https://raw.githubusercontent.com/rs2big-boop/Raven/main/install.sh |
 
 ## Building from Source and Testing
 
-Raven includes a comprehensive test suite (**272 automated tests** across Lexer, Parser, AST, Interpreter, Corvus VM, Differential Testing, Higher-Order Parity, Concurrency, Packages, IR Optimization passes, Platform Networking, RFC 6455 WebSockets, OpenSSL-backed Cryptography, Platform Environment/.env support, and AOT Native Compiler):
+Raven includes a comprehensive test suite (**273 automated tests** across Lexer, Parser, AST, Interpreter, Corvus VM, Differential Testing, Higher-Order Parity, Concurrency, Packages, IR Optimization passes, Platform Networking, RFC 6455 WebSockets, OpenSSL-backed Cryptography, Platform Environment/.env support, and AOT Native Compiler):
 
 ```bash
-# Fast build and test (Runs all 272 tests + stdlib tour)
+# Fast build and test (Runs all tests + stdlib tour)
 ./all.bash
 
 # Or standard CMake:
@@ -471,7 +471,7 @@ Raven provides a strictly defined and documented language specification in [**do
 
 | Tier | Operating System & Architecture | Support Level | Capabilities |
 |---|---|---|---|
-| **Tier 1** | **Linux x86_64** | **Official Production Target** | Full support: AOT Native Compiler (`raven build`), Corvus VM, Tree-Walk, LSP, VS Code extension, and `rvndb` debugger. Tested in CI (272/272 tests). |
+| **Tier 1** | **Linux x86_64** | **Official Production Target** | Full support: standalone executable packaging (`raven build`) and AOT native backend (`ravenc --c-backend`), Corvus VM, Tree-Walk, LSP, VS Code extension, and `rvndb` debugger. Covered by the automated test suite. |
 | **Tier 2** | **macOS (Apple Silicon M-series & Intel x86_64)** | **Source-Compatible** | Full support for source builds via Clang/CMake. Tree-Walk Interpreter, Corvus VM, REPL, and tools. |
 | **Tier 2** | **Linux ARM64 (aarch64)** | **Source-Compatible** | Full support for Linux on ARM (Raspberry Pi, AWS Graviton). |
 | **Tier 3** | **Windows 10/11 (x86_64)** | **Roadmap (v1.1 - v2.0)** | Currently runnable via WSL2. Native Windows PE standalone `.exe` generator and Win32 thread scheduler planned. |

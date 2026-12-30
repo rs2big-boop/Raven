@@ -11,14 +11,13 @@
 #include "raven/interpreter.hpp"
 #include "raven/lexer.hpp"
 #include "raven/parser.hpp"
+#include "raven/platform/filesystem.hpp"
 
 namespace fs = std::filesystem;
 using namespace raven;
 using namespace raven::native;
 
 namespace {
-
-static int s_test_counter = 0;
 
 std::string run_with_interpreter(const std::string& source) {
     Lexer lexer(source);
@@ -52,9 +51,10 @@ std::string execute_binary(const std::string& bin_path) {
 }
 
 std::string run_with_native_compiler(const std::string& source) {
-    int id = s_test_counter++;
-    fs::path src_path = fs::temp_directory_path() / ("test_rvn_" + std::to_string(id) + ".rvn");
-    fs::path bin_path = fs::temp_directory_path() / ("test_bin_" + std::to_string(id));
+    raven::platform::TemporaryDirectory temp_dir;
+    if (temp_dir.path().empty()) return "ERROR: Temporary directory creation failed";
+    const fs::path src_path = temp_dir.path() / "source.rvn";
+    const fs::path bin_path = temp_dir.path() / "program";
 
     {
         std::ofstream out(src_path);
@@ -65,16 +65,11 @@ std::string run_with_native_compiler(const std::string& source) {
     opts.optimize = true;
     bool ok = NativeCompiler::compile_to_file(src_path.string(), bin_path.string(), opts);
 
-    std::error_code ec;
-    fs::remove(src_path, ec);
-
     if (!ok) {
         return "ERROR: Native compilation failed";
     }
 
-    std::string out_str = execute_binary(bin_path.string());
-    fs::remove(bin_path, ec);
-    return out_str;
+    return execute_binary(bin_path.string());
 }
 
 void assert_native_match(const std::string& source) {
