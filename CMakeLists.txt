@@ -161,6 +161,13 @@ endif()
 
 find_package(OpenSSL REQUIRED)
 target_link_libraries(raven_core PUBLIC OpenSSL::Crypto)
+# The optional C++ backend must use the compiler and crypto library that
+# produced this runtime, including Homebrew/vcpkg's non-standard locations.
+target_compile_definitions(raven_core PRIVATE
+    RAVEN_NATIVE_CXX_PATH="${CMAKE_CXX_COMPILER}"
+    RAVEN_NATIVE_CRYPTO_LIBRARY="$<TARGET_FILE:OpenSSL::Crypto>"
+    $<$<CONFIG:Debug>:RAVEN_NATIVE_DEBUG_BUILD>
+)
 
 # Windows: suppress min/max macros and enable Unicode
 if(WIN32)
@@ -176,6 +183,7 @@ endif()
 # CLI Binaries (like Go's cmd/)
 add_executable(raven src/cmd/raven/main.cpp)
 target_link_libraries(raven PRIVATE raven_core)
+target_compile_definitions(raven PRIVATE RAVEN_PROJECT_VERSION="${PROJECT_VERSION}")
 
 add_executable(ravenc src/cmd/ravenc/main.cpp)
 target_link_libraries(ravenc PRIVATE raven_core)
@@ -226,7 +234,12 @@ if(RAVEN_BUILD_TESTS)
     target_link_libraries(parser_tests PRIVATE raven_core GTest::gtest_main)
     gtest_discover_tests(parser_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+    # Use a known ABI and exports rather than symbols in the host process.
+    add_library(raven_ffi_fixture SHARED tests/fixtures/ffi_fixture.cpp)
     add_executable(interpreter_tests tests/interpreter_tests.cpp)
+    add_dependencies(interpreter_tests raven_ffi_fixture)
+    target_compile_definitions(interpreter_tests PRIVATE
+        RAVEN_FFI_FIXTURE_NAME="$<TARGET_FILE_NAME:raven_ffi_fixture>")
     target_link_libraries(interpreter_tests PRIVATE raven_core GTest::gtest_main)
     gtest_discover_tests(interpreter_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
@@ -269,7 +282,7 @@ endif()
 
 # Installation targets
 include(GNUInstallDirs)
-install(TARGETS raven ravenc rvm
+install(TARGETS raven ravenc rvm rvndb
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 install(DIRECTORY stdlib/

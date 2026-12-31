@@ -5,6 +5,11 @@
 
 #if defined(_WIN32) || defined(_WIN64)
 #include <windows.h>
+#else
+#include <unistd.h> // mkdtemp is declared here on Darwin
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 namespace raven::platform {
@@ -54,6 +59,17 @@ std::string fs_executable_path() {
         return std::string(buffer);
     }
     return {};
+#elif defined(__APPLE__)
+    // macOS has no /proc/self/exe. dyld reports the required buffer size.
+    std::vector<char> buffer(1024);
+    uint32_t size = static_cast<uint32_t>(buffer.size());
+    if (_NSGetExecutablePath(buffer.data(), &size) != 0) {
+        buffer.resize(size);
+        if (_NSGetExecutablePath(buffer.data(), &size) != 0) return {};
+    }
+    std::error_code ec;
+    const auto resolved = fs::canonical(fs::path(buffer.data()), ec);
+    return ec ? std::string(buffer.data()) : resolved.string();
 #else
     std::error_code ec;
     fs::path exe = "/proc/self/exe";

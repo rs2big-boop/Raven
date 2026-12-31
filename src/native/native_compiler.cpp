@@ -4,6 +4,7 @@
 #include "raven/parser.hpp"
 #include "raven/optimizer.hpp"
 #include "raven/platform/filesystem.hpp"
+#include "raven/platform/process.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -738,74 +739,72 @@ std::string NativeCompiler::compile_to_c(const std::vector<std::shared_ptr<Stmt>
 }
 
 std::string NativeCompiler::find_host_compiler() {
-    if (const char* env_cxx = std::getenv("CXX")) {
-        if (std::string(env_cxx).find("g++") != std::string::npos ||
-            std::string(env_cxx).find("clang++") != std::string::npos) {
-            return env_cxx;
-        }
-    }
-
-    std::vector<std::string> candidates = {"g++", "clang++", "c++"};
-    for (const auto& comp : candidates) {
-        std::string cmd = "which " + comp + " > /dev/null 2>&1";
-        if (std::system(cmd.c_str()) == 0) {
-            return comp;
-        }
-    }
-    return "g++";
+    // CXX names a single compiler executable, not a shell command.
+    if (const char* env_cxx = std::getenv("CXX"); env_cxx && *env_cxx) return env_cxx;
+#ifdef RAVEN_NATIVE_CXX_PATH
+    if (fs::exists(RAVEN_NATIVE_CXX_PATH)) return RAVEN_NATIVE_CXX_PATH;
+#endif
+#ifdef _MSC_VER
+    return "cl.exe";
+#else
+    return "c++";
+#endif
 }
 
 std::string NativeCompiler::find_raven_lib() {
+#ifdef _MSC_VER
+    const fs::path library_name = "raven_core.lib";
+#else
+    const fs::path library_name = "libraven_core.a";
+#endif
     if (const char* env_lib = std::getenv("RAVEN_LIB_DIR")) {
-        fs::path p = fs::path(env_lib) / "libraven_core.a";
-        if (fs::exists(p)) return p.string();
+        fs::path p = fs::path(env_lib) / library_name;
+        if (fs::is_regular_file(p)) return p.string();
     }
 
-    std::vector<fs::path> candidates = {
-        fs::current_path() / "build" / "libraven_core.a",
-        fs::current_path() / "build" / "Release" / "libraven_core.a",
-        fs::current_path() / "lib" / "libraven_core.a",
-        fs::path("/usr/local/lib/libraven_core.a")
-    };
-
+    std::vector<fs::path> candidates;
+    // Prefer the library adjacent to the running tool: a checkout elsewhere
+    // must not select a different runtime ABI.
     std::string exe_dir = platform::fs_executable_dir();
     if (!exe_dir.empty()) {
-        candidates.push_back(fs::path(exe_dir) / "libraven_core.a");
-        candidates.push_back(fs::path(exe_dir) / ".." / "lib" / "libraven_core.a");
-        candidates.push_back(fs::path(exe_dir) / "build" / "libraven_core.a");
+        const auto root = fs::path(exe_dir);
+        candidates.push_back(root / library_name);
+        candidates.push_back(root / ".." / "lib" / library_name);
     }
-
+    const auto cwd = fs::current_path();
+    candidates.push_back(cwd / "build" / library_name);
+    candidates.push_back(cwd / "build" / "Release" / library_name);
+    candidates.push_back(cwd / "build" / "Debug" / library_name);
+    candidates.push_back(cwd / "lib" / library_name);
+#ifndef _WIN32
+    candidates.push_back(fs::path("/usr/local/lib") / library_name);
+#endif
     for (const auto& p : candidates) {
-        if (fs::exists(p) && !fs::is_directory(p)) {
-            return p.string();
-        }
+        if (fs::is_regular_file(p)) return p.string();
     }
     return "";
 }
 
 std::string NativeCompiler::find_raven_include_dir() {
     if (const char* env_inc = std::getenv("RAVEN_INCLUDE_DIR")) {
-        if (fs::exists(env_inc)) return env_inc;
+        if (fs::is_regular_file(fs::path(env_inc) / "raven" / "value.hpp")) return env_inc;
     }
 
-    std::vector<fs::path> candidates = {
-        fs::current_path() / "include",
-        fs::current_path() / ".." / "include",
-        fs::path("/usr/local/include/raven"),
-        fs::path("/usr/local/include")
-    };
-
-    std::string exe_dir = platform::fs_executable_dir();
+    std::vector<fs::path> candidates;
+    const std::string exe_dir = platform::fs_executable_dir();
     if (!exe_dir.empty()) {
-        candidates.push_back(fs::path(exe_dir) / "include");
-        candidates.push_back(fs::path(exe_dir) / ".." / "include");
-        candidates.push_back(fs::path(exe_dir) / ".." / ".." / "include");
+        const auto root = fs::path(exe_dir);
+        candidates.push_back(root / "include");
+        candidates.push_back(root / ".." / "include");
+        candidates.push_back(root / ".." / ".." / "include");
     }
-
+    candidates.push_back(fs::current_path() / "include");
+    candidates.push_back(fs::current_path() / ".." / "include");
+#ifndef _WIN32
+    candidates.push_back(fs::path("/usr/local/include"));
+#endif
     for (const auto& p : candidates) {
-        if (fs::exists(p / "raven" / "value.hpp")) {
-            return p.string();
-        }
+        if (fs::is_regular_file(p / "raven" / "value.hpp")) return p.string();
     }
     return "";
 }
@@ -861,7 +860,12 @@ bool NativeCompiler::compile_to_file(const std::string& input_path,
     std::string raven_inc = find_raven_include_dir();
 
     if (raven_lib.empty()) {
-        std::cerr << "Error: Native compilation requires 'libraven_core.a'. Run CMake build first.\n";
+        std::cerr << "Error: Native compilation requires the matching Raven core library. Run CMake build first or set RAVEN_LIB_DIR.\n";
+        return false;
+    }
+
+    if (raven_inc.empty()) {
+        std::cerr << "Error: Raven headers not found. Set RAVEN_INCLUDE_DIR.\n";
         return false;
     }
 
@@ -881,30 +885,68 @@ bool NativeCompiler::compile_to_file(const std::string& input_path,
         out << cpp_code;
     }
 
-    std::ostringstream cmd;
-    cmd << host_comp << " -std=c++20 ";
-    cmd << (options.optimize ? "-O3 " : "-O0 -g ");
-    cmd << "\"" << tmp_cpp.string() << "\" ";
-    if (!raven_inc.empty()) {
-        cmd << "-I\"" << raven_inc << "\" ";
+    // Pass a vector of arguments directly to the host compiler. This works
+    // with spaces and shell metacharacters in project paths without invoking
+    // cmd.exe or a POSIX shell.
+    std::string crypto_library;
+    if (const char* env_lib = std::getenv("RAVEN_CRYPTO_LIB"); env_lib && *env_lib) {
+        crypto_library = env_lib;
     }
-    for (const auto& inc : options.extra_include_dirs) {
-        cmd << "-I\"" << inc << "\" ";
+#ifdef RAVEN_NATIVE_CRYPTO_LIBRARY
+    if (crypto_library.empty() && fs::is_regular_file(RAVEN_NATIVE_CRYPTO_LIBRARY)) {
+        crypto_library = RAVEN_NATIVE_CRYPTO_LIBRARY;
     }
-    cmd << "\"" << raven_lib << "\" ";
-    for (const auto& lib : options.extra_lib_dirs) {
-        cmd << "-L\"" << lib << "\" ";
-    }
-    for (const auto& flag : options.extra_cxx_flags) {
-        cmd << flag << " ";
-    }
-    cmd << "-lssl -lcrypto -lpthread -o \"" << output_path << "\"";
+#endif
+    std::vector<std::string> args;
+#ifdef _MSC_VER
+    args = {"/nologo", "/std:c++20", "/EHsc", "/permissive-",
+            "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN", "/D_CRT_SECURE_NO_WARNINGS",
+            "/DUNICODE", "/D_UNICODE"};
+#ifdef RAVEN_NATIVE_DEBUG_BUILD
+    args.emplace_back("/MDd");
+#else
+    args.emplace_back("/MD");
+#endif
+    args.emplace_back(options.optimize ? "/O2" : "/Od");
+#ifdef RAVEN_COMPACT_VALUES
+    args.emplace_back("/DRAVEN_COMPACT_VALUES");
+#endif
+    args.emplace_back("/I" + raven_inc);
+    for (const auto& inc : options.extra_include_dirs) args.emplace_back("/I" + inc);
+    for (const auto& flag : options.extra_cxx_flags) args.push_back(flag);
+    args.push_back(tmp_cpp.string());
+    args.emplace_back("/Fo" + (temp_dir.path() / "source.obj").string());
+    args.emplace_back("/Fe" + output_path);
+    args.emplace_back("/link");
+    args.push_back(raven_lib);
+    args.push_back(crypto_library.empty() ? "libcrypto.lib" : crypto_library);
+    args.emplace_back("ws2_32.lib");
+    for (const auto& lib : options.extra_lib_dirs) args.emplace_back("/LIBPATH:" + lib);
+#else
+    args = {"-std=c++20", options.optimize ? "-O3" : "-O0"};
+    if (!options.optimize) args.emplace_back("-g");
+#ifdef RAVEN_COMPACT_VALUES
+    args.emplace_back("-DRAVEN_COMPACT_VALUES");
+#endif
+    args.push_back(tmp_cpp.string());
+    args.emplace_back("-I" + raven_inc);
+    for (const auto& inc : options.extra_include_dirs) args.emplace_back("-I" + inc);
+    args.push_back(raven_lib);
+    for (const auto& lib : options.extra_lib_dirs) args.emplace_back("-L" + lib);
+    for (const auto& flag : options.extra_cxx_flags) args.push_back(flag);
+    args.push_back(crypto_library.empty() ? "-lcrypto" : crypto_library);
+    args.emplace_back("-pthread");
+    args.emplace_back("-o");
+    args.push_back(output_path);
+#endif
 
     if (options.verbose) {
-        std::cout << "Executing: " << cmd.str() << "\n";
+        std::cout << "Executing compiler: " << host_comp;
+        for (const auto& arg : args) std::cout << " " << std::quoted(arg);
+        std::cout << "\n";
     }
 
-    int ret = std::system(cmd.str().c_str());
+    const int ret = platform::run_process(host_comp, args);
 
     if (ret != 0) {
         std::cerr << "Error: Host C++ compilation failed with code " << ret << "\n";

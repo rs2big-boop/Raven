@@ -82,8 +82,22 @@ using concurrency::SpawnRegistry;
 
 // Foreign Function Interface (FFI) Handles
 static std::mutex g_ffi_mutex;
-static std::unordered_map<int64_t, void*> g_ffi_handles;
+// The map owns one reference; each in-flight call owns another, so close cannot
+// unload a library while native code is executing.
+static std::unordered_map<int64_t, std::shared_ptr<void>> g_ffi_handles;
 static int64_t g_next_ffi_id = 1;
+
+static int64_t ffi_checked_int(const Value& value, const char* operation) {
+    if (value.is_number()) {
+        const auto n = value.as_number();
+        // The upper endpoint is exclusive: INT64_MAX rounds up as a double.
+        if (std::isfinite(n) && n >= -9223372036854775808.0 && n < 9223372036854775808.0 && std::trunc(n) == n) {
+            return static_cast<int64_t>(n);
+        }
+    }
+    throw RuntimeError(Token{TokenType::Identifier, operation, 0, 0},
+                       "FFI expects an integer in the signed 64-bit range.");
+}
 
 struct CallStackGuard {
     Interpreter& interp;
@@ -1018,11 +1032,21 @@ void Interpreter::register_builtins() {
     // File I/O
     def("read_file", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {
         if (!args[0].is_string()) throw RuntimeError(Token{TokenType::Identifier, "read_file", 0, 0}, "read_file() expects path string.");
-        std::ifstream f(args[0].as_string());
+        const auto& path = args[0].as_string();
+        std::ifstream f(path, std::ios::binary);
         if (!f.is_open()) return Value();
-        std::stringstream buf;
-        buf << f.rdbuf();
-        return Value(std::move(buf).str());
+        std::string result;
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(path, ec);
+        // Reserve common file sizes, but do not preallocate arbitrarily
+        // large files or assume that a file cannot change while reading.
+        if (!ec && size <= 64u * 1024u * 1024u) result.reserve(static_cast<size_t>(size));
+        std::array<char, 64 * 1024> buffer;
+        while (f.read(buffer.data(), buffer.size()) || f.gcount() != 0) {
+            result.append(buffer.data(), static_cast<size_t>(f.gcount()));
+        }
+        if (f.bad() || !f.eof()) return Value();
+        return Value(std::move(result));
     });
     def("write_file", 2, [](Interpreter& interp, const std::vector<Value>& args) -> Value {
         if (interp.sandbox().enabled && !interp.sandbox().allow_fs_write) {
@@ -1032,10 +1056,11 @@ void Interpreter::register_builtins() {
         if (!args[0].is_string() || !args[1].is_string()) {
             throw RuntimeError(Token{TokenType::Identifier, "write_file", 0, 0}, "write_file() expects path and content strings.");
         }
-        std::ofstream f(args[0].as_string());
+        std::ofstream f(args[0].as_string(), std::ios::binary);
         if (!f.is_open()) return Value(false);
         f << args[1].as_string();
-        return Value(true);
+        f.close();
+        return Value(!f.fail());
     });
     def("file_exists", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {
         if (!args[0].is_string()) return Value(false);
@@ -1907,10 +1932,11 @@ void Interpreter::register_builtins() {
         }
         std::string path = args[0].to_string();
         std::string content = args[1].to_string();
-        std::ofstream file(path, std::ios::app);
+        std::ofstream file(path, std::ios::app | std::ios::binary);
         if (!file.is_open()) return Value(false);
         file << content;
-        return Value(true);
+        file.close();
+        return Value(!file.fail());
     });
 
     def("is_dir", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {
@@ -2107,30 +2133,45 @@ void Interpreter::register_builtins() {
                                "ffi_open failed: " + std::string(err ? err : "unknown error"));
         }
 #endif
+        auto library = std::shared_ptr<void>(handle, [borrowed = path.empty()](void* module) {
+#if defined(_WIN32) || defined(_WIN64)
+            // GetModuleHandle returns a borrowed handle, not a LoadLibrary reference.
+            if (!borrowed) FreeLibrary(reinterpret_cast<HMODULE>(module));
+#else
+            (void)borrowed;
+            dlclose(module);
+#endif
+        });
         std::lock_guard<std::mutex> lk(g_ffi_mutex);
+        // Raven numbers represent every integer exactly only up to 2^53.
+        if (g_next_ffi_id >= (int64_t{1} << 53)) {
+            throw RuntimeError(Token{TokenType::Identifier, "ffi_open", 0, 0}, "FFI handle IDs exhausted.");
+        }
         int64_t id = g_next_ffi_id++;
-        g_ffi_handles[id] = handle;
+        g_ffi_handles.emplace(id, std::move(library));
         return Value(static_cast<double>(id));
     });
 
     def("ffi_close", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {
-        int64_t id = static_cast<int64_t>(args[0].as_number());
-        std::lock_guard<std::mutex> lk(g_ffi_mutex);
-        auto it = g_ffi_handles.find(id);
-        if (it != g_ffi_handles.end()) {
-#if defined(_WIN32) || defined(_WIN64)
-            FreeLibrary(reinterpret_cast<HMODULE>(it->second));
-#else
-            dlclose(it->second);
-#endif
+        const auto id = ffi_checked_int(args[0], "ffi_close");
+        std::shared_ptr<void> library;
+        {
+            std::lock_guard<std::mutex> lk(g_ffi_mutex);
+            auto it = g_ffi_handles.find(id);
+            if (it == g_ffi_handles.end()) return Value(false);
+            library = std::move(it->second);
             g_ffi_handles.erase(it);
-            return Value(true);
         }
-        return Value(false);
+        // Unload outside the mutex, unless an active call still owns the library.
+        return Value(true);
     });
 
-    def("ffi_call", 5, [](Interpreter&, const std::vector<Value>& args) -> Value {
-        int64_t id = static_cast<int64_t>(args[0].as_number());
+    def("ffi_call", 5, [](Interpreter& interp, const std::vector<Value>& args) -> Value {
+        if (interp.sandbox().enabled && !interp.sandbox().allow_ffi) {
+            throw RuntimeError(Token{TokenType::Identifier, "ffi_call", 0, 0},
+                               "Security violation: FFI calls are blocked by sandbox policy.");
+        }
+        const auto id = ffi_checked_int(args[0], "ffi_call");
         std::string fn_name = args[1].to_string();
         std::string ret_type = args[2].to_string();
         if (!args[3].is_array() || !args[4].is_array()) {
@@ -2140,7 +2181,35 @@ void Interpreter::register_builtins() {
         const auto& arg_types = *args[3].as_array();
         const auto& arg_vals = *args[4].as_array();
 
-        void* handle = nullptr;
+        if (arg_types.size() != arg_vals.size()) {
+            throw RuntimeError(Token{TokenType::Identifier, "ffi_call", 0, 0},
+                               "FFI argument type and value counts must match.");
+        }
+        if (ret_type != "int" && ret_type != "double" && ret_type != "number" &&
+            ret_type != "string" && ret_type != "void") {
+            throw RuntimeError(Token{TokenType::Identifier, "ffi_call", 0, 0},
+                               "Unsupported FFI return type '" + ret_type + "'.");
+        }
+        for (size_t i = 0; i < arg_types.size(); ++i) {
+            const auto type = arg_types[i].to_string();
+            const auto& val = arg_vals[i];
+            if (type == "int") {
+                (void)ffi_checked_int(val, "ffi_call");
+            } else if (type == "double" || type == "number") {
+                if (!val.is_number()) {
+                    throw RuntimeError(Token{TokenType::Identifier, "ffi_call", 0, 0}, "FFI expects a number.");
+                }
+            } else if (type == "string") {
+                if (!val.is_string()) {
+                    throw RuntimeError(Token{TokenType::Identifier, "ffi_call", 0, 0}, "FFI expects a string.");
+                }
+            } else {
+                throw RuntimeError(Token{TokenType::Identifier, "ffi_call", 0, 0},
+                                   "Unsupported FFI argument type '" + type + "'.");
+            }
+        }
+
+        std::shared_ptr<void> library;
         {
             std::lock_guard<std::mutex> lk(g_ffi_mutex);
             auto it = g_ffi_handles.find(id);
@@ -2148,11 +2217,11 @@ void Interpreter::register_builtins() {
                 throw RuntimeError(Token{TokenType::Identifier, "ffi_call", 0, 0},
                                    "Invalid FFI handle ID " + std::to_string(id));
             }
-            handle = it->second;
+            library = it->second;
         }
 
 #if defined(_WIN32) || defined(_WIN64)
-        void* sym = reinterpret_cast<void*>(GetProcAddress(reinterpret_cast<HMODULE>(handle), fn_name.c_str()));
+        void* sym = reinterpret_cast<void*>(GetProcAddress(reinterpret_cast<HMODULE>(library.get()), fn_name.c_str()));
         if (sym == nullptr) {
             throw RuntimeError(Token{TokenType::Identifier, "ffi_call", 0, 0},
                                "GetProcAddress failed for '" + fn_name + "'");
@@ -2160,7 +2229,7 @@ void Interpreter::register_builtins() {
 #else
         // Clear existing errors
         dlerror();
-        void* sym = dlsym(handle, fn_name.c_str());
+        void* sym = dlsym(library.get(), fn_name.c_str());
         const char* dlsym_err = dlerror();
         if (dlsym_err != nullptr || sym == nullptr) {
             throw RuntimeError(Token{TokenType::Identifier, "ffi_call", 0, 0},
@@ -2181,7 +2250,7 @@ void Interpreter::register_builtins() {
                 auto fn = reinterpret_cast<const char*(*)()>(sym);
                 const char* res = fn();
                 return Value(res ? std::string(res) : "");
-            } else {
+            } else if (ret_type == "void") {
                 auto fn = reinterpret_cast<void(*)()>(sym);
                 fn();
                 return Value();
@@ -2197,7 +2266,7 @@ void Interpreter::register_builtins() {
                     auto fn = reinterpret_cast<const char*(*)(const char*)>(sym);
                     const char* res = fn(s.c_str());
                     return Value(res ? std::string(res) : "");
-                } else {
+                } else if (ret_type == "void") {
                     auto fn = reinterpret_cast<void(*)(const char*)>(sym);
                     fn(s.c_str());
                     return Value();
@@ -2210,7 +2279,7 @@ void Interpreter::register_builtins() {
                 } else if (ret_type == "int") {
                     auto fn = reinterpret_cast<int64_t(*)(double)>(sym);
                     return Value(static_cast<double>(fn(num)));
-                } else {
+                } else if (ret_type == "void") {
                     auto fn = reinterpret_cast<void(*)(double)>(sym);
                     fn(num);
                     return Value();
@@ -2223,7 +2292,7 @@ void Interpreter::register_builtins() {
                 } else if (ret_type == "double" || ret_type == "number") {
                     auto fn = reinterpret_cast<double(*)(int64_t)>(sym);
                     return Value(fn(num));
-                } else {
+                } else if (ret_type == "void") {
                     auto fn = reinterpret_cast<void(*)(int64_t)>(sym);
                     fn(num);
                     return Value();
@@ -2232,7 +2301,8 @@ void Interpreter::register_builtins() {
         } else if (argc == 2) {
             std::string t0 = arg_types[0].to_string();
             std::string t1 = arg_types[1].to_string();
-            if (t0 == "double" && t1 == "double") {
+            if ((t0 == "double" || t0 == "number") && (t1 == "double" || t1 == "number") &&
+                (ret_type == "double" || ret_type == "number")) {
                 double a = arg_vals[0].as_number();
                 double b = arg_vals[1].as_number();
                 auto fn = reinterpret_cast<double(*)(double, double)>(sym);
@@ -2244,7 +2314,7 @@ void Interpreter::register_builtins() {
                     auto fn = reinterpret_cast<int64_t(*)(const char*, const char*)>(sym);
                     return Value(static_cast<double>(fn(s1.c_str(), s2.c_str())));
                 }
-            } else if (t0 == "int" && t1 == "int") {
+            } else if (t0 == "int" && t1 == "int" && ret_type == "int") {
                 int64_t a = static_cast<int64_t>(arg_vals[0].as_number());
                 int64_t b = static_cast<int64_t>(arg_vals[1].as_number());
                 auto fn = reinterpret_cast<int64_t(*)(int64_t, int64_t)>(sym);

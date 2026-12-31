@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches: [ main ]
   pull_request:
@@ -126,12 +127,15 @@ jobs:
 
       - name: Run tests on Windows
         if: runner.os == 'Windows'
-        shell: pwsh
+        shell: cmd
         run: |
-          # Standalone binaries still need the runtime's shared dependencies.
-          $env:PATH = "$pwd/build/Release;$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin;$env:PATH"
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64
+          if errorlevel 1 exit /b 1
+          rem Standalone binaries still need the runtime's shared dependencies.
+          set "PATH=%CD%\build\Release;%VCPKG_INSTALLATION_ROOT%\installed\x64-windows\bin;%PATH%"
           ctest --test-dir build -C Release --output-on-failure --no-tests=error
-          exit $LASTEXITCODE
 
       - name: Run tests on macOS
         if: runner.os == 'macOS'

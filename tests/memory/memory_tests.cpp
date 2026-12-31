@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <atomic>
+#include <barrier>
 #include <chrono>
 #include <thread>
 #include <vector>
@@ -1189,62 +1190,70 @@ TEST(MemoryTest, ArcRootRegistryConcurrentPhaseTransitionsUnderStress) {
 }
 
 TEST(MemoryTest, SafepointManagerNativeBlockingExitsSafelyWithoutStaleRoots) {
-    // Tests Scenario C: Mutators transitioning between Native Blocking and Running
-    // while Safepoints are requested. Ensures no thread is considered safe if it's
-    // still modifying heap, and that exit_native properly parks if a safepoint is active.
     auto& sp_mgr = raven::SafepointManager::instance();
     sp_mgr.reset();
 
-    std::atomic<bool> running{true};
-    std::atomic<size_t> native_trips{0};
-    std::atomic<size_t> safepoints_observed{0};
-
     constexpr size_t kMutators = 4;
+    constexpr size_t kPauses = 5;
+    // Coordinate with the GC rather than assume a minimum number of thread
+    // transitions in a wall-clock sleep. Each worker exits native during STW.
+    std::barrier entered_native(static_cast<std::ptrdiff_t>(kMutators + 1));
+    std::barrier leave_native(static_cast<std::ptrdiff_t>(kMutators + 1));
+    std::atomic<size_t> native_returns{0};
     std::vector<std::thread> threads;
     threads.reserve(kMutators);
 
     for (size_t i = 0; i < kMutators; ++i) {
         threads.emplace_back([&]() {
             sp_mgr.register_thread();
-
-            while (running.load(std::memory_order_relaxed)) {
-                // Mutator running Raven work
+            for (size_t pause = 0; pause < kPauses; ++pause) {
                 sp_mgr.poll_safepoint();
-
-                // Mutator transitions to native blocked (e.g. socket read, sleep)
                 sp_mgr.enter_native();
-                native_trips.fetch_add(1, std::memory_order_relaxed);
-                std::this_thread::sleep_for(std::chrono::microseconds(50));
+                entered_native.arrive_and_wait();
+                leave_native.arrive_and_wait();
                 sp_mgr.exit_native();
-
-                sp_mgr.poll_safepoint();
+                native_returns.fetch_add(1);
             }
-
             sp_mgr.unregister_thread();
         });
     }
 
-    // GC coordinator fires 5 Stop-The-World safepoints
-    for (int pause = 0; pause < 5; ++pause) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(3));
-        sp_mgr.request_safepoint();
-
-        // While STW is active, all registered threads MUST be either AtSafepoint or InNativeBlocked
-        EXPECT_EQ(sp_mgr.parked_thread_count(), sp_mgr.registered_thread_count());
-
-        safepoints_observed.fetch_add(1);
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-
-        sp_mgr.resume_mutators();
+    for (size_t pause = 0; pause < kPauses; ++pause) {
+        entered_native.arrive_and_wait();
+        EXPECT_EQ(sp_mgr.registered_thread_count(), kMutators);
+        for (const auto& thread : threads) {
+            EXPECT_EQ(sp_mgr.get_thread_state(thread.get_id()), raven::MutatorState::InNativeBlocked);
+        }
+        bool requested = false;
+        try {
+            sp_mgr.request_safepoint();
+            requested = true;
+        } catch (const std::exception& ex) {
+            ADD_FAILURE() << ex.what();
+        }
+        EXPECT_EQ(sp_mgr.parked_thread_count(), kMutators);
+        leave_native.arrive_and_wait();
+        if (requested) {
+            const auto all_at_safepoint = [&]() {
+                for (const auto& thread : threads) {
+                    if (sp_mgr.get_thread_state(thread.get_id()) != raven::MutatorState::AtSafepoint)
+                        return false;
+                }
+                return true;
+            };
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!all_at_safepoint() && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::yield();
+            }
+            EXPECT_TRUE(all_at_safepoint());
+            EXPECT_EQ(native_returns.load(), pause * kMutators);
+            EXPECT_EQ(sp_mgr.parked_thread_count(), kMutators);
+            sp_mgr.resume_mutators();
+        }
     }
 
-    running.store(false, std::memory_order_release);
-    for (auto& t : threads) {
-        t.join();
-    }
-
-    EXPECT_EQ(safepoints_observed.load(), 5u);
-    EXPECT_GT(native_trips.load(), 50u);
+    for (auto& thread : threads) thread.join();
+    EXPECT_EQ(native_returns.load(), kPauses * kMutators);
     EXPECT_EQ(sp_mgr.registered_thread_count(), 0u);
     sp_mgr.reset();
 }

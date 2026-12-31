@@ -424,9 +424,9 @@ Structured in two layers:
 ---
 
 ## 19. Foreign Function Interface (FFI) `[IMPLEMENTED]`
-- Direct C ABI dynamic library loading (`dlopen`/`dlsym`) via `ffi_open`, `ffi_close`, and `ffi_call`.
+- Direct C ABI dynamic library loading (`dlopen`/`dlsym`, or `LoadLibrary`/`GetProcAddress` on Windows) via `ffi_open`, `ffi_close`, and `ffi_call`. Prefer explicit library paths; a nil path refers to the process image (platform-dependent exports).
 - High-level stdlib wrapper (`stdlib/ffi.rvn`) providing `open_lib()`, `ffi_library()`, `lib.call()`, and type constants (`FFI_VOID`, `FFI_INT`, `FFI_DOUBLE`, `FFI_STRING`, `FFI_PTR`).
-- Native type marshalling for integer, float, string, and raw pointer types.
+- Limited C ABI signatures with up to two parameters: signed 64-bit integer (`int`), C double (`double`/`number`), C string (`string`), and explicit void returns. Not every argument/return combination is supported; raw pointers are not implemented. Integer values are represented by Raven numbers and may lose precision beyond 2^53. Only call trusted libraries with exact ABI signatures; the runtime cannot validate the actual native function signature.
 
 ---
 

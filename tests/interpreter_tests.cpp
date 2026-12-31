@@ -1,5 +1,11 @@
 #include <gtest/gtest.h>
 #include <sstream>
+#include <fstream>
+#include <chrono>
+#include <future>
+#include <limits>
+#include <thread>
+#include "raven/platform/filesystem.hpp"
 
 #include "raven/bytecode_serializer.hpp"
 #include "raven/bytecode_verifier.hpp"
@@ -971,16 +977,86 @@ TEST(InterpreterTest, DualEngineDifferentialParityMapsAndMatch) {
 }
 
 TEST(InterpreterTest, ForeignFunctionInterfaceBasics) {
-    std::string source =
-        "import \"stdlib/ffi\";\n"
-        "let libc = open_lib(nil);\n"
-        "let len = libc.call(\"strlen\", \"int\", [\"string\"], [\"Raven Language\"]);\n"
-        "println(len);\n"
-        "let pid = libc.call(\"getpid\", \"int\", [], []);\n"
-        "println(pid > 0);\n"
-        "libc.close();\n";
+    const auto fixture = std::filesystem::path(platform::fs_executable_dir()) /
+                         RAVEN_FFI_FIXTURE_NAME;
+    ASSERT_TRUE(std::filesystem::exists(fixture));
+    const std::string source = R"(
+        import "stdlib/ffi";
+        let lib = open_lib(ffi_fixture_path);
+        println(lib.call("raven_test_strlen", "int", ["string"], ["Raven Language"]));
+        println(lib.call("raven_test_constant", "int", [], []));
+        println(lib.call("raven_test_multiply", "double", ["double", "double"], [2.5, 4]));
+        lib.close();
+    )";
+    Lexer lexer(source);
+    Parser parser(lexer.tokenize());
+    auto statements = parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream out;
+    Interpreter interpreter(out);
+    interpreter.globals()->define("ffi_fixture_path", Value(fixture.string()));
+    interpreter.interpret(statements);
+    EXPECT_EQ(out.str(), "14\n42\n10\n");
+}
 
-    EXPECT_EQ(run_code(source), "14\ntrue\n");
+static Value invoke_ffi(Interpreter& interp, const std::string& name, std::vector<Value> args) {
+    return interp.globals()->get(Token{TokenType::Identifier, name, 1, 1}).as_callable()->call(interp, args);
+}
+
+static Value ffi_array(std::initializer_list<Value> items) {
+    return Value(std::make_shared<std::vector<Value>>(items));
+}
+
+TEST(InterpreterTest, ForeignFunctionInterfaceRejectsInvalidCalls) {
+    const auto fixture = std::filesystem::path(platform::fs_executable_dir()) / RAVEN_FFI_FIXTURE_NAME;
+    std::ostringstream out;
+    Interpreter interp(out);
+    const auto handle = invoke_ffi(interp, "ffi_open", {Value(fixture.string())});
+    const auto call = [&](const char* symbol, const char* result, Value types, Value values) {
+        return invoke_ffi(interp, "ffi_call", {handle, Value(symbol), Value(result), types, values});
+    };
+    EXPECT_THROW(call("raven_test_strlen", "int", ffi_array({}), ffi_array({"x"})), RuntimeError);
+    EXPECT_THROW(call("raven_test_strlen", "int", ffi_array({"ptr"}), ffi_array({"x"})), RuntimeError);
+    EXPECT_THROW(call("raven_test_strlen", "double", ffi_array({"string"}), ffi_array({"x"})), RuntimeError);
+    EXPECT_THROW(call("raven_test_strlen", "int", ffi_array({"int"}), ffi_array({1.5})), RuntimeError);
+    EXPECT_THROW(call("raven_test_constant", "ptr", ffi_array({}), ffi_array({})), RuntimeError);
+    EXPECT_THROW(call("raven_test_multiply", "int", ffi_array({"double", "double"}), ffi_array({2, 3})), RuntimeError);
+    EXPECT_THROW(invoke_ffi(interp, "ffi_close", {Value(std::numeric_limits<double>::infinity())}), RuntimeError);
+    SandboxConfig sandbox;
+    sandbox.enabled = true;
+    sandbox.allow_ffi = false;
+    interp.set_sandbox(sandbox);
+    EXPECT_THROW(call("raven_test_constant", "int", ffi_array({}), ffi_array({})), RuntimeError);
+    sandbox.enabled = false;
+    interp.set_sandbox(sandbox);
+    EXPECT_EQ(call("raven_test_constant", "int", ffi_array({}), ffi_array({})).as_number(), 42);
+    EXPECT_TRUE(invoke_ffi(interp, "ffi_close", {handle}).as_bool());
+    EXPECT_FALSE(invoke_ffi(interp, "ffi_close", {handle}).as_bool());
+    EXPECT_THROW(call("raven_test_constant", "int", ffi_array({}), ffi_array({})), RuntimeError);
+}
+
+TEST(InterpreterTest, ForeignFunctionInterfaceCloseDuringActiveCall) {
+    const auto fixture = std::filesystem::path(platform::fs_executable_dir()) / RAVEN_FFI_FIXTURE_NAME;
+    platform::TemporaryDirectory dir;
+    ASSERT_FALSE(dir.path().empty());
+    std::ostringstream out;
+    Interpreter interp(out);
+    const auto handle = invoke_ffi(interp, "ffi_open", {Value(fixture.string())});
+    auto worker = std::async(std::launch::async, [handle, path = dir.path().string()]() {
+        std::ostringstream worker_out;
+        Interpreter worker_interp(worker_out);
+        return invoke_ffi(worker_interp, "ffi_call", {handle, "raven_test_block", "int",
+            ffi_array({"string"}), ffi_array({Value(path)})}).as_number();
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!std::filesystem::exists(dir.path() / "started") &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(std::filesystem::exists(dir.path() / "started"));
+    EXPECT_TRUE(invoke_ffi(interp, "ffi_close", {handle}).as_bool());
+    { std::ofstream release(dir.path() / "release"); }
+    EXPECT_EQ(worker.get(), 42);
 }
 
 TEST(InterpreterTest, DualEngineDifferentialParityForInLoops) {
@@ -1039,7 +1115,7 @@ TEST(InterpreterTest, MemoryManagerModularSubsystem) {
 }
 
 TEST(InterpreterTest, ConcurrencyModularSubsystem) {
-    auto& cm = concurrency::ChannelManager::instance();
+    auto& cm = ::raven::concurrency::ChannelManager::instance();
     int64_t ch_id = cm.create_channel(2);
     auto ch = cm.get_channel(ch_id);
     EXPECT_NE(ch, nullptr);
@@ -1047,7 +1123,7 @@ TEST(InterpreterTest, ConcurrencyModularSubsystem) {
     EXPECT_TRUE(cm.close_channel(ch_id));
     EXPECT_TRUE(ch->closed);
 
-    auto& wgm = concurrency::WaitGroupManager::instance();
+    auto& wgm = ::raven::concurrency::WaitGroupManager::instance();
     int64_t wg_id = wgm.create();
     EXPECT_TRUE(wgm.add(wg_id, 1));
     EXPECT_TRUE(wgm.done(wg_id));
@@ -1055,7 +1131,7 @@ TEST(InterpreterTest, ConcurrencyModularSubsystem) {
     // Calling done() when counter is already 0 must throw negative counter exception
     EXPECT_THROW(wgm.done(wg_id), std::runtime_error);
 
-    auto& mm = concurrency::MutexManager::instance();
+    auto& mm = ::raven::concurrency::MutexManager::instance();
     int64_t m_id = mm.create();
     EXPECT_TRUE(mm.lock(m_id));
     EXPECT_TRUE(mm.unlock(m_id));
@@ -1999,4 +2075,32 @@ TEST(InterpreterTest, BytecodeCompilerRejectsOversizedJumpInsteadOfTruncating) {
     EXPECT_FALSE(compiler.compile(statements));
     EXPECT_NE(compiler.error_message().find("branch"), std::string::npos);
     EXPECT_TRUE(chunk.code.empty());
+}
+
+
+TEST(InterpreterTest, FileIOPreservesBytesAndReportsFailure) {
+    raven::platform::TemporaryDirectory temp;
+    ASSERT_FALSE(temp.path().empty());
+    const auto file = (temp.path() / "binary file with spaces").string();
+    const std::string bytes("a\r\nb\0c\x1a", 7);
+    const std::string tail("\n\r\0", 3);
+    std::ostringstream out;
+    Interpreter interpreter(out);
+    auto invoke = [&](const std::string& name, std::vector<Value> arguments) {
+        const auto method = interpreter.globals()->get(Token{TokenType::Identifier, name, 1, 1});
+        return method.as_callable()->call(interpreter, arguments);
+    };
+    EXPECT_TRUE(invoke("write_file", {Value(file), Value(bytes)}).as_bool());
+    EXPECT_TRUE(invoke("append_file", {Value(file), Value(tail)}).as_bool());
+    const auto read = invoke("read_file", {Value(file)});
+    ASSERT_TRUE(read.is_string());
+    EXPECT_EQ(read.as_string(), bytes + tail);
+    std::ifstream raw(file, std::ios::binary);
+    std::ostringstream contents;
+    contents << raw.rdbuf();
+    EXPECT_EQ(contents.str(), bytes + tail);
+    EXPECT_TRUE(invoke("read_file", {Value(file + ".missing")}).is_nil());
+    const auto missing = (temp.path() / "missing" / "file").string();
+    EXPECT_FALSE(invoke("write_file", {Value(missing), Value(bytes)}).as_bool());
+    EXPECT_FALSE(invoke("append_file", {Value(missing), Value(bytes)}).as_bool());
 }

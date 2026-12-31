@@ -5,12 +5,26 @@ All notable changes to the Raven programming language are documented in this fil
 ## [Unreleased]
 
 ### Fixed
+- Reject malformed FFI argument lists, invalid integer conversions and unsupported signatures; keep libraries loaded while calls are active and enforce the FFI sandbox on invocation.
 - Corvus now uses 24-bit operands when `is` type checks refer to constants beyond index 255.
 - Array and map literals with more than 255 entries use wide collection instructions. Duplicate map keys follow source order (last value wins), matching the interpreter.
 - Explicit bytecode compilation rejects unsupported constructs and operand overflows instead of silently truncating or dropping code. Standalone packaging falls back to the AST runtime when a valid program cannot be lowered.
 - The canonical bytecode verifier checks instruction boundaries, function entries and arity, string operands and source-line tables. VM execution rejects malformed chunks, and disassembly occurs after verification. Deserialization rejects unknown tags and truncated payloads without allocating their claimed full lengths.
 
+### Portability
+- Fix macOS temporary-directory declarations and executable discovery through dyld.
+- Use direct argument-vector process launches for generated C++ (instead of shell commands), add MSVC/VCPKG host-link support, and select the matching OpenSSL library on macOS/Linux.
+- Capture subprocess stdout and preserve exit status across platforms. Run real host-compiler round-trip tests in paths with spaces and shell metacharacters.
+- Preserve CRLF, NUL and other bytes in file read/write/append; report failed writes.
+- Honor non-overwrite environment assignments on Windows for values of any length.
+
+### Packaging
+- Build runtime archives through a shared, non-publishing validation workflow. Verify extracted and installed CLI, standard library, cryptography, bytecode and standalone packaging from outside the checkout.
+- Select the actual latest stable release or a pinned release, verify archive SHA-256, check executable versions, and keep release tags and CMake version aligned.
+- Link OpenSSL statically for runtime-only distributions; isolate install prefix, PATH updates and optional editor integration.
+
 ### Testing
+- Use isolated temporary directories for package and environment tests, explicit shared-library FFI exports, and synchronized native-blocking safepoint checks rather than timer-based throughput assertions.
 - Add regression tests for wide operands, invalid bytecode, compiler limits and standalone interpreter fallback.
 - Run non-publishing pull-request CI on Windows and macOS as well as Linux. Existing Linux benchmark output checks now include an equivalent Go program alongside Rust and C++.
 

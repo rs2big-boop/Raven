@@ -1,153 +1,132 @@
 #!/usr/bin/env bash
-# ==============================================================================
-# Raven Programming Language — Universal Linux & macOS Installer
-#
-# Quick Install:
-#   curl -fsSL https://raw.githubusercontent.com/rs2big-boop/Raven/main/install.sh | bash
-# Local Install:
-#   ./install.sh
-# ==============================================================================
-set -e
+# Raven Linux/macOS installer. Use RAVEN_VERSION=vX.Y.Z to pin a released
+# version, RAVEN_INSTALL_PREFIX to isolate installation, and RAVEN_NO_PATH_UPDATE=1
+# / RAVEN_NO_EDITOR=1 to skip optional integration.
+set -euo pipefail
 
-VERSION="1.3.0"
-REPO_OWNER="rs2big-boop"
-REPO_NAME="Raven"
-
-echo "🐦 Installing Raven Programming Language v${VERSION}..."
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || echo "")"
-
-# Decide install prefix: prefer ~/.local if non-root or /usr/local if writable/root
-USE_SYSTEM=false
-if [ "$(id -u)" -eq 0 ]; then
-    USE_SYSTEM=true
-elif [ -w "/usr/local/bin" ]; then
-    USE_SYSTEM=true
+REPO="rs2big-boop/Raven"
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
-
-if [ "$USE_SYSTEM" = true ]; then
-    BIN_DIR="/usr/local/bin"
-    STDLIB_DIR="/usr/local/share/raven/stdlib"
-else
-    BIN_DIR="${HOME}/.local/bin"
-    STDLIB_DIR="${HOME}/.local/share/raven/stdlib"
+PREFIX="${RAVEN_INSTALL_PREFIX:-}"
+if [ -z "$PREFIX" ]; then
+    if [ "$(id -u)" -eq 0 ] || [ -w /usr/local/bin ]; then
+        PREFIX=/usr/local
+    else
+        PREFIX="$HOME/.local"
+    fi
 fi
+BIN_DIR="$PREFIX/bin"
+STDLIB_DIR="$PREFIX/share/raven/stdlib"
+TMP_DIR=""
+cleanup() { if [ -n "$TMP_DIR" ]; then rm -rf -- "$TMP_DIR"; fi; }
+trap cleanup EXIT
 
-mkdir -p "${BIN_DIR}"
-mkdir -p "${STDLIB_DIR}"
-
-# 1. Locate binaries
+ROOT="$SCRIPT_DIR"
 BIN_SOURCE=""
-if [ -n "${SCRIPT_DIR}" ] && [ -f "${SCRIPT_DIR}/build/raven" ]; then
-    BIN_SOURCE="${SCRIPT_DIR}/build"
-elif [ -n "${SCRIPT_DIR}" ] && [ -f "${SCRIPT_DIR}/bin/raven" ]; then
-    BIN_SOURCE="${SCRIPT_DIR}/bin"
-elif [ -f "./build/raven" ]; then
-    BIN_SOURCE="./build"
-fi
-
-# 2. Build if running in source repo without build
-if [ -z "${BIN_SOURCE}" ] && [ -n "${SCRIPT_DIR}" ] && [ -f "${SCRIPT_DIR}/CMakeLists.txt" ]; then
-    echo "🔨 Building Raven with CMake..."
-    cmake -B "${SCRIPT_DIR}/build" -DCMAKE_BUILD_TYPE=Release
-    cmake --build "${SCRIPT_DIR}/build" -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
-    BIN_SOURCE="${SCRIPT_DIR}/build"
-fi
-
-# 3. If still no binaries (e.g. piped from curl), download pre-built release tarball
-if [ -z "${BIN_SOURCE}" ]; then
+VERSION=""
+if [ -n "$ROOT" ] && [ -x "$ROOT/bin/raven" ]; then
+    BIN_SOURCE="$ROOT/bin"
+elif [ -n "$ROOT" ] && [ -x "$ROOT/build/raven" ]; then
+    BIN_SOURCE="$ROOT/build"
+elif [ -n "$ROOT" ] && [ -f "$ROOT/CMakeLists.txt" ]; then
+    echo "Building Raven from the local checkout..."
+    cmake -S "$ROOT" -B "$ROOT/build" -DCMAKE_BUILD_TYPE=Release -DRAVEN_BUILD_TESTS=OFF
+    cmake --build "$ROOT/build" --parallel "$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+    BIN_SOURCE="$ROOT/build"
+else
+    VERSION="${RAVEN_VERSION:-}"
+    VERSION="${VERSION#v}"
+    if [ -z "$VERSION" ]; then
+        latest="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")"
+        VERSION="${latest##*/}"
+        VERSION="${VERSION#v}"
+    fi
+    if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "Could not determine a stable Raven release version." >&2
+        exit 1
+    fi
     OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
     ARCH="$(uname -m)"
-    if [ "${ARCH}" = "x86_64" ]; then
-        ARCH="x86_64"
-    elif [ "${ARCH}" = "aarch64" ] || [ "${ARCH}" = "arm64" ]; then
-        ARCH="arm64"
-    fi
-
-    TAR_NAME="raven-v${VERSION}-${OS}-${ARCH}.tar.gz"
-    DOWNLOAD_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/v${VERSION}/${TAR_NAME}"
+    case "$ARCH" in aarch64|arm64) ARCH=arm64 ;; x86_64|amd64) ARCH=x86_64 ;; esac
+    NAME="raven-v$VERSION-$OS-$ARCH"
+    URL="https://github.com/$REPO/releases/download/v$VERSION/$NAME.tar.gz"
     TMP_DIR="$(mktemp -d)"
-
-    echo "🌐 Downloading pre-built binary for ${OS}-${ARCH} from GitHub Releases..."
-    if curl -fsSL "${DOWNLOAD_URL}" -o "${TMP_DIR}/${TAR_NAME}" 2>/dev/null; then
-        tar -xzf "${TMP_DIR}/${TAR_NAME}" -C "${TMP_DIR}"
-        EXTRACTED_DIR="$(find "${TMP_DIR}" -maxdepth 1 -type d -name "raven-*" | head -n1)"
-        if [ -d "${EXTRACTED_DIR}/bin" ]; then
-            BIN_SOURCE="${EXTRACTED_DIR}/bin"
-            cp -r "${EXTRACTED_DIR}/stdlib/"* "${STDLIB_DIR}/" 2>/dev/null || true
+    if curl -fsSL "$URL" -o "$TMP_DIR/$NAME.tar.gz"; then
+        curl -fsSL "$URL.sha256" -o "$TMP_DIR/$NAME.tar.gz.sha256"
+        expected="$(awk 'NR==1 { print tolower($1) }' "$TMP_DIR/$NAME.tar.gz.sha256")"
+        if command -v sha256sum >/dev/null; then
+            actual="$(sha256sum "$TMP_DIR/$NAME.tar.gz" | awk '{print $1}')"
+        else
+            actual="$(shasum -a 256 "$TMP_DIR/$NAME.tar.gz" | awk '{print $1}')"
         fi
+        if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]] || [ "$expected" != "$actual" ]; then
+            echo "Raven archive SHA-256 verification failed." >&2
+            exit 1
+        fi
+        tar -xzf "$TMP_DIR/$NAME.tar.gz" -C "$TMP_DIR"
+        ROOT="$TMP_DIR/$NAME"
+        BIN_SOURCE="$ROOT/bin"
     else
-        echo "⚠️  Pre-built release archive not yet uploaded for ${OS}-${ARCH}."
-        echo "   Falling back to building from source..."
-        git clone --depth 1 "https://github.com/${REPO_OWNER}/${REPO_NAME}.git" "${TMP_DIR}/Raven"
-        cmake -B "${TMP_DIR}/Raven/build" -DCMAKE_BUILD_TYPE=Release
-        cmake --build "${TMP_DIR}/Raven/build" -j"$(nproc 2>/dev/null || echo 2)"
-        BIN_SOURCE="${TMP_DIR}/Raven/build"
-        cp -r "${TMP_DIR}/Raven/stdlib/"* "${STDLIB_DIR}/" 2>/dev/null || true
+        echo "No binary for $OS-$ARCH; building pinned source v$VERSION..."
+        ROOT="$TMP_DIR/Raven"
+        git clone --depth 1 --branch "v$VERSION" "https://github.com/$REPO.git" "$ROOT"
+        cmake -S "$ROOT" -B "$ROOT/build" -DCMAKE_BUILD_TYPE=Release -DRAVEN_BUILD_TESTS=OFF
+        cmake --build "$ROOT/build" --parallel "$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+        BIN_SOURCE="$ROOT/build"
     fi
 fi
 
-# 4. Copy binaries
-echo "📦 Installing binaries to ${BIN_DIR}..."
-cp "${BIN_SOURCE}/raven"  "${BIN_DIR}/raven"
-cp "${BIN_SOURCE}/ravenc" "${BIN_DIR}/ravenc"
-cp "${BIN_SOURCE}/rvm"    "${BIN_DIR}/rvm"
-chmod +x "${BIN_DIR}/raven" "${BIN_DIR}/ravenc" "${BIN_DIR}/rvm"
-
-# 5. Copy stdlib if available locally
-if [ -n "${SCRIPT_DIR}" ] && [ -d "${SCRIPT_DIR}/stdlib" ]; then
-    echo "📚 Installing standard library to ${STDLIB_DIR}..."
-    cp -r "${SCRIPT_DIR}/stdlib/"* "${STDLIB_DIR}/"
+for tool in raven ravenc rvm; do
+    [ -x "$BIN_SOURCE/$tool" ] || { echo "Missing executable: $BIN_SOURCE/$tool" >&2; exit 1; }
+done
+[ -d "$ROOT/stdlib" ] && [ -f "$ROOT/stdlib/math.rvn" ] || {
+    echo "Missing Raven standard library in $ROOT" >&2; exit 1;
+}
+source_banner="$("$BIN_SOURCE/raven" --version)"
+if [[ ! "$source_banner" =~ ^Raven[[:space:]]([0-9]+\.[0-9]+\.[0-9]+)([[:space:]]|$) ]]; then
+    echo "Raven binary version could not be verified: $source_banner" >&2
+    exit 1
 fi
-
-# 6. Ensure PATH contains BIN_DIR
-PATH_ADDED=false
-case ":${PATH}:" in
-    *":${BIN_DIR}:"*) ;;
-    *)
-        for RC in "${HOME}/.bashrc" "${HOME}/.zshrc" "${HOME}/.profile"; do
-            if [ -f "${RC}" ] && ! grep -q "${BIN_DIR}" "${RC}"; then
-                echo "export PATH=\"${BIN_DIR}:\$PATH\"" >> "${RC}"
-                PATH_ADDED=true
-            fi
-        done
-        ;;
-esac
-
-# 7. Install VS Code / Cursor extension when possible
-EXT_INSTALLED=false
-if [ -n "${SCRIPT_DIR}" ] && [ -f "${SCRIPT_DIR}/scripts/install_vscode_ext.sh" ]; then
-    echo "🧩 Installing Raven editor extension..."
-    if bash "${SCRIPT_DIR}/scripts/install_vscode_ext.sh"; then
-        EXT_INSTALLED=true
+if [ -n "$VERSION" ] && [ "${BASH_REMATCH[1]}" != "$VERSION" ]; then
+    echo "Release v$VERSION contains a binary reporting v${BASH_REMATCH[1]}; refusing a mislabelled installation." >&2
+    exit 1
+fi
+mkdir -p "$BIN_DIR" "$STDLIB_DIR"
+for tool in raven ravenc rvm rvndb; do
+    if [ -x "$BIN_SOURCE/$tool" ]; then
+        cp "$BIN_SOURCE/$tool" "$BIN_DIR/$tool"
+        chmod +x "$BIN_DIR/$tool"
     fi
-elif [ -f "${SCRIPT_DIR}/editors/vscode/out/extension.js" ]; then
-    echo "🧩 Installing Raven editor extension..."
-    if bash "${SCRIPT_DIR}/scripts/install_vscode_ext.sh" 2>/dev/null; then
-        EXT_INSTALLED=true
-    fi
+done
+cp -R "$ROOT/stdlib/." "$STDLIB_DIR/"
+if [ -d "$ROOT/licenses" ]; then
+    mkdir -p "$PREFIX/share/raven/licenses"
+    cp -R "$ROOT/licenses/." "$PREFIX/share/raven/licenses/"
 fi
 
-echo ""
-echo "================================================================"
-echo "  🐦 Raven Programming Language successfully installed!"
-echo "================================================================"
-echo "  Binaries : ${BIN_DIR}"
-echo "  Stdlib   : ${STDLIB_DIR}"
-if [ "${EXT_INSTALLED}" = true ]; then
-    echo "  Editor   : VS Code / Cursor extension installed (reload window)"
+# Verify the installed tools before changing profiles or announcing success.
+banner="$("$BIN_DIR/raven" --version)"
+echo "$banner"
+if [[ ! "$banner" =~ ^Raven[[:space:]][0-9]+\.[0-9]+\.[0-9]+([[:space:]]|$) ]]; then
+    echo "Installed binary did not report a Raven version." >&2
+    exit 1
 fi
-echo ""
-echo "  Tools installed:"
-echo "    • raven   - Driver, REPL, Package Manager & Toolchain"
-echo "    • ravenc  - Corvus Bytecode Compiler & Native Packager"
-echo "    • rvm     - Ultra-fast Virtual Machine Execution Engine"
-echo ""
-if [ "$PATH_ADDED" = true ]; then
-    echo "  💡 Added ${BIN_DIR} to your shell profile."
-    echo "     Run 'source ~/.bashrc' (or restart your terminal) to begin."
-else
-    echo "  Verify installation with:"
-    echo "    raven --version"
+
+if [ "${RAVEN_NO_PATH_UPDATE:-0}" != 1 ]; then
+    case ":$PATH:" in
+        *":$BIN_DIR:"*) ;;
+        *)
+            for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
+                if [ -f "$rc" ] && ! grep -Fq "$BIN_DIR" "$rc"; then
+                    printf '\nexport PATH=%q:"$PATH"\n' "$BIN_DIR" >> "$rc"
+                fi
+            done
+            ;;
+    esac
 fi
-echo ""
+if [ "${RAVEN_NO_EDITOR:-0}" != 1 ] && [ -f "$ROOT/scripts/install_vscode_ext.sh" ]; then
+    bash "$ROOT/scripts/install_vscode_ext.sh" || echo "Editor integration skipped." >&2
+fi
+echo "Raven installed to $BIN_DIR. Standard library: $STDLIB_DIR"
