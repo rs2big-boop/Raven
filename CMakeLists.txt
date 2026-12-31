@@ -142,7 +142,7 @@ if(RAVEN_COMPACT_VALUES)
     target_compile_definitions(raven_core PUBLIC RAVEN_COMPACT_VALUES)
 endif()
 
-option(RAVEN_LLVM_JIT "Experimental native numeric loops (LLVM 17-19)" OFF)
+option(RAVEN_LLVM_JIT "Experimental numeric JIT and text object emission (LLVM 17-19)" OFF)
 if(RAVEN_LLVM_JIT)
     find_program(RAVEN_LLVM_CONFIG NAMES llvm-config-19 llvm-config-18 llvm-config-17 llvm-config REQUIRED)
     execute_process(COMMAND ${RAVEN_LLVM_CONFIG} --version OUTPUT_VARIABLE LLVM_VERSION_STRING OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -153,7 +153,8 @@ if(RAVEN_LLVM_JIT)
     execute_process(COMMAND ${RAVEN_LLVM_CONFIG} --includedir OUTPUT_VARIABLE LLVM_HEADERS OUTPUT_STRIP_TRAILING_WHITESPACE)
     execute_process(COMMAND ${RAVEN_LLVM_CONFIG} --libdir OUTPUT_VARIABLE LLVM_LIBDIR OUTPUT_STRIP_TRAILING_WHITESPACE)
     find_library(RAVEN_LLVM NAMES LLVM-${LLVM_MAJOR} LLVM HINTS "${LLVM_LIBDIR}" NO_DEFAULT_PATH REQUIRED)
-    target_sources(raven_core PRIVATE src/vm/loop_jit.cpp)
+    target_sources(raven_core PRIVATE src/vm/loop_jit.cpp src/native/object_emitter.cpp)
+    add_library(raven_text STATIC src/native/text_runtime.cpp)
     target_include_directories(raven_core SYSTEM PRIVATE "${LLVM_HEADERS}")
     target_compile_definitions(raven_core PUBLIC RAVEN_LLVM_JIT)
     target_link_libraries(raven_core PRIVATE ${RAVEN_LLVM})
@@ -293,6 +294,9 @@ install(DIRECTORY include/raven/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/raven
     FILES_MATCHING PATTERN "*.hpp"
 )
+if(TARGET raven_text)
+    install(TARGETS raven_text ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+endif()
 install(TARGETS raven_core
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )

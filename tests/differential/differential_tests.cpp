@@ -907,3 +907,40 @@ TEST(DifferentialTest, NumericIndexConversionsAreBoundedForRandomDoubleBits) {
         }
     }
 }
+
+TEST(DifferentialTest, HotDivisionRemainderAndNegation) {
+    assert_differential_match(R"(
+        fn transform(n) {
+            let x = 1;
+            while (n != 0) {
+                x = -x / 2 + n % 11;
+                n = n - 1;
+            }
+            return x;
+        }
+        print(transform(6000));
+    )");
+    EXPECT_EQ(run_with_vm(R"(
+        fn divide(n) {
+            let total = 0;
+            while (n > 0) {
+                n = n - 1;
+                total = total + 1 / n;
+            }
+            return total;
+        }
+        print(divide(5000));
+    )"), "Runtime error: division by zero.\n");
+}
+
+TEST(DifferentialTest, SplitJoinPreservesEmptyAndMixedFields) {
+    const std::string line(1500, ',');
+    EXPECT_EQ(run_with_vm("print(join(split(\"" + line + "\", \",\"), \"|\"));"),
+              std::string(line.size(), '|'));
+    assert_differential_match(R"(
+        print(join(split("ab", ""), ":"));
+        print(join(["text", 42, true], "-"));
+        print(join([], ","));
+        print(join(split("::a::::b::", "::"), "/"));
+    )");
+}

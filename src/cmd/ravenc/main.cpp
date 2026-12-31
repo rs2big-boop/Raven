@@ -12,6 +12,9 @@
 #include "raven/compiler.hpp"
 #include "raven/lexer.hpp"
 #include "raven/native/native_compiler.hpp"
+#ifdef RAVEN_LLVM_JIT
+#include "raven/native/object_emitter.hpp"
+#endif
 #include "raven/optimizer.hpp"
 #include "raven/parser.hpp"
 #include "raven/platform/filesystem.hpp"
@@ -71,6 +74,7 @@ void print_usage() {
               << "Options:\n"
               << "  -o <file>       Output compiled file (default: <input>.rvc or executable)\n"
               << "  --native        Package a standalone executable with Raven's own engine (no host C++ compiler)\n"
+              << "  --emit-object   Emit a host object for text pipelines (LLVM build)\n"
               << "  --c-backend     (Optional) Compile using host C++ compiler\n"
               << "  --emit-c, --cpp Emit generated C++ native source code\n"
               << "  -O, --optimize  Enable optimizations\n"
@@ -122,6 +126,7 @@ int main(int argc, char* argv[]) {
     std::string output_path;
     bool optimize = false;
     bool disasm = false;
+    bool emit_object = false;
     bool native = false;
     bool emit_c = false;
     bool c_backend = false;
@@ -137,6 +142,8 @@ int main(int argc, char* argv[]) {
             disasm = true;
         } else if (arg == "--native" || arg == "--standalone") {
             native = true;
+        } else if (arg == "--emit-object") {
+            emit_object = true;
         } else if (arg == "--c-backend") {
             c_backend = true;
             native = true;
@@ -161,7 +168,8 @@ int main(int argc, char* argv[]) {
 
     if (output_path.empty()) {
         auto output = fs::path(input_path);
-        if (emit_c) output.replace_extension(".cpp");
+        if (emit_object) output.replace_extension(".o");
+        else if (emit_c) output.replace_extension(".cpp");
         else if (!native) output.replace_extension(".rvc");
 #ifdef _WIN32
         else output.replace_extension(".exe");
@@ -170,6 +178,22 @@ int main(int argc, char* argv[]) {
         else output += ".bin";
 #endif
         output_path = output.string();
+    }
+
+    if (emit_object) {
+        if (native || emit_c || disasm) {
+            std::cerr << "--emit-object cannot be combined with other output modes\n";
+            return 1;
+        }
+        std::error_code ec;
+        if (fs::equivalent(input_path, output_path, ec)) {
+            std::cerr << "Object output would overwrite the source file\n";
+            return 1;
+        }
+#ifndef RAVEN_LLVM_JIT
+        std::cerr << "--emit-object requires a build with RAVEN_LLVM_JIT=ON\n";
+        return 1;
+#endif
     }
 
     std::ifstream file(input_path);
@@ -194,6 +218,9 @@ int main(int argc, char* argv[]) {
         return 65;
     }
 
+#ifdef RAVEN_LLVM_JIT
+    if (emit_object) return raven::native::emit_object(statements, output_path) ? 0 : 1;
+#endif
     if (optimize) {
         statements = Optimizer::optimize(statements);
     }
