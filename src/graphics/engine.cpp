@@ -386,7 +386,41 @@ Vec3 project4_unchecked(Vec4 p,double distance) {
     return {p.x*factor,p.y*factor,p.z*factor};
 }
 Vec4 interpolate(Vec4 a,Vec4 b,double t) {
-    return {a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t,a.w+(b.w-a.w)*t};
+    return {std::lerp(a.x,b.x,t),std::lerp(a.y,b.y,t),std::lerp(a.z,b.z,t),std::lerp(a.w,b.w,t)};
+}
+Vec4 intersect4(Vec4 a,Vec4 b,double max_w) {
+    auto point=interpolate(a,b,std::clamp((max_w-a.w)/(b.w-a.w),0.,1.));
+    point.w=max_w; // avoid roundoff crossing the projection singularity
+    return point;
+}
+void draw_triangle4(Canvas& canvas,Vec4 a,Vec4 b,Vec4 c,double distance,double max_w,Color color) {
+    // Sutherland-Hodgman clipping against a single 4D near plane produces
+    // at most four vertices. Project only after clipping; a clipped edge
+    // remains straight under perspective projection.
+    const std::array<Vec4,3> input{a,b,c};
+    std::array<Vec4,4> polygon{};
+    std::size_t count=0;
+    Vec4 prev=input.back();
+    bool prev_inside=prev.w<=max_w;
+    for(auto cur:input){
+        const bool inside=cur.w<=max_w;
+        if(inside!=prev_inside)polygon[count++]=intersect4(prev,cur,max_w);
+        if(inside)polygon[count++]=cur;
+        prev=cur;prev_inside=inside;
+    }
+    if(count<3)return;
+    const auto first=project4_unchecked(polygon[0],distance);
+    for(std::size_t i=2;i<count;++i)
+        draw_triangle(canvas,{first},{project4_unchecked(polygon[i-1],distance)},
+                      {project4_unchecked(polygon[i],distance)},color);
+}
+template<class Point>
+void validate_mesh(std::span<const Point> vertices,std::span<const MeshFace> faces) {
+    if(vertices.size()>max_mesh_vertices||faces.size()>max_mesh_faces)
+        throw std::runtime_error("Mesh exceeds vertex or face capacity.");
+    for(const auto& point:vertices)validate(point);
+    for(const auto& face:faces)for(auto index:face.indices)
+        if(index>=vertices.size())throw std::runtime_error("Mesh face index is out of bounds.");
 }
 
 
@@ -676,6 +710,12 @@ void triangle3(Handle id,Vec3 a,Vec3 b,Vec3 c0,Color color) {
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     draw_triangle(c,{a},{b},{c0},color);
 }
+void mesh3(Handle id,std::span<const Vec3> vertices,std::span<const MeshFace> faces) {
+    validate_mesh(vertices,faces);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    for(const auto& f:faces)
+        draw_triangle(c,{vertices[f.indices[0]]},{vertices[f.indices[1]]},{vertices[f.indices[2]]},f.color);
+}
 void textured_triangle3(Handle dst,Handle src,Vec3 a,Vec3 b,Vec3 c0,
                         Vec2 ua,Vec2 ub,Vec2 uc,Color tint) {
     validate(a);validate(b);validate(c0);
@@ -717,7 +757,7 @@ Vec4 rotate4(Vec4 p,int axis_a,int axis_b,double radians) {
 }
 std::optional<Vec3> project4(Vec4 p,double distance) {
     validate(p);
-    if(distance-p.w<near4(distance))return std::nullopt;
+    if(p.w>distance-near4(distance))return std::nullopt;
     return project4_unchecked(p,distance);
 }
 void line4(Handle id,Vec4 a,Vec4 b,double distance,Color color) {
@@ -725,9 +765,24 @@ void line4(Handle id,Vec4 a,Vec4 b,double distance,Color color) {
     const double max_w=distance-near4(distance);
     auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(id);
     if(a.w>max_w&&b.w>max_w)return;
-    if(a.w>max_w){a=interpolate(a,b,(max_w-a.w)/(b.w-a.w));a.w=max_w;}
-    else if(b.w>max_w){b=interpolate(b,a,(max_w-b.w)/(a.w-b.w));b.w=max_w;}
+    if(a.w>max_w)a=intersect4(a,b,max_w);
+    else if(b.w>max_w)b=intersect4(b,a,max_w);
     draw_line3(canvas,project4_unchecked(a,distance),project4_unchecked(b,distance),color);
 }
+
+void triangle4(Handle id,Vec4 a,Vec4 b,Vec4 c,double distance,Color color) {
+    validate(a);validate(b);validate(c);
+    const double max_w=distance-near4(distance);
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    draw_triangle4(e.get(id),a,b,c,distance,max_w,color);
+}
+void mesh4(Handle id,std::span<const Vec4> vertices,std::span<const MeshFace> faces,double distance) {
+    const double max_w=distance-near4(distance);
+    validate_mesh(vertices,faces);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    for(const auto& f:faces)
+        draw_triangle4(c,vertices[f.indices[0]],vertices[f.indices[1]],vertices[f.indices[2]],distance,max_w,f.color);
+}
+
 
 } // namespace raven::graphics

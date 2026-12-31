@@ -50,3 +50,11 @@ fn graphics_button(handle, input, x, y, width, height, label) {
     gfx_text(handle,x+floor((width-size[0])/2),y+floor((height-size[1])/2),label,2,240,248,255);
     return hover && input.mouse_pressed % 2 == 1;
 }
+
+fn graphics_mesh3(handle, vertices, faces) { gfx_mesh3(handle,vertices,faces); }
+fn graphics_triangle4(handle, a, b, c, distance, rgb) {
+    gfx_triangle4(handle,a,b,c,distance,rgb[0],rgb[1],rgb[2]);
+}
+fn graphics_mesh4(handle, vertices, faces, distance) {
+    gfx_mesh4(handle,vertices,faces,distance);
+}

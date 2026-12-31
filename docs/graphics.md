@@ -115,8 +115,9 @@ raven --vm examples/graphics/tesseract4d_window.rvn
 
 Coordinates and angles must be finite and bounded (±1e9). 4D projection
 distance must be in 0.01..1e9. The tesseract examples use 16 vertices and
-32 edges. This foundation does not yet include 4D polytope face/volume
-rasterization or four-dimensional collision physics.
+32 edges. Filled projected surface triangles and indexed meshes are
+explained below; [Raven Physics](physics.md) covers four-dimensional
+collision queries. True 4D volume rasterization is not implemented.
 
 ## Image assets, sprites and lit textures
 
@@ -179,3 +180,33 @@ raven --vm examples/graphics/dashboard.rvn
 ```
 
 For continuous 2D/3D/4D collision and restitution response, see [Raven Physics](physics.md).
+
+## Indexed meshes and 4D filled surfaces
+
+| Function | Meaning |
+| --- | --- |
+| `gfx_mesh3(handle,vertices,faces)` | Draw indexed, flat-colored 3D triangles in one batch |
+| `gfx_triangle4(handle,a,b,c,distance,r,g,b)` | Clip and project a filled 4D triangle |
+| `gfx_mesh4(handle,vertices,faces,distance)` | Draw indexed, flat-colored 4D surface triangles in one batch |
+
+Vertices contain three or four coordinates. Each face row is
+`[i,j,k,r,g,b]`, where indices are zero-based into the vertex array.
+Meshes are limited to 65,536 vertices and 32,768 triangles per call. All
+vertices and indices are validated before drawing. Color, camera, depth
+and clipping semantics match individual triangles. Mesh data is supplied
+as arrays; an external OBJ/glTF model loader is not yet included.
+
+4D surfaces clip against the fourth-coordinate near plane **before**
+perspective projection. The resulting polygon (at most four vertices)
+is triangulated, frustum-clipped again in 3D, and rendered with the
+regular 3D depth buffer. This depicts the projected surfaces of a
+four-dimensional object, not full 4D cell visibility or volume rendering.
+Overlapping projected faces can obscure each other; wireframes expose
+internal structure. Equal projected depth retains the first drawn surface.
+
+```sh
+raven --vm examples/graphics/tesseract4d_faces.rvn
+# 24 square faces / 48 triangles; side-by-side solid and wireframe PPM
+raven --vm examples/graphics/tesseract4d_faces_window.rvn
+# arrows rotate in 4D, Space pauses, Escape exits
+```

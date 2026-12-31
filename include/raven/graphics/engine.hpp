@@ -4,6 +4,9 @@
 #include <string>
 #include <string_view>
 #include <optional>
+#include <span>
+#include <array>
+#include <cstddef>
 
 namespace raven::graphics {
 
@@ -24,6 +27,9 @@ struct Input {
 struct Vec2 { double x, y; };
 struct Vec3 { double x, y, z; };
 struct Vec4 { double x, y, z, w; };
+struct MeshFace { std::array<std::size_t,3> indices; Color color; };
+inline constexpr std::size_t max_mesh_vertices=65536;
+inline constexpr std::size_t max_mesh_faces=32768;
 
 struct Camera {
     Vec3 eye{0, 0, -5};
@@ -66,6 +72,8 @@ void set_camera(Handle, const Camera&);
 std::optional<Vec3> project3(Handle, Vec3);
 void line3(Handle, Vec3, Vec3, Color);
 void triangle3(Handle, Vec3, Vec3, Vec3, Color);
+// Indexed triangles; all vertices/indices are validated before drawing.
+void mesh3(Handle, std::span<const Vec3>, std::span<const MeshFace>);
 void textured_triangle3(Handle destination, Handle texture, Vec3 a, Vec3 b, Vec3 c,
                         Vec2 uv_a, Vec2 uv_b, Vec2 uv_c, Color tint);
 // Lambert diffuse plus ambient. Direction points toward the light.
@@ -74,5 +82,8 @@ Vec3 rotate3(Vec3, int axis, double radians);
 Vec4 rotate4(Vec4, int axis_a, int axis_b, double radians);
 std::optional<Vec3> project4(Vec4, double distance);
 void line4(Handle, Vec4, Vec4, double distance, Color);
+// Clip the original 4D face before projecting to the 3D depth buffer.
+void triangle4(Handle, Vec4, Vec4, Vec4, double distance, Color);
+void mesh4(Handle, std::span<const Vec4>, std::span<const MeshFace>, double distance);
 
 } // namespace raven::graphics

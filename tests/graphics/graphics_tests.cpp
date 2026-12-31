@@ -367,3 +367,82 @@ TEST(GraphicsTest, TextAndInputBuiltinsMatchEngines) {
     EXPECT_EQ(ast.str(),"[24, 16]\n[255, 200, 20]\n[0, 0, 0]\n0\n0\nfalse\nfalse\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, FourDimensionalFacesClipAndDepthTest) {
+    const auto frame=gfx::canvas(80,80),reference=gfx::canvas(80,80);
+    constexpr gfx::Color red{255,40,20},green{20,255,40},black{0,0,0};
+    gfx::triangle4(frame,{-1,-1,0,0},{1,-1,0,0},{0,1,0,0},4,red);
+    gfx::triangle3(reference,{-1,-1,0},{1,-1,0},{0,1,0},red);
+    for(int y=0;y<80;++y)for(int x=0;x<80;++x)
+        EXPECT_EQ(gfx::get_pixel(frame,x,y),gfx::get_pixel(reference,x,y));
+    gfx::triangle4(frame,{-2,-2,2,0},{2,-2,2,0},{0,2,2,0},4,green);
+    EXPECT_EQ(gfx::get_pixel(frame,40,40),red);
+    gfx::clear(frame,black);
+    gfx::triangle4(frame,{-1,-1,0,5},{1,-1,0,5},{0,1,0,5},4,green);
+    EXPECT_EQ(gfx::get_pixel(frame,40,40),black);
+    // One vertex behind the 4D near plane: projected visible polygon
+    // fills the screen center and is clipped before any singular division.
+    gfx::triangle4(frame,{-.5,-.5,0,0},{.5,-.5,0,0},{0,2,0,5},4,green);
+    EXPECT_EQ(gfx::get_pixel(frame,40,40),green);
+    gfx::clear(frame,black);
+    gfx::triangle4(frame,{0,-.5,0,0},{-1,2,0,5},{1,2,0,5},4,red);
+    EXPECT_EQ(gfx::get_pixel(frame,40,40),red);
+    EXPECT_THROW(gfx::triangle4(frame,{0,0,0,0},{1,1,1,1},{2,2,2,2},0,red),std::runtime_error);
+    EXPECT_THROW(gfx::triangle4(frame,{NAN,0,0,0},{1,1,1,1},{2,2,2,2},4,red),std::runtime_error);
+    // Same 4D near-boundary definition for point, segment and face APIs.
+    const double boundary=4-4e-6;
+    EXPECT_TRUE(gfx::project4({0,0,0,boundary},4));
+    EXPECT_FALSE(gfx::project4({0,0,0,std::nextafter(boundary,4.)},4));
+    gfx::close(reference);gfx::close(frame);
+}
+
+TEST(GraphicsTest, IndexedMeshesMatchIndividualTrianglesAndValidateBeforeDraw) {
+    const auto frame=gfx::canvas(64,64),reference=gfx::canvas(64,64);
+    const std::array<gfx::Vec3,4> points{{{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}}};
+    const std::array<gfx::Vec4,4> points4{{{-1,-1,0,0},{1,-1,0,0},{1,1,0,0},{-1,1,0,0}}};
+    const std::array<gfx::MeshFace,2> faces{{{{0,1,2},{255,100,20}},{{0,2,3},{20,180,255}}}};
+    for(const auto& f:faces)gfx::triangle3(reference,points[f.indices[0]],points[f.indices[1]],points[f.indices[2]],f.color);
+    gfx::mesh3(frame,points,faces);
+    for(int y=0;y<64;++y)for(int x=0;x<64;++x)
+        EXPECT_EQ(gfx::get_pixel(frame,x,y),gfx::get_pixel(reference,x,y));
+    gfx::clear(frame,{0,0,0});
+    gfx::mesh4(frame,points4,faces,4);
+    for(int y=0;y<64;++y)for(int x=0;x<64;++x)
+        EXPECT_EQ(gfx::get_pixel(frame,x,y),gfx::get_pixel(reference,x,y));
+    constexpr gfx::Color black{0,0,0};
+    gfx::clear(frame,black);
+    auto invalid=faces;invalid[1].indices[2]=4;
+    EXPECT_THROW(gfx::mesh3(frame,points,invalid),std::runtime_error);
+    EXPECT_THROW(gfx::mesh4(frame,points4,invalid,4),std::runtime_error);
+    for(int y=0;y<64;++y)for(int x=0;x<64;++x)EXPECT_EQ(gfx::get_pixel(frame,x,y),black);
+    auto bad=points;bad[3].x=NAN;
+    EXPECT_THROW(gfx::mesh3(frame,bad,faces),std::runtime_error);
+    EXPECT_THROW(gfx::mesh4(frame,points4,faces,NAN),std::runtime_error);
+    EXPECT_THROW(gfx::mesh3(frame,std::vector<gfx::Vec3>(gfx::max_mesh_vertices+1),{}),std::runtime_error);
+    EXPECT_THROW(gfx::mesh3(frame,points,std::vector<gfx::MeshFace>(gfx::max_mesh_faces+1)),std::runtime_error);
+    gfx::close(reference);gfx::close(frame);
+}
+
+TEST(GraphicsTest, MeshBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let h=gfx_canvas(64,64);
+        let vertices=[[-1,-1,0],[1,-1,0],[0,1,0]];
+        gfx_mesh3(h,vertices,[[0,1,2,255,80,0]]);
+        println(gfx_get_pixel(h,32,32));
+        gfx_clear(h,0,0,0);
+        let vertices4=[[-1,-1,0,0],[1,-1,0,0],[0,1,0,0]];
+        gfx_mesh4(h,vertices4,[[0,1,2,20,255,0]],4);
+        println(gfx_get_pixel(h,32,32));
+        gfx_clear(h,0,0,0);
+        gfx_triangle4(h,vertices4[0],vertices4[1],vertices4[2],4,10,20,255);
+        println(gfx_get_pixel(h,32,32));
+        gfx_close(h);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[255, 80, 0]\n[20, 255, 0]\n[10, 20, 255]\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

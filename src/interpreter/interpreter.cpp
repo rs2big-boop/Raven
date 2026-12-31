@@ -843,6 +843,45 @@ void Interpreter::register_builtins() {
         return Value();
     });
 
+    // Indexed mesh face rows contain three zero-based vertex indices and
+    // three RGB integer components: [i,j,k,r,g,b].
+    const auto gfx_faces = [gfx_int,gfx_color](const Value& value) {
+        if(!value.is_array() || value.as_array()->size()>graphics::max_mesh_faces)
+            throw std::runtime_error("Mesh faces require an array of at most 32768 rows.");
+        std::vector<graphics::MeshFace> result;
+        result.reserve(value.as_array()->size());
+        for(const auto& face:*value.as_array()){
+            if(!face.is_array()||face.as_array()->size()!=6)
+                throw std::runtime_error("Mesh face expects [i,j,k,r,g,b].");
+            const auto& a=*face.as_array();
+            std::array<std::size_t,3> indices{};
+            for(std::size_t i=0;i<3;++i)
+                indices[i]=static_cast<std::size_t>(gfx_int(a[i],"mesh index",0,graphics::max_mesh_vertices-1));
+            result.push_back({indices,gfx_color(a,3)});
+        }
+        return result;
+    };
+    def("gfx_mesh3", 3, [gfx_handle,gfx_vec3,gfx_faces](Interpreter&, const std::vector<Value>& a) -> Value {
+        if(!a[1].is_array()||a[1].as_array()->size()>graphics::max_mesh_vertices)
+            throw std::runtime_error("Mesh vertices require an array of at most 65536 points.");
+        std::vector<graphics::Vec3> vertices;vertices.reserve(a[1].as_array()->size());
+        for(const auto& p:*a[1].as_array())vertices.push_back(gfx_vec3(p));
+        auto faces=gfx_faces(a[2]);
+        graphics::mesh3(gfx_handle(a[0]),vertices,faces);return Value();
+    });
+    def("gfx_triangle4", 8, [gfx_handle,gfx_vec4,gfx_number,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::triangle4(gfx_handle(a[0]),gfx_vec4(a[1]),gfx_vec4(a[2]),gfx_vec4(a[3]),
+                            gfx_number(a[4]),gfx_color(a,5));return Value();
+    });
+    def("gfx_mesh4", 4, [gfx_handle,gfx_vec4,gfx_faces,gfx_number](Interpreter&, const std::vector<Value>& a) -> Value {
+        if(!a[1].is_array()||a[1].as_array()->size()>graphics::max_mesh_vertices)
+            throw std::runtime_error("Mesh vertices require an array of at most 65536 points.");
+        std::vector<graphics::Vec4> vertices;vertices.reserve(a[1].as_array()->size());
+        for(const auto& p:*a[1].as_array())vertices.push_back(gfx_vec4(p));
+        auto faces=gfx_faces(a[2]);
+        graphics::mesh4(gfx_handle(a[0]),vertices,faces,gfx_number(a[3]));return Value();
+    });
+
     // Dimension-independent collision primitives are headless and do not
     // require the graphics engine or an SDL2 window.
     const auto phys_vector = [](const Value& value) -> std::vector<double> {

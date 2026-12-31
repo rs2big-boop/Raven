@@ -13,12 +13,14 @@ let faces = [
 let colors = [[64,156,220],[200,80,90],[42,120,180],[56,180,170],[68,75,130],[240,180,70]];
 let vertices = [];
 for (let point in points) { push(vertices, gfx_rotate3(gfx_rotate3(point, 1, 0.35), 0, -0.22)); }
+let triangles=[];
 let i = 0;
 while (i < len(faces)) {
     let f = faces[i]; let c = colors[i];
-    gfx_triangle3(frame, vertices[f[0]], vertices[f[1]], vertices[f[2]], c[0],c[1],c[2]);
-    gfx_triangle3(frame, vertices[f[0]], vertices[f[2]], vertices[f[3]], c[0],c[1],c[2]);
+    push(triangles,[f[0],f[1],f[2],c[0],c[1],c[2]]);
+    push(triangles,[f[0],f[2],f[3],c[0],c[1],c[2]]);
     i = i + 1;
 }
+gfx_mesh3(frame,vertices,triangles);
 println(gfx_save_ppm(frame, "raven-cube3d.ppm"));
 gfx_close(frame);
