@@ -7,163 +7,22 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+  checks:
+    uses: ./.github/workflows/ci.yml
 
-      - name: Install Build Tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake g++ libgtest-dev
-
-      - name: Configure and Build
-        run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --config Release -j$(nproc)
-
-      - name: Run Tests
-        run: ctest --test-dir build --output-on-failure
-
-      - name: Build VS Code Extension
-        run: |
-          cd editors/vscode
-          npm install --no-fund --no-audit
-          npm run compile
-
-      - name: Package Linux Release
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          [ -z "$VERSION" ] && VERSION="1.4.0"
-          PKG_NAME="raven-v${VERSION}-linux-x86_64"
-          mkdir -p "dist/${PKG_NAME}/bin" "dist/${PKG_NAME}/stdlib"
-          cp build/raven build/ravenc build/rvm build/rvndb "dist/${PKG_NAME}/bin/" 2>/dev/null || cp build/raven build/ravenc build/rvm "dist/${PKG_NAME}/bin/"
-          cp -r stdlib/* "dist/${PKG_NAME}/stdlib/"
-          cp README.md install.sh install.ps1 install.bat "dist/${PKG_NAME}/"
-          cp LICENSE "dist/${PKG_NAME}/" 2>/dev/null || true
-          mkdir -p "dist/${PKG_NAME}/scripts" "dist/${PKG_NAME}/editors"
-          cp scripts/install_vscode_ext.sh "dist/${PKG_NAME}/scripts/" 2>/dev/null || true
-          if [ -f editors/vscode/out/extension.js ]; then
-            cp -r editors/vscode "dist/${PKG_NAME}/editors/"
-            rm -rf "dist/${PKG_NAME}/editors/vscode/node_modules" \
-                   "dist/${PKG_NAME}/editors/vscode/src" \
-                   "dist/${PKG_NAME}/editors/vscode/"*.vsix
-          fi
-          cd dist
-          tar -czf "${PKG_NAME}.tar.gz" "${PKG_NAME}"
-          sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
-
-      - name: Upload Linux Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-package
-          path: |
-            dist/*.tar.gz
-            dist/*.sha256
-
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Configure CMake
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_BUILD_TESTS=OFF
-
-      - name: Build Raven Toolchain (MSVC)
-        run: cmake --build build --config Release -j
-
-      - name: Build VS Code Extension
-        shell: pwsh
-        run: |
-          Push-Location editors/vscode
-          npm install --no-fund --no-audit
-          npm run compile
-          Pop-Location
-
-      - name: Package Windows Release
-        shell: pwsh
-        run: |
-          $Version = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME.TrimStart('v') } else { "1.4.0" }
-          $PkgName = "raven-v$Version-windows-x86_64"
-          $TargetDir = "dist\$PkgName"
-          New-Item -ItemType Directory -Path "$TargetDir\bin" -Force | Out-Null
-          New-Item -ItemType Directory -Path "$TargetDir\stdlib" -Force | Out-Null
-          
-          # Find binaries (Release subfolder for MSVC multi-config)
-          if (Test-Path "build\Release\raven.exe") {
-              Copy-Item "build\Release\*.exe" "$TargetDir\bin\" -Force
-          } else {
-              Copy-Item "build\*.exe" "$TargetDir\bin\" -Force
-          }
-          
-          Copy-Item "stdlib\*" "$TargetDir\stdlib\" -Recurse -Force
-          Copy-Item "README.md", "install.ps1", "install.bat" "$TargetDir\" -Force
-          if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$TargetDir\" -Force }
-          New-Item -ItemType Directory -Path "$TargetDir\scripts" -Force | Out-Null
-          if (Test-Path "scripts\install_vscode_ext.ps1") {
-              Copy-Item "scripts\install_vscode_ext.ps1" "$TargetDir\scripts\" -Force
-          }
-          if (Test-Path "editors\vscode\out\extension.js") {
-              New-Item -ItemType Directory -Path "$TargetDir\editors" -Force | Out-Null
-              Copy-Item "editors\vscode" "$TargetDir\editors\vscode" -Recurse -Force
-              Remove-Item "$TargetDir\editors\vscode\node_modules" -Recurse -Force -ErrorAction SilentlyContinue
-              Remove-Item "$TargetDir\editors\vscode\src" -Recurse -Force -ErrorAction SilentlyContinue
-              Get-ChildItem "$TargetDir\editors\vscode\*.vsix" -ErrorAction SilentlyContinue | Remove-Item -Force
-          }
-
-          New-Item -ItemType Directory -Path "dist" -Force | Out-Null
-          Compress-Archive -Path "$TargetDir" -DestinationPath "dist\$PkgName.zip" -Force
-          $Hash = (Get-FileHash "dist\$PkgName.zip" -Algorithm SHA256).Hash.ToLower()
-          "$Hash  $PkgName.zip" | Out-File -Encoding ascii "dist\$PkgName.zip.sha256"
-
-      - name: Upload Windows Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-package
-          path: |
-            dist/*.zip
-            dist/*.sha256
-
-  build-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install GTest
-        run: brew install googletest
-
-      - name: Configure CMake
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
-
-      - name: Build Raven Toolchain
-        run: cmake --build build --config Release -j$(sysctl -n hw.ncpu)
-      - name: Package macOS Release
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          [ -z "$VERSION" ] && VERSION="1.4.0"
-          PKG_NAME="raven-v${VERSION}-darwin-arm64"
-          mkdir -p "dist/${PKG_NAME}/bin" "dist/${PKG_NAME}/stdlib"
-          cp build/raven build/ravenc build/rvm build/rvndb "dist/${PKG_NAME}/bin/" 2>/dev/null || cp build/raven build/ravenc build/rvm "dist/${PKG_NAME}/bin/"
-          cp -r stdlib/* "dist/${PKG_NAME}/stdlib/"
-          cp README.md install.sh "dist/${PKG_NAME}/"
-          cp LICENSE "dist/${PKG_NAME}/" 2>/dev/null || true
-          cd dist
-          tar -czf "${PKG_NAME}.tar.gz" "${PKG_NAME}"
-          shasum -a 256 "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
-
-      - name: Upload macOS Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-package
-          path: |
-            dist/*.tar.gz
-            dist/*.sha256
+  packages:
+    uses: ./.github/workflows/package-build.yml
+    with:
+      expected_version: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      include_editor: true
 
   publish-release:
-    needs: [build-linux, build-windows, build-macos]
+    needs: [checks, packages]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -210,9 +69,9 @@ jobs:
             - **macOS Apple Silicon**: `raven-${{ github.ref_name }}-darwin-arm64.tar.gz`
 
             ### ✨ Key Highlights
-            - **Dual-Engine Execution**: AST Tree-Walk (`raven run`) and Corvus Bytecode VM (`ravenc` + `rvm`) with 100% parity
-            - **Corvus VM 20× Speedup**: Fast stack-based virtual machine with register caching
+            - **Dual-Engine Execution**: AST Tree-Walk (`raven run`) and Corvus Bytecode VM (`ravenc` + `rvm`) with differential regression tests
+            - **Corvus VM**: Stack-based virtual machine with bytecode optimization
             - **Native CSP Concurrency**: Go-style `spawn`, channels, waitgroups, and mutexes
             - **Rich Standard Library**: HTTP, JSON, SQL, Regex, Crypto, Slices, Maps, Collections
-            - **All 210 Tests Passing (100% Coverage)**
-            - **Verified under AddressSanitizer, UndefinedBehaviorSanitizer & ThreadSanitizer**
+            - **Release package smoke-tested** on Linux, Windows, and macOS
+            - **CI validation**: See the checks for the released revision.

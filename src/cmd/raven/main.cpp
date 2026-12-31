@@ -129,7 +129,7 @@ static int run_file(const std::string& path, bool use_vm = false, bool disasm = 
 }
 
 static void run_prompt() {
-    std::cout << "🐦 Raven 1.4.0 Interactive Shell (AninextCrew)\n";
+    std::cout << "🐦 Raven " RAVEN_PROJECT_VERSION " Interactive Shell (AninextCrew)\n";
     std::cout << "   Type .help for commands, .quit to exit\n\n";
 
     Interpreter interpreter;
@@ -178,7 +178,7 @@ static void run_prompt() {
                 continue;
             }
             if (trimmed == ".version") {
-                std::cout << "Raven 1.4.0 (AninextCrew, Corvus Engine)\n";
+                std::cout << "Raven " RAVEN_PROJECT_VERSION " (AninextCrew, Corvus Engine)\n";
                 continue;
             }
             if (trimmed.rfind(".load ", 0) == 0) {
@@ -569,7 +569,7 @@ int main(int argc, char* argv[]) {
         }
 
         if (first_arg == "--version" || first_arg == "-v") {
-            std::cout << "Raven 1.4.0 (AninextCrew, Corvus Engine, Dual AST/VM Toolchain)\n";
+            std::cout << "Raven " RAVEN_PROJECT_VERSION " (AninextCrew, Corvus Engine, Dual AST/VM Toolchain)\n";
             return 0;
         }
 
@@ -830,7 +830,7 @@ int main(int argc, char* argv[]) {
 
         if (first_arg == "upgrade" || first_arg == "self-update") {
             std::cout << "🐦 Checking for Raven updates from GitHub...\n";
-            std::cout << "Current version: Raven v1.4.0 (Corvus Engine)\n";
+            std::cout << "Current version: Raven v" RAVEN_PROJECT_VERSION " (Corvus Engine)\n";
             std::string cmd = "curl -fsSL https://raw.githubusercontent.com/rs2big-boop/Raven/main/install.sh | bash";
             int ret = std::system(cmd.c_str());
             if (ret == 0) {

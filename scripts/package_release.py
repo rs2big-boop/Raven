@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Build and test a Raven archive without publishing anything.
+
+The runtime-only archive deliberately excludes the optional host C++ SDK.
+Run the exact archive smoke test outside the checkout with a reduced PATH.
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import zipfile
+
+
+def run(argv, *, cwd, env=None, expected=None):
+    result = subprocess.run([str(v) for v in argv], cwd=cwd, env=env,
+                            capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+    if result.returncode != 0:
+        raise RuntimeError(f"{argv}: exit {result.returncode}\n{result.stdout}\n{result.stderr}")
+    output = result.stdout.strip()
+    if expected is not None and output != expected:
+        raise RuntimeError(f"{argv}: expected {expected!r}, got {output!r}\n{result.stderr}")
+    return output
+
+
+def isolated_env(home):
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(("RAVEN_", "LD_", "DYLD_"))}
+    env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    if os.name == "nt":
+        root = Path(env.get("SystemRoot", r"C:\Windows"))
+        env["PATH"] = os.pathsep.join((str(root / "System32"), str(root)))
+    else:
+        env["PATH"] = "/usr/bin:/bin"
+    return env
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def smoke(bin_dir, work, env, version):
+    suffix = ".exe" if os.name == "nt" else ""
+    raven, ravenc, rvm = (bin_dir / (name + suffix) for name in ("raven", "ravenc", "rvm"))
+    banner = run([raven, "--version"], cwd=work, env=env)
+    if not re.match(rf"^Raven {re.escape(version)}(?:\s|$)", banner):
+        raise RuntimeError(f"Archive version mismatch: {banner!r}")
+    source = work / "stdlib smoke.rvn"
+    source.write_text('import "stdlib/math";\nimport "stdlib/crypto";\n'
+                      'println(factorial(5));\nprintln(sha256_sum("abc"));\n', encoding="utf-8")
+    run([raven, "run", source], cwd=work, env=env,
+        expected="120\n" + hashlib.sha256(b"abc").hexdigest())
+    source = work / "plain program.rvn"
+    source.write_text('println(6 * 7);\n', encoding="utf-8")
+    bytecode = work / "plain program.rvc"
+    run([ravenc, source, "-o", bytecode], cwd=work, env=env)
+    run([rvm, bytecode], cwd=work, env=env, expected="42")
+    standalone = work / ("standalone program" + suffix)
+    run([raven, "build", source, "-o", standalone], cwd=work, env=env)
+    run([standalone], cwd=work, env=env, expected="42")
+    # A separate AST fallback path should also work without the build tree.
+    source.write_text('fn greet(name = "Raven") { return name; }\nprintln(greet());\n', encoding="utf-8")
+    run([raven, "build", source, "-o", standalone], cwd=work, env=env)
+    run([standalone], cwd=work, env=env, expected="Raven")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--expected-version", default="")
+    parser.add_argument("--include-editor", action="store_true")
+    parser.add_argument("--crypto-license", type=Path, action="append", required=True)
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    build = args.build.resolve()
+    output = args.out.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    os_name = {"Windows": "windows", "Darwin": "darwin", "Linux": "linux"}[platform.system()]
+    arch = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "arm64"}[
+        platform.machine().lower()]
+    suffix = ".exe" if os_name == "windows" else ""
+    tools = [name + suffix for name in ("raven", "ravenc", "rvm", "rvndb")]
+    candidates = (build / "Release", build)
+    bin_source = next((p for p in candidates if all((p / tool).is_file() for tool in tools)), None)
+    if bin_source is None:
+        raise RuntimeError(f"All four Raven tools must be built in {build}")
+
+    with tempfile.TemporaryDirectory(prefix="raven package verification ") as temporary:
+        temp = Path(temporary)
+        home, work = temp / "home", temp / "external project"
+        home.mkdir()
+        work.mkdir()
+        env = isolated_env(home)
+        banner = run([bin_source / tools[0], "--version"], cwd=work, env=env)
+        match = re.match(r"^Raven (\d+\.\d+\.\d+)(?:\s|$)", banner)
+        if not match:
+            raise RuntimeError(f"Cannot identify toolchain version: {banner!r}")
+        version = match.group(1)
+        if args.expected_version and args.expected_version.removeprefix("v") != version:
+            raise RuntimeError(f"Release tag {args.expected_version!r} differs from binary version {version}")
+        name = f"raven-v{version}-{os_name}-{arch}"
+        package = temp / name
+        bin_dir = package / "bin"
+        bin_dir.mkdir(parents=True)
+        for tool in tools:
+            shutil.copy2(bin_source / tool, bin_dir / tool)
+        shutil.copytree(root / "stdlib", package / "stdlib")
+        for name_to_copy in ("README.md", "LICENSE", "install.sh", "install.ps1", "install.bat"):
+            shutil.copy2(root / name_to_copy, package / name_to_copy)
+        licenses = package / "licenses"
+        licenses.mkdir()
+        for index, license_file in enumerate(args.crypto_license, 1):
+            shutil.copy2(license_file, licenses / f"OpenSSL-{index}-{license_file.name}.txt")
+        editor = root / "editors" / "vscode"
+        if args.include_editor:
+            if not (editor / "out" / "extension.js").is_file():
+                raise RuntimeError("Editor extension must be compiled before packaging")
+            shutil.copytree(editor, package / "editors" / "vscode",
+                            ignore=shutil.ignore_patterns("node_modules", "src", "*.vsix"))
+            (package / "scripts").mkdir()
+            for script in ("install_vscode_ext.sh", "install_vscode_ext.ps1"):
+                shutil.copy2(root / "scripts" / script, package / "scripts" / script)
+
+        # Build a real distribution archive, then smoke-test its extracted copy.
+        if os_name == "windows":
+            archive = output / (name + ".zip")
+            with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for file in sorted(package.rglob("*")):
+                    if file.is_file():
+                        zf.write(file, file.relative_to(temp))
+        else:
+            archive = output / (name + ".tar.gz")
+            with tarfile.open(archive, "w:gz") as tf:
+                tf.add(package, arcname=name)
+        extracted = temp / "extracted"
+        extracted.mkdir()
+        shutil.unpack_archive(str(archive), str(extracted))
+        extracted_bin = extracted / name / "bin"
+        if os_name != "windows":
+            inspector = ["otool", "-L"] if os_name == "darwin" else ["ldd"]
+            for tool in tools:
+                libraries = run([*inspector, extracted_bin / tool], cwd=work, env=env)
+                if re.search(r"lib(?:ssl|crypto)\.(?:so|[0-9.]*dylib)", libraries):
+                    raise RuntimeError(f"Unexpected shared OpenSSL dependency in {tool}: {libraries}")
+                if os_name == "darwin" and ("/opt/homebrew/" in libraries or "/usr/local/Cellar/" in libraries):
+                    raise RuntimeError(f"Package depends on the build machine's Homebrew libraries: {libraries}")
+        smoke(extracted_bin, work, env, version)
+
+        install_prefix = temp / "installed Raven"
+        installer_env = dict(env, RAVEN_INSTALL_PREFIX=str(install_prefix),
+                             RAVEN_NO_PATH_UPDATE="1", RAVEN_NO_EDITOR="1")
+        if os_name == "windows":
+            powershell = shutil.which("pwsh") or str(Path(env["SystemRoot"]) / "System32" /
+                                                      "WindowsPowerShell" / "v1.0" / "powershell.exe")
+            run([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                 extracted / name / "install.ps1"], cwd=work, env=installer_env)
+        else:
+            run(["/bin/bash", extracted / name / "install.sh"], cwd=work, env=installer_env)
+        smoke(install_prefix / "bin", work, env, version)
+        # No archive is accepted for a different version or if the program needs
+        # build-tree paths. The platform's OS/CRT dependencies still apply.
+        checksum = archive.with_name(archive.name + ".sha256")
+        checksum.write_text(f"{sha256(archive)}  {archive.name}\n", encoding="ascii")
+        print(f"Archive and isolated CLI smoke tests passed: {archive.name}")
+
+
+if __name__ == "__main__":
+    main()

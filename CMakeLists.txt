@@ -183,6 +183,7 @@ endif()
 # CLI Binaries (like Go's cmd/)
 add_executable(raven src/cmd/raven/main.cpp)
 target_link_libraries(raven PRIVATE raven_core)
+target_compile_definitions(raven PRIVATE RAVEN_PROJECT_VERSION="${PROJECT_VERSION}")
 
 add_executable(ravenc src/cmd/ravenc/main.cpp)
 target_link_libraries(ravenc PRIVATE raven_core)
@@ -281,7 +282,7 @@ endif()
 
 # Installation targets
 include(GNUInstallDirs)
-install(TARGETS raven ravenc rvm
+install(TARGETS raven ravenc rvm rvndb
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 install(DIRECTORY stdlib/

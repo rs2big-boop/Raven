@@ -18,6 +18,11 @@ All notable changes to the Raven programming language are documented in this fil
 - Preserve CRLF, NUL and other bytes in file read/write/append; report failed writes.
 - Honor non-overwrite environment assignments on Windows for values of any length.
 
+### Packaging
+- Build runtime archives through a shared, non-publishing validation workflow. Verify extracted and installed CLI, standard library, cryptography, bytecode and standalone packaging from outside the checkout.
+- Select the actual latest stable release or a pinned release, verify archive SHA-256, check executable versions, and keep release tags and CMake version aligned.
+- Link OpenSSL statically for runtime-only distributions; isolate install prefix, PATH updates and optional editor integration.
+
 ### Testing
 - Use isolated temporary directories for package and environment tests, explicit shared-library FFI exports, and synchronized native-blocking safepoint checks rather than timer-based throughput assertions.
 - Add regression tests for wide operands, invalid bytecode, compiler limits and standalone interpreter fallback.

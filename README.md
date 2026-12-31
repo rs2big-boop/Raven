@@ -373,14 +373,16 @@ Open PowerShell and run:
 ```powershell
 irm https://raw.githubusercontent.com/rs2big-boop/Raven/main/install.ps1 | iex
 ```
-*Or download `raven-v1.0.1-windows-x86_64.zip` directly from [GitHub Releases](https://github.com/rs2big-boop/Raven/releases) and double-click `install.bat`.*
+*Or download `the Windows x86_64 release ZIP` directly from [GitHub Releases](https://github.com/rs2big-boop/Raven/releases) and double-click `install.bat`.*
 
 ### 🐧 Linux & 🍏 macOS
 Open terminal and run:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rs2big-boop/Raven/main/install.sh | bash
 ```
-*(No root or sudo required — automatically installs to `~/.local/bin` and updates your PATH!)*
+The installer selects the latest published stable release rather than the version on the main branch. Set `RAVEN_VERSION=vX.Y.Z` to pin a release when downloading. Archives are checked against their published SHA-256 file before extraction. Local packages are installed directly. Set `RAVEN_INSTALL_PREFIX` to choose a prefix and `RAVEN_NO_PATH_UPDATE=1` / `RAVEN_NO_EDITOR=1` to skip optional integrations.
+
+New release artifacts are built with static OpenSSL and smoke-tested both immediately after extraction and after installation into an isolated prefix, from a directory outside the checkout. On Windows, the MSVC runtime must still be available. Linux and macOS artifacts require compatible operating-system libraries. The runtime-only archives do not contain the optional host-C++ SDK; build Raven from source for that workflow. No packages are published by pull-request checks.
 
 ---
 

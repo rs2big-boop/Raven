@@ -1,0 +1,111 @@
+name: Build and smoke-test Raven packages
+
+on:
+  workflow_call:
+    inputs:
+      expected_version:
+        type: string
+        required: false
+        default: ""
+      include_editor:
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package and install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configure Linux release
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ libssl-dev
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_BUILD_TESTS=OFF -DOPENSSL_USE_STATIC_LIBS=TRUE
+
+      - name: Configure macOS release
+        if: runner.os == 'macOS'
+        run: |
+          brew install openssl@3
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_BUILD_TESTS=OFF -DOPENSSL_USE_STATIC_LIBS=TRUE -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+
+      - name: Configure Windows release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Static OpenSSL, dynamic MSVC CRT: no app-local crypto DLL is needed
+          # when the standalone runtime is copied into a different directory.
+          vcpkg install openssl:x64-windows-static-md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DRAVEN_BUILD_TESTS=OFF -DOPENSSL_USE_STATIC_LIBS=TRUE "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build release tools
+        run: cmake --build build --config Release --parallel 2
+
+      - uses: actions/setup-node@v4
+        if: inputs.include_editor
+        with:
+          node-version: "22"
+      - name: Build editor extension
+        if: inputs.include_editor
+        working-directory: editors/vscode
+        run: |
+          npm ci --no-audit --no-fund
+          npm run compile
+
+      - name: Package and test extracted and installed tools (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          INCLUDE_EDITOR: ${{ inputs.include_editor }}
+        run: |
+          options=()
+          if [ "$INCLUDE_EDITOR" = true ]; then options+=(--include-editor); fi
+          python scripts/package_release.py --build build --out dist --expected-version "$EXPECTED_VERSION" --crypto-license /usr/share/doc/libssl-dev/copyright --crypto-license /usr/share/common-licenses/Apache-2.0 "${options[@]}"
+
+      - name: Package and test extracted and installed tools (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          INCLUDE_EDITOR: ${{ inputs.include_editor }}
+        run: |
+          options=()
+          if [ "$INCLUDE_EDITOR" = true ]; then options+=(--include-editor); fi
+          license="$(find -L "$(brew --prefix openssl@3)" -maxdepth 2 -type f -iname 'LICENSE*' -print -quit)"
+          test -n "$license"
+          python scripts/package_release.py --build build --out dist --expected-version "$EXPECTED_VERSION" --crypto-license "$license" "${options[@]}"
+
+      - name: Package and test extracted and installed tools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          INCLUDE_EDITOR: ${{ inputs.include_editor }}
+        run: |
+          $options = @()
+          if ($env:INCLUDE_EDITOR -eq "true") { $options += "--include-editor" }
+          if ($env:EXPECTED_VERSION) { $options += @("--expected-version", $env:EXPECTED_VERSION) }
+          python scripts/package_release.py --build build --out dist --crypto-license "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows-static-md/share/openssl/copyright" @options
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raven-package-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
