@@ -98,7 +98,10 @@ enum class OpCode : uint8_t {
 
     CheckType,
     Call,
-    Return
+    Return,
+    CheckTypeLong, // appended to preserve existing opcode numbers
+    BuildArrayLong,
+    BuildMapLong
 };
 
 class Chunk {
@@ -307,6 +310,15 @@ public:
                    << static_cast<int>(count) << " pairs\n";
                 return offset + 2;
             }
+            case OpCode::BuildArrayLong:
+            case OpCode::BuildMapLong: {
+                uint32_t count = (static_cast<uint32_t>(code[offset + 1]) << 16)
+                               | (static_cast<uint32_t>(code[offset + 2]) << 8)
+                               | static_cast<uint32_t>(code[offset + 3]);
+                os << (op == OpCode::BuildArrayLong ? "OP_BUILD_ARRAY_LONG " : "OP_BUILD_MAP_LONG ")
+                   << count << "\n";
+                return offset + 4;
+            }
             case OpCode::IndexGet:
                 os << "OP_INDEX_GET\n";
                 return offset + 1;
@@ -352,6 +364,14 @@ public:
                    << static_cast<int>(constant) << " ('"
                    << constants[constant].to_string() << "')\n";
                 return offset + 2;
+            }
+            case OpCode::CheckTypeLong: {
+                uint32_t constant = (static_cast<uint32_t>(code[offset + 1]) << 16)
+                                  | (static_cast<uint32_t>(code[offset + 2]) << 8)
+                                  | static_cast<uint32_t>(code[offset + 3]);
+                os << std::left << std::setw(18) << "OP_CHECK_TYPE_LONG" << " "
+                   << constant << " ('" << constants[constant].to_string() << "')\n";
+                return offset + 4;
             }
             case OpCode::Call: {
                 uint8_t arg_count = code[offset + 1];

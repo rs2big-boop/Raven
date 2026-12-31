@@ -42,7 +42,10 @@ static int run_disasm(const std::string& source, const std::string& name) {
 
     Chunk chunk;
     Compiler compiler(chunk);
-    compiler.compile(statements);
+    if (!compiler.compile(statements)) {
+        std::cerr << compiler.error_message() << "\n";
+        return 65;
+    }
 
     chunk.disassemble(std::cout, name);
     return 0;
@@ -64,7 +67,10 @@ static int run_vm(const std::string& source) {
 
     Chunk chunk;
     Compiler compiler(chunk);
-    compiler.compile(statements);
+    if (!compiler.compile(statements)) {
+        std::cerr << compiler.error_message() << "\n";
+        return 65;
+    }
 
     VM vm(std::cout);
     auto result = vm.run(chunk);

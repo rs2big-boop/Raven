@@ -1,4 +1,4 @@
-"""Run on Linux. Supply RVM, C++ and optionally Rust executable paths."""
+"""Run on Linux. Supply RVM, C++ and optionally Rust/Go executable paths."""
 import os
 from pathlib import Path
 from statistics import median
@@ -9,7 +9,7 @@ from time import perf_counter_ns
 
 script = Path(__file__).with_name("normalize.rvn").resolve()
 if len(sys.argv) < 3:
-    raise SystemExit("usage: compare.py RVM CPP [RUST ...]")
+    raise SystemExit("usage: compare.py RVM CPP [RUST GO ...]")
 commands = [[str(Path(p).resolve())] for p in sys.argv[1:]]
 for cmd in commands:
     if Path(cmd[0]).name.startswith("rvm"):
