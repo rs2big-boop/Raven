@@ -5,6 +5,7 @@ All notable changes to the Raven programming language are documented in this fil
 ## [Unreleased]
 
 ### Added
+- Depth-tested 3D software triangles and lines, look-at cameras and frustum clipping, plus 4D plane rotations and perspective tesseract projection.
 - Initial Raven Graphics 2D software framebuffer, optional SDL2 window/input presentation, framebuffer export and game/UI examples.
 
 ### Fixed

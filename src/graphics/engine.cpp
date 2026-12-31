@@ -1,6 +1,8 @@
 #include "raven/graphics/engine.hpp"
 
 #include <algorithm>
+#include <array>
+#include <numbers>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -132,9 +134,90 @@ private:
     }
 };
 
+// Camera-space geometry: +z is forward, +x right, +y up.
+Vec3 plus(Vec3 a, Vec3 b) { return {a.x+b.x,a.y+b.y,a.z+b.z}; }
+Vec3 minus(Vec3 a, Vec3 b) { return {a.x-b.x,a.y-b.y,a.z-b.z}; }
+Vec3 scale(Vec3 a, double s) { return {a.x*s,a.y*s,a.z*s}; }
+double dot(Vec3 a,Vec3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
+Vec3 cross(Vec3 a,Vec3 b) { return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}; }
+bool valid_component(double n) { return std::isfinite(n) && std::abs(n)<=1e9; }
+void validate(Vec3 p) {
+    if (!valid_component(p.x)||!valid_component(p.y)||!valid_component(p.z))
+        throw std::runtime_error("3D coordinates must be finite and within +/-1e9.");
+}
+void validate(Vec4 p) {
+    if (!valid_component(p.x)||!valid_component(p.y)||!valid_component(p.z)||!valid_component(p.w))
+        throw std::runtime_error("4D coordinates must be finite and within +/-1e9.");
+}
+Vec3 unit(Vec3 p) {
+    const double n=std::hypot(p.x,p.y,p.z);
+    if (!(n>1e-9)) throw std::runtime_error("Camera direction/up must not be degenerate.");
+    return scale(p,1/n);
+}
+struct View {
+    Vec3 eye{0,0,-5},right{1,0,0},up{0,1,0},forward{0,0,1};
+    double tan_y=std::tan(std::numbers::pi/6),near_plane=0.05,far_plane=1000;
+};
+View make_view(const Camera& camera) {
+    validate(camera.eye); validate(camera.target); validate(camera.up);
+    if (!std::isfinite(camera.fov_y)||camera.fov_y<1||camera.fov_y>170 ||
+        !std::isfinite(camera.near_plane)||camera.near_plane<1e-6 ||
+        !std::isfinite(camera.far_plane)||camera.far_plane<=camera.near_plane||camera.far_plane>1e12)
+        throw std::runtime_error("Camera requires FOV 1..170 and 1e-6 <= near < far <= 1e12.");
+    const Vec3 forward=unit(minus(camera.target,camera.eye));
+    const Vec3 right=unit(cross(unit(camera.up),forward));
+    return {camera.eye,right,cross(forward,right),forward,
+            std::tan(camera.fov_y*std::numbers::pi/360),camera.near_plane,camera.far_plane};
+}
+Vec3 view_space(const View& v,Vec3 p) {
+    p=minus(p,v.eye);
+    return {dot(p,v.right),dot(p,v.up),dot(p,v.forward)};
+}
+double plane_distance(const View& v,double aspect,Vec3 p,int plane) {
+    switch (plane) {
+        case 0: return p.z-v.near_plane;
+        case 1: return v.far_plane-p.z;
+        case 2: return p.z*v.tan_y*aspect+p.x;
+        case 3: return p.z*v.tan_y*aspect-p.x;
+        case 4: return p.z*v.tan_y+p.y;
+        default:return p.z*v.tan_y-p.y;
+    }
+}
+Vec3 intersect(Vec3 a,Vec3 b,double da,double db) {
+    return plus(a,scale(minus(b,a),da/(da-db)));
+}
+bool clip3(const View& v,double aspect,Vec3& a,Vec3& b) {
+    for(int p=0;p<6;++p){
+        const double da=plane_distance(v,aspect,a,p),db=plane_distance(v,aspect,b,p);
+        if(da<0&&db<0)return false;
+        if(da<0)a=intersect(a,b,da,db);
+        else if(db<0)b=intersect(a,b,da,db);
+    }
+    return true;
+}
+std::vector<Vec3> clip_triangle(const View& v,double aspect,Vec3 a,Vec3 b,Vec3 c) {
+    std::vector<Vec3> polygon{a,b,c};
+    for(int p=0;p<6&&!polygon.empty();++p){
+        std::vector<Vec3> next;
+        next.reserve(polygon.size()+1);
+        Vec3 prev=polygon.back();
+        double dp=plane_distance(v,aspect,prev,p);
+        for(const auto cur:polygon){
+            const double dc=plane_distance(v,aspect,cur,p);
+            if((dp<0)!=(dc<0))next.push_back(intersect(prev,cur,dp,dc));
+            if(dc>=0)next.push_back(cur);
+            prev=cur;dp=dc;
+        }
+        polygon=std::move(next);
+    }
+    return polygon;
+}
+
 struct Canvas {
     int width, height;
     std::vector<Color> pixels;
+    std::vector<float> depth; // reciprocal view-space z: larger is closer
+    View view;
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     SDL_Texture* texture = nullptr;
@@ -144,6 +227,16 @@ struct Canvas {
     void require_owner() const {
         if (window && std::this_thread::get_id() != main_thread)
             throw std::runtime_error("Window operations must run on Raven's main thread.");
+    }
+    void ensure_depth() {
+        if(depth.empty())depth.resize(pixels.size(),0);
+    }
+    void reset_depth() { std::fill(depth.begin(),depth.end(),0); }
+    void depth_pixel(int x,int y,double inverse_z,Color color) {
+        if(x<0||x>=width||y<0||y>=height||!std::isfinite(inverse_z)||inverse_z<=0)return;
+        const auto i=static_cast<std::size_t>(y)*width+x;
+        const float z=static_cast<float>(inverse_z);
+        if(z>depth[i]){depth[i]=z;pixels[i]=color;}
     }
     void set(int x, int y, Color c) {
         if (x >= 0 && y >= 0 && x < width && y < height)
@@ -198,6 +291,69 @@ public:
 };
 Engine& engine() { static Engine e; return e; }
 
+double aspect(const Canvas& c) { return static_cast<double>(c.width)/c.height; }
+Vec3 screen_space(const Canvas& c,Vec3 p) {
+    const double focal=0.5*c.height/c.view.tan_y;
+    return {0.5*c.width+focal*p.x/p.z,0.5*c.height-focal*p.y/p.z,p.z};
+}
+// Clipping should bound projection, but cancellation at extreme coordinates
+// must never feed a non-finite or unbounded value to an integer raster index.
+bool bounded_screen(const Canvas& c,Vec3& p) {
+    if(!std::isfinite(p.z)||p.z<=0)return false;
+    p=screen_space(c,p);
+    if(!std::isfinite(p.x)||!std::isfinite(p.y))return false;
+    p.x=std::clamp(p.x,0.0,static_cast<double>(c.width));
+    p.y=std::clamp(p.y,0.0,static_cast<double>(c.height));
+    return true;
+}
+void draw_line3(Canvas& c,Vec3 a,Vec3 b,Color color) {
+    a=view_space(c.view,a);b=view_space(c.view,b);
+    if(!clip3(c.view,aspect(c),a,b))return;
+    if(!bounded_screen(c,a)||!bounded_screen(c,b))return;
+    c.ensure_depth();
+    const double dx=b.x-a.x,dy=b.y-a.y;
+    const int steps=std::max(1,static_cast<int>(std::ceil(std::max(std::abs(dx),std::abs(dy)))));
+    for(int i=0;i<=steps;++i){
+        const double t=static_cast<double>(i)/steps;
+        const int x=std::clamp(static_cast<int>(std::floor(a.x+t*dx)),0,c.width-1);
+        const int y=std::clamp(static_cast<int>(std::floor(a.y+t*dy)),0,c.height-1);
+        c.depth_pixel(x,y,(1-t)/a.z+t/b.z,color);
+    }
+}
+double edge(Vec3 a,Vec3 b,double x,double y) {
+    return (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x);
+}
+void raster_triangle(Canvas& c,Vec3 a,Vec3 b,Vec3 d,Color color) {
+    if(!bounded_screen(c,a)||!bounded_screen(c,b)||!bounded_screen(c,d))return;
+    const double area=edge(a,b,d.x,d.y);
+    if(!std::isfinite(area)||std::abs(area)<1e-10)return;
+    const int x0=std::max(0,static_cast<int>(std::floor(std::min({a.x,b.x,d.x}))));
+    const int x1=std::min(c.width-1,static_cast<int>(std::ceil(std::max({a.x,b.x,d.x}))));
+    const int y0=std::max(0,static_cast<int>(std::floor(std::min({a.y,b.y,d.y}))));
+    const int y1=std::min(c.height-1,static_cast<int>(std::ceil(std::max({a.y,b.y,d.y}))));
+    c.ensure_depth();
+    for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x){
+        const double wa=edge(b,d,x+0.5,y+0.5)/area;
+        const double wb=edge(d,a,x+0.5,y+0.5)/area;
+        const double wd=edge(a,b,x+0.5,y+0.5)/area;
+        if(wa>=-1e-10&&wb>=-1e-10&&wd>=-1e-10)
+            c.depth_pixel(x,y,wa/a.z+wb/b.z+wd/d.z,color);
+    }
+}
+double near4(double distance) {
+    if(!std::isfinite(distance)||distance<0.01||distance>1e9)
+        throw std::runtime_error("4D projection distance must be 0.01..1e9.");
+    return std::max(1e-6,distance*1e-6);
+}
+Vec3 project4_unchecked(Vec4 p,double distance) {
+    const double factor=distance/(distance-p.w);
+    return {p.x*factor,p.y*factor,p.z*factor};
+}
+Vec4 interpolate(Vec4 a,Vec4 b,double t) {
+    return {a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t,a.w+(b.w-a.w)*t};
+}
+
+
 // Liang-Barsky clipping prevents large coordinates from causing huge loops.
 bool clip(double& x0, double& y0, double& x1, double& y1, int w, int h) {
     const double dx = x1-x0, dy = y1-y0;
@@ -247,6 +403,7 @@ void close(Handle id) {
 }
 void clear(Handle id,Color color) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id); std::fill(c.pixels.begin(),c.pixels.end(),color);
+    c.reset_depth();
 }
 void pixel(Handle id,int x,int y,Color color) {
     auto& e=engine(); std::lock_guard lock(e.mutex); e.get(id).set(x,y,color);
@@ -313,6 +470,61 @@ bool save_ppm(Handle id,const std::string& path) {
         out.write(row.data(),static_cast<std::streamsize>(row.size()));
     }
     out.close();return !out.fail();
+}
+
+void set_camera(Handle id,const Camera& camera) {
+    View view=make_view(camera);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    c.view=view;c.reset_depth();
+}
+std::optional<Vec3> project3(Handle id,Vec3 point) {
+    validate(point);
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+    const auto p=view_space(c.view,point);
+    if(p.z<c.view.near_plane||p.z>c.view.far_plane)return std::nullopt;
+    return screen_space(c,p);
+}
+void line3(Handle id,Vec3 a,Vec3 b,Color color) {
+    validate(a);validate(b);
+    auto& e=engine();std::lock_guard lock(e.mutex);draw_line3(e.get(id),a,b,color);
+}
+void triangle3(Handle id,Vec3 a,Vec3 b,Vec3 c0,Color color) {
+    validate(a);validate(b);validate(c0);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    const auto polygon=clip_triangle(c.view,aspect(c),view_space(c.view,a),view_space(c.view,b),view_space(c.view,c0));
+    for(size_t i=2;i<polygon.size();++i)raster_triangle(c,polygon[0],polygon[i-1],polygon[i],color);
+}
+Vec3 rotate3(Vec3 p,int axis,double radians) {
+    validate(p);
+    if(axis<0||axis>2||!valid_component(radians))throw std::runtime_error("Invalid 3D rotation axis or angle.");
+    std::array<double,3> v{p.x,p.y,p.z};
+    const int a=(axis+1)%3,b=(axis+2)%3;
+    const double x=v[a],y=v[b],c=std::cos(radians),s=std::sin(radians);
+    v[a]=x*c-y*s;v[b]=x*s+y*c;
+    return {v[0],v[1],v[2]};
+}
+Vec4 rotate4(Vec4 p,int axis_a,int axis_b,double radians) {
+    validate(p);
+    if(axis_a<0||axis_a>3||axis_b<0||axis_b>3||axis_a==axis_b||!valid_component(radians))
+        throw std::runtime_error("4D rotation requires distinct axes 0..3 and a finite angle.");
+    std::array<double,4> v{p.x,p.y,p.z,p.w};
+    const double x=v[axis_a],y=v[axis_b],c=std::cos(radians),s=std::sin(radians);
+    v[axis_a]=x*c-y*s;v[axis_b]=x*s+y*c;
+    return {v[0],v[1],v[2],v[3]};
+}
+std::optional<Vec3> project4(Vec4 p,double distance) {
+    validate(p);
+    if(distance-p.w<near4(distance))return std::nullopt;
+    return project4_unchecked(p,distance);
+}
+void line4(Handle id,Vec4 a,Vec4 b,double distance,Color color) {
+    validate(a);validate(b);
+    const double max_w=distance-near4(distance);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(id);
+    if(a.w>max_w&&b.w>max_w)return;
+    if(a.w>max_w){a=interpolate(a,b,(max_w-a.w)/(b.w-a.w));a.w=max_w;}
+    else if(b.w>max_w){b=interpolate(b,a,(max_w-b.w)/(a.w-b.w));b.w=max_w;}
+    draw_line3(canvas,project4_unchecked(a,distance),project4_unchecked(b,distance),color);
 }
 
 } // namespace raven::graphics

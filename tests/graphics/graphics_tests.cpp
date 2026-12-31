@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <cstdlib>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -101,4 +102,105 @@ TEST(GraphicsTest, OptionalSDL2DummyWindow) {
     auto second=gfx::open_window("Second frame",16,16);
     gfx::present(second);
     gfx::close(second);
+}
+
+TEST(GraphicsTest, CameraProjectionAndDepthIndependentOfDrawOrder) {
+    auto id=gfx::canvas(100,100);
+    auto center=gfx::project3(id,{0,0,0});
+    ASSERT_TRUE(center);
+    EXPECT_NEAR(center->x,50,1e-9);
+    EXPECT_NEAR(center->y,50,1e-9);
+    EXPECT_NEAR(center->z,5,1e-9);
+    EXPECT_FALSE(gfx::project3(id,{0,0,-5}));
+    constexpr gfx::Color black{0,0,0}, red{255,0,0}, blue{0,0,255};
+    const auto near=[&]{gfx::triangle3(id,{-1,-1,0},{1,-1,0},{0,1,0},red);};
+    const auto far=[&]{gfx::triangle3(id,{-2,-2,2},{2,-2,2},{0,2,2},blue);};
+    gfx::clear(id,black);
+    far();near();
+    EXPECT_EQ(gfx::get_pixel(id,50,50),red);
+    gfx::clear(id,black);
+    near();far();
+    EXPECT_EQ(gfx::get_pixel(id,50,50),red);
+    gfx::clear(id,black);
+    far();
+    EXPECT_EQ(gfx::get_pixel(id,50,50),blue);
+    EXPECT_THROW(gfx::set_camera(id,{{0,0,0},{0,0,0},{0,1,0},60,.1,10}),std::runtime_error);
+    gfx::close(id);
+}
+
+TEST(GraphicsTest, CameraClipsGeometryAtNearPlaneAndFrustum) {
+    auto id=gfx::canvas(64,64);
+    gfx::set_camera(id,{{0,0,0},{0,0,1},{0,1,0},90,1,10});
+    constexpr gfx::Color black{0,0,0}, green{0,255,0}, red{255,0,0};
+    gfx::clear(id,black);
+    gfx::triangle3(id,{-1,-1,2},{1,-1,2},{0,1,.5},green);
+    EXPECT_EQ(gfx::get_pixel(id,32,32),green);
+    gfx::clear(id,black);
+    gfx::triangle3(id,{-1,-1,.1},{1,-1,.1},{0,1,.1},red);
+    EXPECT_EQ(gfx::get_pixel(id,32,32),black);
+    gfx::line3(id,{-1e9,0,2},{1e9,0,2},green);
+    EXPECT_EQ(gfx::get_pixel(id,0,32),green);
+    EXPECT_EQ(gfx::get_pixel(id,63,32),green);
+    EXPECT_THROW(gfx::line3(id,{NAN,0,2},{0,0,2},red),std::runtime_error);
+    gfx::close(id);
+}
+
+TEST(GraphicsTest, FourDimensionalRotationProjectionAndClipping) {
+    const auto rotated=gfx::rotate4({1,2,3,0},0,3,std::acos(-1.0)/2);
+    EXPECT_NEAR(rotated.x,0,1e-9);
+    EXPECT_NEAR(rotated.w,1,1e-9);
+    EXPECT_NEAR(rotated.y,2,1e-9);
+    EXPECT_NEAR(rotated.z,3,1e-9);
+    EXPECT_NEAR(rotated.x*rotated.x+rotated.y*rotated.y+rotated.z*rotated.z+rotated.w*rotated.w,14,1e-9);
+    auto p=gfx::project4({1,2,3,1},4);
+    ASSERT_TRUE(p);
+    EXPECT_NEAR(p->x,4.0/3,1e-9);
+    EXPECT_NEAR(p->y,8.0/3,1e-9);
+    EXPECT_NEAR(p->z,4,1e-9);
+    EXPECT_FALSE(gfx::project4({1,2,3,4},4));
+    EXPECT_THROW(gfx::rotate4({1,0,0,0},1,1,0),std::runtime_error);
+    auto id=gfx::canvas(64,64);
+    constexpr gfx::Color green{0,255,0}, black{0,0,0};
+    gfx::line4(id,{-1,0,0,0},{1,0,0,0},4,green);
+    EXPECT_EQ(gfx::get_pixel(id,32,32),green);
+    gfx::clear(id,black);
+    gfx::line4(id,{-1,0,0,5},{1,0,0,5},4,green);
+    EXPECT_EQ(gfx::get_pixel(id,32,32),black);
+    gfx::line4(id,{0,0,0,5},{1,0,0,0},4,green);
+    // A segment crossing the projection singularity is clipped, not divided by zero.
+    EXPECT_EQ(gfx::get_pixel(id,32,32),black);
+    gfx::close(id);
+}
+
+TEST(GraphicsTest, GeometryBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let frame = gfx_canvas(64, 64);
+        gfx_camera(frame, [0,0,-5], [0,0,0], [0,1,0], 60, 0.05, 100);
+        gfx_clear(frame, 0,0,0);
+        gfx_triangle3(frame, [-2,-2,2], [2,-2,2], [0,2,2], 0,0,255);
+        gfx_triangle3(frame, [-1,-1,0], [1,-1,0], [0,1,0], 255,0,0);
+        println(gfx_get_pixel(frame, 32,32));
+        println(gfx_project3(frame, [0,0,0]));
+        println(gfx_project4([3,0,0,1], 4));
+        gfx_clear(frame, 0,0,0);
+        gfx_line4(frame, [-1,0,0,0], [1,0,0,0], 4, 0,255,0);
+        println(gfx_get_pixel(frame, 32,32));
+        gfx_close(frame);
+    )";
+    Lexer lexer(source);
+    Parser parser(lexer.tokenize());
+    auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;
+    Interpreter interp(ast);
+    interp.interpret(statements);
+    Chunk chunk;
+    Compiler compiler(chunk);
+    ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;
+    VM vm(bytecode);
+    ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    const std::string expected="[255, 0, 0]\n[32, 32, 5]\n[4, 0, 0]\n[0, 255, 0]\n";
+    EXPECT_EQ(ast.str(),expected);
+    EXPECT_EQ(bytecode.str(),expected);
 }

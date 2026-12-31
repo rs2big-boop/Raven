@@ -63,3 +63,57 @@ then falls back to software presentation. Drawing itself is software.
 
 `stdlib/graphics.rvn` provides convenience wrappers. The examples use
 explicit builtins so both the interpreter and Corvus can run them.
+
+## 3D software rendering
+
+Use a look-at camera and depth-tested triangles or line segments. The camera
+uses positive view-space z in front of it, right-handed rotations, a vertical
+field of view (degrees), and near/far clipping. Triangles are clipped to the
+view frustum before rasterization; the depth buffer stores reciprocal view-space
+z, so draw order does not change the nearest visible surface. `gfx_clear`
+or `gfx_camera` clears the depth buffer. Drawing 2D primitives ignores depth
+(use them after 3D geometry for HUD/overlays).
+
+```sh
+raven --vm examples/graphics/cube3d.rvn
+# outputs raven-cube3d.ppm
+raven --vm examples/graphics/cube3d_window.rvn
+```
+
+| Function | Meaning |
+| --- | --- |
+| `gfx_camera(handle,eye,target,up,fov_degrees,near,far)` | Set look-at camera, using 3-number arrays |
+| `gfx_project3(handle,[x,y,z])` | Screen `[x,y,view_z]`, or nil outside depth planes |
+| `gfx_triangle3(handle,a,b,c,r,g,b)` | Depth-tested solid triangle |
+| `gfx_line3(handle,a,b,r,g,b)` | Clipped, depth-tested line |
+| `gfx_rotate3(point,axis,radians)` | Right-handed rotation about X=0, Y=1, Z=2 |
+
+The renderer is a CPU software rasterizer, not a GPU 3D pipeline. It currently
+uses flat opaque colors; cameras, perspective clipping, solid triangles and
+wireframes are available, while meshes/assets, textures, lighting and shader
+support are future milestones.
+
+## 4D geometry and projection
+
+Raven represents a 4D point by `[x,y,z,w]`. Rotate in any of six coordinate
+planes (XY, XZ, XW, YZ, YW, ZW), then perspective-project from a viewing
+distance along the fourth axis into 3D. The 3D camera renders that projection.
+This is mathematical four-dimensional geometry displayed on a normal 2D
+screen (not a physical 4D display).
+
+```sh
+raven --vm examples/graphics/tesseract4d.rvn
+# outputs raven-tesseract4d.ppm
+raven --vm examples/graphics/tesseract4d_window.rvn
+```
+
+| Function | Meaning |
+| --- | --- |
+| `gfx_rotate4(point,axisA,axisB,radians)` | Rotate four-number point in a plane, distinct axes 0..3 |
+| `gfx_project4(point,distance)` | Perspective 4D→3D projection or nil near/behind the 4D clipping plane |
+| `gfx_line4(handle,a,b,distance,r,g,b)` | Clip and project a 4D segment, then depth-test it in the 3D camera |
+
+Coordinates and angles must be finite and bounded (±1e9). 4D projection
+distance must be in 0.01..1e9. The tesseract examples use 16 vertices and
+32 edges. This foundation does not yet include 4D polytope face/volume
+rasterization or four-dimensional collision physics.

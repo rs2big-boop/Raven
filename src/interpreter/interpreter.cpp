@@ -742,6 +742,60 @@ void Interpreter::register_builtins() {
         return Value(graphics::save_ppm(gfx_handle(a[0]),a[1].as_string()));
     });
 
+    const auto gfx_number = [](const Value& value) -> double {
+        if (!value.is_number() || !std::isfinite(value.as_number()))
+            throw std::runtime_error("Graphics geometry expects finite numbers.");
+        return value.as_number();
+    };
+    const auto gfx_vec3 = [gfx_number](const Value& value) -> graphics::Vec3 {
+        if (!value.is_array() || value.as_array()->size() != 3)
+            throw std::runtime_error("3D point expects a three-element numeric array.");
+        const auto& a = *value.as_array();
+        return {gfx_number(a[0]),gfx_number(a[1]),gfx_number(a[2])};
+    };
+    const auto gfx_vec4 = [gfx_number](const Value& value) -> graphics::Vec4 {
+        if (!value.is_array() || value.as_array()->size() != 4)
+            throw std::runtime_error("4D point expects a four-element numeric array.");
+        const auto& a = *value.as_array();
+        return {gfx_number(a[0]),gfx_number(a[1]),gfx_number(a[2]),gfx_number(a[3])};
+    };
+    const auto gfx_value3 = [](graphics::Vec3 p) {
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
+            Value(p.x),Value(p.y),Value(p.z)}));
+    };
+    def("gfx_camera", 7, [gfx_handle,gfx_vec3,gfx_number](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::set_camera(gfx_handle(a[0]),{gfx_vec3(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),
+                             gfx_number(a[4]),gfx_number(a[5]),gfx_number(a[6])});
+        return Value();
+    });
+    def("gfx_project3", 2, [gfx_handle,gfx_vec3,gfx_value3](Interpreter&, const std::vector<Value>& a) -> Value {
+        auto point=graphics::project3(gfx_handle(a[0]),gfx_vec3(a[1]));
+        return point ? gfx_value3(*point) : Value();
+    });
+    def("gfx_line3", 6, [gfx_handle,gfx_vec3,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::line3(gfx_handle(a[0]),gfx_vec3(a[1]),gfx_vec3(a[2]),gfx_color(a,3)); return Value();
+    });
+    def("gfx_triangle3", 7, [gfx_handle,gfx_vec3,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::triangle3(gfx_handle(a[0]),gfx_vec3(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_color(a,4)); return Value();
+    });
+    def("gfx_rotate3", 3, [gfx_vec3,gfx_int,gfx_number,gfx_value3](Interpreter&, const std::vector<Value>& a) -> Value {
+        return gfx_value3(graphics::rotate3(gfx_vec3(a[0]),gfx_int(a[1],"rotation axis",0,2),gfx_number(a[2])));
+    });
+    def("gfx_rotate4", 4, [gfx_vec4,gfx_int,gfx_number](Interpreter&, const std::vector<Value>& a) -> Value {
+        auto p=graphics::rotate4(gfx_vec4(a[0]),gfx_int(a[1],"rotation axis",0,3),
+                                 gfx_int(a[2],"rotation axis",0,3),gfx_number(a[3]));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
+            Value(p.x),Value(p.y),Value(p.z),Value(p.w)}));
+    });
+    def("gfx_project4", 2, [gfx_vec4,gfx_number,gfx_value3](Interpreter&, const std::vector<Value>& a) -> Value {
+        auto point=graphics::project4(gfx_vec4(a[0]),gfx_number(a[1]));
+        return point ? gfx_value3(*point) : Value();
+    });
+    def("gfx_line4", 7, [gfx_handle,gfx_vec4,gfx_number,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::line4(gfx_handle(a[0]),gfx_vec4(a[1]),gfx_vec4(a[2]),gfx_number(a[3]),gfx_color(a,4));
+        return Value();
+    });
+
     def("len", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {
         const auto& arg = args[0];
         if (arg.is_string()) return Value(static_cast<double>(arg.as_string().size()));

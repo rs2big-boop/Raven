@@ -1,0 +1,35 @@
+// Interactive 4D projection. Arrow keys change rotation speed, Escape exits.
+let frame = gfx_open("Raven 4D Tesseract", 640, 480);
+gfx_camera(frame, [3.1, 2.2, -7], [0,0,0], [0,1,0], 48, 0.1, 100);
+let colors = [[255,120,120],[100,240,190],[125,170,255],[240,150,255]];
+let angle = 0;
+let running = true;
+while (running) {
+    let input = gfx_poll(frame);
+    if (input.quit || gfx_key(frame,"Escape")) { running = false; continue; }
+    if (gfx_key(frame,"Left")) { angle = angle - 0.04; }
+    else { angle = angle + 0.015; }
+    if (gfx_key(frame,"Right")) { angle = angle + 0.055; }
+    gfx_clear(frame,14,18,31);
+    let vertices = [];
+    let i = 0;
+    while (i < 16) {
+        let p = [2*(i % 2)-1, 2*(int(i/2) % 2)-1, 2*(int(i/4) % 2)-1, 2*(int(i/8) % 2)-1];
+        push(vertices,gfx_rotate4(gfx_rotate4(p,0,3,angle),1,2,angle*0.5));
+        i = i + 1;
+    }
+    let stride = 1; let axis = 0;
+    while (axis < 4) {
+        let c = colors[axis]; i = 0;
+        while (i < 16) {
+            if (int(i/stride) % 2 == 0) {
+                gfx_line4(frame,vertices[i],vertices[i+stride],3.6,c[0],c[1],c[2]);
+            }
+            i = i + 1;
+        }
+        stride = stride * 2; axis = axis + 1;
+    }
+    gfx_present(frame);
+    sleep(1);
+}
+gfx_close(frame);

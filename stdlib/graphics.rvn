@@ -10,3 +10,16 @@ fn graphics_draw_line(handle, x0, y0, x1, y1, rgb) {
 }
 fn graphics_finish_frame(handle) { gfx_present(handle); }
 fn graphics_close(handle) { gfx_close(handle); }
+
+fn graphics_camera(handle, eye, target, up, fov, near_plane, far_plane) {
+    gfx_camera(handle,eye,target,up,fov,near_plane,far_plane);
+}
+fn graphics_triangle3(handle, a, b, c, rgb) {
+    gfx_triangle3(handle,a,b,c,rgb[0],rgb[1],rgb[2]);
+}
+fn graphics_line3(handle, a, b, rgb) {
+    gfx_line3(handle,a,b,rgb[0],rgb[1],rgb[2]);
+}
+fn graphics_line4(handle, a, b, distance, rgb) {
+    gfx_line4(handle,a,b,distance,rgb[0],rgb[1],rgb[2]);
+}
