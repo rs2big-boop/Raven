@@ -363,6 +363,8 @@ TEST(PlatformEnvTest, GetSetUnsetHasAll) {
     auto val = raven::platform::get_env_var("RAVEN_TEST_PORT");
     ASSERT_TRUE(val.has_value());
     EXPECT_EQ(*val, "9999");
+    EXPECT_TRUE(raven::platform::set_env_var("RAVEN_TEST_PORT", "overwritten", false));
+    EXPECT_EQ(raven::platform::get_env_var("RAVEN_TEST_PORT"), std::optional<std::string>("9999"));
 
     auto all = raven::platform::get_all_env_vars();
     EXPECT_TRUE(all.find("RAVEN_TEST_PORT") != all.end());
@@ -417,7 +419,9 @@ TEST(PlatformEnvTest, VariableInterpolationAndDefaults) {
 }
 
 TEST(PlatformEnvTest, LoadEnvFileAndFind) {
-    std::string temp_env = "/tmp/raven_test_find.env";
+    raven::platform::TemporaryDirectory temp;
+    ASSERT_FALSE(temp.path().empty());
+    const auto temp_env = (temp.path() / "raven_test_find.env").string();
     std::unordered_map<std::string, std::string> vars = {
         {"ANINEXT_MODULE", "core_worker"},
         {"ANINEXT_SHARD", "shard_01"}
@@ -432,10 +436,10 @@ TEST(PlatformEnvTest, LoadEnvFileAndFind) {
     ASSERT_TRUE(sys_val.has_value());
     EXPECT_EQ(*sys_val, "core_worker");
 
-    auto found = raven::platform::find_env_file("/tmp", "raven_test_find.env");
+    auto found = raven::platform::find_env_file(temp.path().string(), "raven_test_find.env");
     ASSERT_TRUE(found.has_value());
+    EXPECT_TRUE(std::filesystem::equivalent(*found, temp_env));
 
-    std::filesystem::remove(temp_env);
     raven::platform::unset_env_var("ANINEXT_MODULE");
     raven::platform::unset_env_var("ANINEXT_SHARD");
 }

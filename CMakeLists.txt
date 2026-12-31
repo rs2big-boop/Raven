@@ -233,7 +233,12 @@ if(RAVEN_BUILD_TESTS)
     target_link_libraries(parser_tests PRIVATE raven_core GTest::gtest_main)
     gtest_discover_tests(parser_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+    # Use a known ABI and exports rather than symbols in the host process.
+    add_library(raven_ffi_fixture SHARED tests/fixtures/ffi_fixture.cpp)
     add_executable(interpreter_tests tests/interpreter_tests.cpp)
+    add_dependencies(interpreter_tests raven_ffi_fixture)
+    target_compile_definitions(interpreter_tests PRIVATE
+        RAVEN_FFI_FIXTURE_NAME="$<TARGET_FILE_NAME:raven_ffi_fixture>")
     target_link_libraries(interpreter_tests PRIVATE raven_core GTest::gtest_main)
     gtest_discover_tests(interpreter_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "raven/packages/lockfile.hpp"
+#include "raven/platform/filesystem.hpp"
 #include "raven/packages/dependency_resolver.hpp"
 #include "raven/packages/package_manager.hpp"
 #include <filesystem>
@@ -8,7 +9,9 @@ namespace fs = std::filesystem;
 using namespace raven::packages;
 
 TEST(PackageTest, LockfileReadWriteRoundtrip) {
-    std::string test_path = "/tmp/test_raven.lock";
+    raven::platform::TemporaryDirectory temp;
+    ASSERT_FALSE(temp.path().empty());
+    const auto test_path = (temp.path() / "test_raven.lock").string();
     std::vector<LockedPackage> original = {
         {"math-lib", "1.2.0", "github.com/raven/math-lib", "sha256:abc123"},
         {"net-http", "0.5.1", "github.com/raven/net-http", "sha256:def456"}
@@ -28,7 +31,6 @@ TEST(PackageTest, LockfileReadWriteRoundtrip) {
     EXPECT_EQ(parsed[1].name, "net-http");
     EXPECT_EQ(parsed[1].version, "0.5.1");
 
-    fs::remove(test_path);
 }
 
 TEST(PackageTest, DependencyResolverLinear) {
@@ -62,8 +64,9 @@ TEST(PackageTest, DependencyResolverCircularDetection) {
 }
 
 TEST(PackageTest, PackageManagerInitManifest) {
-    std::string manifest = "/tmp/test_raven.json";
-    fs::remove(manifest);
+    raven::platform::TemporaryDirectory temp;
+    ASSERT_FALSE(temp.path().empty());
+    const auto manifest = (temp.path() / "raven.json").string();
 
     bool ok = PackageManager::init_manifest("test_app", manifest);
     EXPECT_TRUE(ok);
@@ -72,7 +75,6 @@ TEST(PackageTest, PackageManagerInitManifest) {
     // Second init should fail because file exists
     EXPECT_FALSE(PackageManager::init_manifest("test_app", manifest));
 
-    fs::remove(manifest);
 }
 
 TEST(PackageTest, PackageManagerSearchRegistry) {
@@ -89,8 +91,9 @@ TEST(PackageTest, PackageManagerSearchRegistry) {
 }
 
 TEST(PackageTest, PackageManagerAddDependencyAndPublish) {
-    std::string manifest = "/tmp/test_add_dep.json";
-    fs::remove(manifest);
+    raven::platform::TemporaryDirectory temp;
+    ASSERT_FALSE(temp.path().empty());
+    const auto manifest = (temp.path() / "raven.json").string();
 
     EXPECT_TRUE(PackageManager::init_manifest("demo_pkg", manifest));
     EXPECT_TRUE(PackageManager::add_dependency("raven-jwt", "0.9.4", manifest));
@@ -99,5 +102,4 @@ TEST(PackageTest, PackageManagerAddDependencyAndPublish) {
     EXPECT_TRUE(PackageManager::publish_package(manifest, pub_msg));
     EXPECT_NE(pub_msg.find("successfully validated"), std::string::npos);
 
-    fs::remove(manifest);
 }

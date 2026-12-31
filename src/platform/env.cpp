@@ -74,9 +74,9 @@ bool set_env_var(const std::string& name, const std::string& value, bool overwri
     if (name.empty()) return false;
 #ifdef _WIN32
     if (!overwrite) {
-        char buf[2];
         size_t len = 0;
-        if (getenv_s(&len, buf, sizeof(buf), name.c_str()) == 0 && len > 0) {
+        // Query the required length; a fixed small buffer rejects most existing values.
+        if (getenv_s(&len, nullptr, 0, name.c_str()) == 0 && len > 0) {
             return true;
         }
     }
