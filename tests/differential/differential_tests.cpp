@@ -262,3 +262,35 @@ TEST(DifferentialTest, HigherOrderBuiltinsFilterMapReduce) {
         "print(total);\n";
     assert_differential_match(source);
 }
+
+TEST(DifferentialTest, CorvusBinaryOperations) {
+    assert_differential_match(R"(
+        fn calc(a, b) {
+            print(a + b); print(a - b); print(a * b);
+            print(a / b); print(a % b);
+            print(a == b); print(a != b); print(a < b);
+            print(a <= b); print(a > b); print(a >= b);
+        }
+        calc(17, 4);
+        calc(-2, -2);
+        print("value=" + 42);
+        let items = [1, 2];
+        print(items + items);
+        print(items);
+    )");
+}
+
+TEST(DifferentialTest, CorvusBinaryErrors) {
+    EXPECT_EQ(run_with_vm("let n = 0; print(3 / n);"), "Runtime error: division by zero.\n");
+    EXPECT_EQ(run_with_vm("let n = 0; print(3 % n);"), "Runtime error: modulo by zero.\n");
+    EXPECT_EQ(run_with_vm("let b = true; print(b + 1);"),
+              "Runtime error: operands must be numbers or strings.\n");
+
+    Chunk chunk;
+    chunk.write_op(OpCode::True, 1);
+    chunk.write_op(OpCode::Add, 1);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(chunk), InterpretResult::RuntimeError);
+    EXPECT_EQ(out.str(), "Runtime error: stack underflow\n");
+}
