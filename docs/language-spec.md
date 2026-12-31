@@ -222,6 +222,10 @@ while (i < 5) {
 }
 ```
 
+### Indexing and slicing
+
+Array and string indices must be finite numbers. Fractional indices truncate toward zero; negative indices count backward from the end. Out-of-range reads and writes are runtime errors. Slice endpoints are clamped to the collection bounds; omitted endpoints use the start/end of the collection, whereas an explicit `nil` is invalid. Map lookup of a missing key returns `nil`. Optional access `obj?.[index]` and `obj?.[start:end]` does not evaluate the index or endpoints when the receiver is `nil`.
+
 ### For-In
 
 ```raven
@@ -234,6 +238,8 @@ for (let i in range(0, 10)) {
     print(i);
 }
 ```
+
+The iterable expression is evaluated once. The loop snapshots array elements (in array order) or map keys (in byte-lexicographic order) before executing the body. Mutating the original collection in the body does not change the number or order of iterations; mutations to referenced objects remain visible. Other iterable types are runtime errors.
 
 ### Break & Continue
 
@@ -287,6 +293,8 @@ let doubled = map([1, 2, 3], fn(x) { return x * 2; });  // [2, 4, 6]
 ---
 
 ## Pattern Matching
+
+The target is evaluated once and patterns are evaluated in source order until the first match. Only the selected arm's body is evaluated; if no arm matches, the expression returns `nil`. This also applies to matches nested inside other expressions.
 
 ```raven
 let desc = match (val) {

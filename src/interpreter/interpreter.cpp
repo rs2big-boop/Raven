@@ -41,6 +41,9 @@
 #include "raven/platform/filesystem.hpp"
 #include "raven/platform/env.hpp"
 #include "raven/runtime/resource_handle.hpp"
+#include "raven/runtime/iteration.hpp"
+#include "raven/runtime/declared_type.hpp"
+#include "raven/runtime/collection_access.hpp"
 #include "raven/runtime/safepoint_manager.hpp"
 #include "raven/platform/system_info.hpp"
 
@@ -2727,135 +2730,41 @@ Value Interpreter::visit(const MapExpr& expr) {
 
 Value Interpreter::visit(const IndexExpr& expr) {
     Value obj = evaluate(*expr.object);
-    if (expr.is_optional && obj.is_nil()) {
-        return Value();
-    }
-
+    if (expr.is_optional && obj.is_nil()) return Value();
     if (expr.is_slice) {
-        int start = 0;
+        Value start, end;
         if (expr.slice_start) {
-            Value s_val = evaluate(*expr.slice_start);
-            if (!s_val.is_number()) throw RuntimeError(expr.bracket, "Slice start index must be a number.");
-            start = static_cast<int>(s_val.as_number());
+            start = evaluate(*expr.slice_start);
+            if (!start.is_number() || !std::isfinite(start.as_number()))
+                throw RuntimeError(expr.bracket, "Slice start index must be a finite number.");
         }
-
-        if (obj.is_array()) {
-            auto& arr = *obj.as_array();
-            int n = static_cast<int>(arr.size());
-            if (start < 0) start += n;
-            if (start < 0) start = 0;
-            if (start > n) start = n;
-
-            int end = n;
-            if (expr.slice_end) {
-                Value e_val = evaluate(*expr.slice_end);
-                if (!e_val.is_number()) throw RuntimeError(expr.bracket, "Slice end index must be a number.");
-                end = static_cast<int>(e_val.as_number());
-                if (end < 0) end += n;
-                if (end < start) end = start;
-                if (end > n) end = n;
-            }
-
-            auto result = std::make_shared<std::vector<Value>>();
-            for (int i = start; i < end; ++i) {
-                result->push_back(arr[i]);
-            }
-            return Value(result);
+        if (!obj.is_array() && !obj.is_string())
+            throw RuntimeError(expr.bracket, "Only arrays and strings can be sliced.");
+        if (expr.slice_end) end = evaluate(*expr.slice_end);
+        try {
+            return collection_slice(obj, start, end, static_cast<bool>(expr.slice_start),
+                                    static_cast<bool>(expr.slice_end));
+        } catch (const std::runtime_error& error) {
+            throw RuntimeError(expr.bracket, error.what());
         }
-
-        if (obj.is_string()) {
-            const auto& s = obj.as_string();
-            int n = static_cast<int>(s.size());
-            if (start < 0) start += n;
-            if (start < 0) start = 0;
-            if (start > n) start = n;
-
-            int end = n;
-            if (expr.slice_end) {
-                Value e_val = evaluate(*expr.slice_end);
-                if (!e_val.is_number()) throw RuntimeError(expr.bracket, "Slice end index must be a number.");
-                end = static_cast<int>(e_val.as_number());
-                if (end < 0) end += n;
-                if (end < start) end = start;
-                if (end > n) end = n;
-            }
-
-            return Value(s.substr(start, end - start));
-        }
-
-        throw RuntimeError(expr.bracket, "Only arrays and strings can be sliced.");
     }
-
     Value idx = evaluate(*expr.index);
-
-    if (obj.is_array()) {
-        if (!idx.is_number()) {
-            throw RuntimeError(expr.bracket, "Array index must be a number.");
-        }
-        int i = static_cast<int>(idx.as_number());
-        auto& arr = *obj.as_array();
-        if (i < 0) i += static_cast<int>(arr.size());
-        if (i < 0 || i >= static_cast<int>(arr.size())) {
-            throw RuntimeError(expr.bracket, "Index out of bounds: " + std::to_string(i));
-        }
-        return arr[i];
+    try {
+        return collection_index_get(obj, idx, expr.is_optional);
+    } catch (const std::runtime_error& error) {
+        throw RuntimeError(expr.bracket, error.what());
     }
-
-    if (obj.is_map()) {
-        std::string key = idx.is_string() ? idx.as_string() : idx.to_string();
-        auto& m = *obj.as_map();
-        auto it = m.find(key);
-        if (it == m.end()) return Value();
-        return bind_if_method(obj, it->second);
-    }
-
-    if (obj.is_string()) {
-        if (!idx.is_number()) {
-            throw RuntimeError(expr.bracket, "String index must be a number.");
-        }
-        int i = static_cast<int>(idx.as_number());
-        const auto& s = obj.as_string();
-        if (i < 0) i += static_cast<int>(s.size());
-        if (i < 0 || i >= static_cast<int>(s.size())) {
-            throw RuntimeError(expr.bracket, "Index out of bounds: " + std::to_string(i));
-        }
-        return Value(std::string(1, s[i]));
-    }
-
-    if (expr.is_optional) {
-        return Value();
-    }
-    throw RuntimeError(expr.bracket, "Only arrays, maps, and strings can be indexed.");
 }
 
 Value Interpreter::visit(const IndexAssignExpr& expr) {
     Value obj = evaluate(*expr.object);
     Value idx = evaluate(*expr.index);
     Value val = evaluate(*expr.value);
-
-    if (obj.is_array()) {
-        if (!idx.is_number()) {
-            throw RuntimeError(expr.bracket, "Array index must be a number.");
-        }
-        std::lock_guard<std::mutex> lk(concurrency::ContainerLock::get_mutex(obj.as_array().get()));
-        int i = static_cast<int>(idx.as_number());
-        auto& arr = *obj.as_array();
-        if (i < 0) i += static_cast<int>(arr.size());
-        if (i < 0 || i >= static_cast<int>(arr.size())) {
-            throw RuntimeError(expr.bracket, "Index out of bounds: " + std::to_string(i));
-        }
-        arr[i] = val;
-        return val;
+    try {
+        return collection_index_set(obj, idx, val);
+    } catch (const std::runtime_error& error) {
+        throw RuntimeError(expr.bracket, error.what());
     }
-
-    if (obj.is_map()) {
-        std::lock_guard<std::mutex> lk(concurrency::ContainerLock::get_mutex(obj.as_map().get()));
-        std::string key = idx.is_string() ? idx.as_string() : idx.to_string();
-        (*obj.as_map())[key] = val;
-        return val;
-    }
-
-    throw RuntimeError(expr.bracket, "Only arrays and maps support index assignment.");
 }
 
 Value Interpreter::visit(const PropertyExpr& expr) {
@@ -2963,21 +2872,10 @@ void Interpreter::visit(const VarDeclStmt& stmt) {
     if (stmt.initializer != nullptr) {
         value = evaluate(*stmt.initializer);
     }
-    if (!stmt.type_annotation.empty() && !value.is_nil()) {
-        const std::string& expected = stmt.type_annotation;
-        bool type_match = true;
-        if (expected == "Number" && !value.is_number()) type_match = false;
-        else if (expected == "String" && !value.is_string()) type_match = false;
-        else if (expected == "Bool" && !value.is_bool()) type_match = false;
-        else if (expected == "Array" && !value.is_array()) type_match = false;
-        else if (expected == "Map" && !value.is_map()) type_match = false;
-        else if (expected == "Function" && !value.is_callable()) type_match = false;
-
-        if (!type_match) {
-            throw RuntimeError(stmt.name, "Type error: variable '" + stmt.name.lexeme +
-                                          "' of declared type " + expected +
-                                          " cannot be assigned value of type " + value.type_name());
-        }
+    if (!declared_type_accepts(stmt.type_annotation, value)) {
+        throw RuntimeError(stmt.name, "Type error: variable '" + stmt.name.lexeme +
+                                     "' of declared type " + stmt.type_annotation +
+                                     " cannot be assigned value of type " + value.type_name());
     }
     environment_->define(stmt.name.lexeme, value);
 }
@@ -3009,37 +2907,21 @@ void Interpreter::visit(const WhileStmt& stmt) {
 
 void Interpreter::visit(const ForInStmt& stmt) {
     Value iterable = evaluate(*stmt.iterable);
-
-    if (iterable.is_array()) {
-        const auto& arr = *iterable.as_array();
-        for (const auto& item : arr) {
-            SafepointManager::instance().poll_safepoint();
-            auto loop_env = std::make_shared<Environment>(environment_);
-            loop_env->define(stmt.variable.lexeme, item);
-            try {
-                execute_block({stmt.body}, loop_env);
-            } catch (const BreakException&) {
-                break;
-            } catch (const ContinueException&) {
-                continue;
-            }
-        }
-    } else if (iterable.is_map()) {
-        const auto& m = *iterable.as_map();
-        for (const auto& [k, v] : m) {
-            SafepointManager::instance().poll_safepoint();
-            auto loop_env = std::make_shared<Environment>(environment_);
-            loop_env->define(stmt.variable.lexeme, Value(k));
-            try {
-                execute_block({stmt.body}, loop_env);
-            } catch (const BreakException&) {
-                break;
-            } catch (const ContinueException&) {
-                continue;
-            }
-        }
-    } else {
+    if (!iterable.is_array() && !iterable.is_map()) {
         throw RuntimeError(stmt.variable, "Can only iterate over arrays or maps.");
+    }
+    const auto items = iteration_snapshot(iterable);
+    for (const auto& item : items) {
+        SafepointManager::instance().poll_safepoint();
+        auto loop_env = std::make_shared<Environment>(environment_);
+        loop_env->define(stmt.variable.lexeme, item);
+        try {
+            execute_block({stmt.body}, loop_env);
+        } catch (const BreakException&) {
+            break;
+        } catch (const ContinueException&) {
+            continue;
+        }
     }
 }
 

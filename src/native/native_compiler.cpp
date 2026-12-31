@@ -312,24 +312,26 @@ public:
     }
 
     std::string visit(const IndexExpr& expr) override {
-        std::string obj_str = emit(*expr.object);
+        std::string code = "([&]() -> Value { Value _access_obj = " + emit(*expr.object) + "; ";
+        if (expr.is_optional) code += "if (_access_obj.is_nil()) return Value(); ";
         if (expr.is_slice) {
-            std::string s_val = expr.slice_start ? emit(*expr.slice_start) : "Value(0.0)";
-            std::string e_val = expr.slice_end ? emit(*expr.slice_end) : "Value(0.0)";
+            std::string s_val = expr.slice_start ? emit(*expr.slice_start) : "Value()";
+            std::string e_val = expr.slice_end ? emit(*expr.slice_end) : "Value()";
             std::string has_s = expr.slice_start ? "true" : "false";
             std::string has_e = expr.slice_end ? "true" : "false";
-            return "rvn_rt::slice(" + obj_str + ", " + s_val + ", " + e_val + ", " + has_s + ", " + has_e + ")";
+            return code + "Value _access_start = " + s_val + "; Value _access_end = " + e_val +
+                "; return rvn_rt::slice(_access_obj, _access_start, _access_end, " + has_s + ", " + has_e + "); })()";
         }
         std::string idx_str = expr.index ? emit(*expr.index) : "Value()";
         std::string opt_str = expr.is_optional ? "true" : "false";
-        return "rvn_rt::index_get(" + obj_str + ", " + idx_str + ", " + opt_str + ")";
+        return code + "Value _access_idx = " + idx_str +
+            "; return rvn_rt::index_get(_access_obj, _access_idx, " + opt_str + "); })()";
     }
 
     std::string visit(const IndexAssignExpr& expr) override {
-        std::string obj_str = emit(*expr.object);
-        std::string idx_str = emit(*expr.index);
-        std::string val_str = emit(*expr.value);
-        return "rvn_rt::index_set(" + obj_str + ", " + idx_str + ", " + val_str + ")";
+        return "([&]() -> Value { Value _access_obj = " + emit(*expr.object) +
+            "; Value _access_idx = " + emit(*expr.index) + "; Value _access_val = " +
+            emit(*expr.value) + "; return rvn_rt::index_set(_access_obj, _access_idx, _access_val); })()";
     }
 
     std::string visit(const PropertyExpr& expr) override {
@@ -340,10 +342,9 @@ public:
     }
 
     std::string visit(const PropertyAssignExpr& expr) override {
-        std::string obj_str = emit(*expr.object);
-        std::string prop = escape_cpp_string(expr.name.lexeme);
-        std::string val_str = emit(*expr.value);
-        return "rvn_rt::property_set(" + obj_str + ", " + prop + ", " + val_str + ")";
+        return "([&]() -> Value { Value _access_obj = " + emit(*expr.object) +
+            "; Value _access_val = " + emit(*expr.value) + "; return rvn_rt::property_set(_access_obj, " +
+            escape_cpp_string(expr.name.lexeme) + ", _access_val); })()";
     }
 
     std::string visit(const LambdaExpr& expr) override {
@@ -374,7 +375,8 @@ public:
     std::string visit(const PipelineExpr& expr) override {
         std::string l = emit(*expr.left);
         std::string r = emit(*expr.right);
-        return "rvn_rt::call(" + r + ", {" + l + "})";
+        return "([&]() -> Value { Value _pipe_left = " + l +
+               "; Value _pipe_right = " + r + "; return rvn_rt::call(_pipe_right, {_pipe_left}); })()";
     }
 
     std::string visit(const MatchExpr& expr) override {
@@ -417,23 +419,36 @@ public:
     }
 
     void visit(const PrintStmt& stmt) override {
-        indent();
-        out_ << "rvn_rt::print(std::vector<Value>{";
-        if (!stmt.expressions.empty()) {
-            for (size_t i = 0; i < stmt.expressions.size(); ++i) {
-                if (i > 0) out_ << ", ";
-                out_ << expr_emitter_.emit(*stmt.expressions[i]);
-            }
-        } else if (stmt.expression) {
-            out_ << expr_emitter_.emit(*stmt.expression);
+        // A later argument may perform I/O itself; print each previous value
+        // and the separating space before evaluating the next argument.
+        if (stmt.expressions.empty()) {
+            indent();
+            out_ << "rvn_rt::print(std::vector<Value>{";
+            if (stmt.expression) out_ << expr_emitter_.emit(*stmt.expression);
+            out_ << "}, " << (stmt.newline ? "true" : "false") << ");\n";
+            return;
         }
-        out_ << "}, " << (stmt.newline ? "true" : "false") << ");\n";
+        for (size_t i = 0; i < stmt.expressions.size(); ++i) {
+            if (i > 0) {
+                indent();
+                out_ << "rvn_rt::print(std::vector<Value>{Value(\" \")}, false);\n";
+            }
+            indent();
+            out_ << "rvn_rt::print(std::vector<Value>{" << expr_emitter_.emit(*stmt.expressions[i])
+                 << "}, " << (stmt.newline && i + 1 == stmt.expressions.size() ? "true" : "false") << ");\n";
+        }
     }
 
     void visit(const VarDeclStmt& stmt) override {
         indent();
         std::string init = stmt.initializer ? expr_emitter_.emit(*stmt.initializer) : "Value()";
         out_ << "Value " << var_ident(stmt.name.lexeme) << " = " << init << ";\n";
+        if (!stmt.type_annotation.empty()) {
+            indent();
+            out_ << "rvn_rt::assert_declared_type(" << var_ident(stmt.name.lexeme)
+                 << ", " << escape_cpp_string(stmt.type_annotation) << ", "
+                 << escape_cpp_string(stmt.name.lexeme) << ");\n";
+        }
     }
 
     void visit(const BlockStmt& stmt) override {
@@ -477,7 +492,7 @@ public:
 
     void visit(const ForInStmt& stmt) override {
         indent();
-        out_ << "for (const auto& " << var_ident(stmt.variable.lexeme)
+        out_ << "for (auto " << var_ident(stmt.variable.lexeme)
              << " : rvn_rt::for_in_iterable(" << expr_emitter_.emit(*stmt.iterable) << ")) {\n";
         {
             NativeStmtEmitter inner(out_, known_functions_, indent_level_ + 1);

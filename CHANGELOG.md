@@ -5,6 +5,14 @@ All notable changes to the Raven programming language are documented in this fil
 ## [Unreleased]
 
 ### Fixed
+- Use checked, finite numeric indices and saturating slice bounds across interpreter, Corvus and C++ backend; reject out-of-bounds reads and assignments instead of silently returning nil or skipping writes.
+- Optional indexing/slicing short-circuits nil receivers without evaluating index expressions; distinguish omitted slice endpoints from explicit nil, and verify encoded slice flags.
+- Large integral numbers outside signed 64-bit range are formatted without an undefined narrowing conversion.
+- Corvus match expressions now preserve live operands and return exactly one stack value, including nested matches and unmatched cases.
+- For-in continue advances the loop index; both engines snapshot array elements or lexically sorted map keys to prevent iterator invalidation on mutation.
+- Pipeline evaluation and multi-argument print spacing now follow interpreter order and output; move invalidates source variables in Corvus until reassignment.
+- Reject interpreter-only cleanup, nested closures, scoped/async functions and unsupported unary operators rather than silently emitting incorrect bytecode.
+- Corvus and the C++ backend enforce builtin type annotations when initializing declarations using the same interpreter validation; native iteration, pipeline and print evaluation now follow the same order.
 - Reject malformed FFI argument lists, invalid integer conversions and unsupported signatures; keep libraries loaded while calls are active and enforce the FFI sandbox on invocation.
 - Corvus now uses 24-bit operands when `is` type checks refer to constants beyond index 255.
 - Array and map literals with more than 255 entries use wide collection instructions. Duplicate map keys follow source order (last value wins), matching the interpreter.

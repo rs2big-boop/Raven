@@ -101,7 +101,17 @@ enum class OpCode : uint8_t {
     Return,
     CheckTypeLong, // appended to preserve existing opcode numbers
     BuildArrayLong,
-    BuildMapLong
+    BuildMapLong,
+    Dup,
+    Swap,
+    IterationSnapshot,
+    MakeMoved,
+    AssertDeclaredType,
+    IndexGetOptional,
+    PropertyGet,
+    PropertyGetOptional,
+    PropertySet,
+    SliceChecked
 };
 
 class Chunk {
@@ -211,6 +221,16 @@ public:
             case OpCode::Println:
                 os << "OP_PRINTLN\n";
                 return offset + 1;
+            case OpCode::Dup:
+                os << "OP_DUP\n"; return offset + 1;
+            case OpCode::Swap:
+                os << "OP_SWAP\n"; return offset + 1;
+            case OpCode::IterationSnapshot:
+                os << "OP_ITERATION_SNAPSHOT\n"; return offset + 1;
+            case OpCode::MakeMoved:
+                os << "OP_MAKE_MOVED\n"; return offset + 1;
+            case OpCode::AssertDeclaredType:
+                os << "OP_ASSERT_DECLARED_TYPE\n"; return offset + 1;
             case OpCode::Pop:
                 os << "OP_POP\n";
                 return offset + 1;
@@ -322,6 +342,16 @@ public:
             case OpCode::IndexGet:
                 os << "OP_INDEX_GET\n";
                 return offset + 1;
+            case OpCode::IndexGetOptional:
+                os << "OP_INDEX_GET_OPTIONAL\n"; return offset + 1;
+            case OpCode::PropertyGet:
+                os << "OP_PROPERTY_GET\n"; return offset + 1;
+            case OpCode::PropertyGetOptional:
+                os << "OP_PROPERTY_GET_OPTIONAL\n"; return offset + 1;
+            case OpCode::PropertySet:
+                os << "OP_PROPERTY_SET\n"; return offset + 1;
+            case OpCode::SliceChecked:
+                os << "OP_SLICE_CHECKED " << static_cast<int>(code[offset + 1]) << "\n"; return offset + 2;
             case OpCode::IndexSet:
                 os << "OP_INDEX_SET\n";
                 return offset + 1;

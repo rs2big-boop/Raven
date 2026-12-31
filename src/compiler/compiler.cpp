@@ -175,7 +175,7 @@ void Compiler::visit(const BinaryExpr& expr) {
         case TokenType::GreaterEqual: emit_op(OpCode::GreaterEqual); break;
         case TokenType::Less: emit_op(OpCode::Less); break;
         case TokenType::LessEqual: emit_op(OpCode::LessEqual); break;
-        default: break;
+        default: fail("unsupported binary operator: " + expr.op.lexeme);
     }
 }
 
@@ -202,7 +202,8 @@ void Compiler::visit(const UnaryExpr& expr) {
             if (arg != -1) {
                 emit_op(OpCode::GetLocal, var_expr->name.line);
                 emit_byte(static_cast<uint8_t>(arg), var_expr->name.line);
-                emit_op(OpCode::Nil, var_expr->name.line);
+                emit_constant(Value(var_expr->name.lexeme), var_expr->name.line);
+                emit_op(OpCode::MakeMoved, var_expr->name.line);
                 emit_op(OpCode::SetLocal, var_expr->name.line);
                 emit_byte(static_cast<uint8_t>(arg), var_expr->name.line);
                 emit_op(OpCode::Pop, var_expr->name.line);
@@ -210,12 +211,17 @@ void Compiler::visit(const UnaryExpr& expr) {
             } else {
                 uint32_t name = make_constant(Value(var_expr->name.lexeme));
                 emit_get_global(name, var_expr->name.line);
-                emit_op(OpCode::Nil, var_expr->name.line);
+                emit_constant(Value(var_expr->name.lexeme), var_expr->name.line);
+                emit_op(OpCode::MakeMoved, var_expr->name.line);
                 emit_set_global(name, var_expr->name.line);
                 emit_op(OpCode::Pop, var_expr->name.line);
                 return;
             }
         }
+        fail("move requires a variable");
+    }
+    if (expr.op.type != TokenType::Minus && expr.op.type != TokenType::Bang) {
+        fail("unary operator requires the interpreter: " + expr.op.lexeme);
     }
     expr.right->accept(*this);
     current_line_ = expr.op.line;
@@ -406,18 +412,26 @@ void Compiler::visit(const MapExpr& expr) {
 }
 
 void Compiler::visit(const IndexExpr& expr) {
+    expr.object->accept(*this);
+    int skip = -1;
+    if (expr.is_optional) {
+        // A nil receiver must not evaluate the index or slice expressions.
+        const int non_nil = emit_jump(OpCode::JumpIfNotNil);
+        skip = emit_jump(OpCode::Jump);
+        patch_jump(non_nil);
+    }
     if (expr.is_slice) {
-        expr.object->accept(*this);
         if (expr.slice_start) expr.slice_start->accept(*this);
         else emit_op(OpCode::Nil);
         if (expr.slice_end) expr.slice_end->accept(*this);
         else emit_op(OpCode::Nil);
-        emit_op(OpCode::Slice);
-        return;
+        emit_op(OpCode::SliceChecked);
+        emit_byte((expr.slice_start ? 1 : 0) | (expr.slice_end ? 2 : 0));
+    } else {
+        expr.index->accept(*this);
+        emit_op(expr.is_optional ? OpCode::IndexGetOptional : OpCode::IndexGet);
     }
-    expr.object->accept(*this);
-    expr.index->accept(*this);
-    emit_op(OpCode::IndexGet);
+    if (skip >= 0) patch_jump(skip);
 }
 
 void Compiler::visit(const IndexAssignExpr& expr) {
@@ -430,17 +444,18 @@ void Compiler::visit(const IndexAssignExpr& expr) {
 void Compiler::visit(const PropertyExpr& expr) {
     expr.object->accept(*this);
     emit_constant(Value(expr.name.lexeme));
-    emit_op(OpCode::IndexGet);
+    emit_op(expr.is_optional ? OpCode::PropertyGetOptional : OpCode::PropertyGet);
 }
 
 void Compiler::visit(const PropertyAssignExpr& expr) {
     expr.object->accept(*this);
     emit_constant(Value(expr.name.lexeme));
     expr.value->accept(*this);
-    emit_op(OpCode::IndexSet);
+    emit_op(OpCode::PropertySet);
 }
 
 void Compiler::visit(const LambdaExpr& expr) {
+    if (scope_depth_ != 0) fail("nested lambdas require interpreter closures");
     if (expr.params.size() > 255) fail("too many parameters (maximum 255)");
     if (expr.is_variadic || std::any_of(expr.param_defaults.begin(), expr.param_defaults.end(),
         [](const auto& value) { return static_cast<bool>(value); })) {
@@ -473,8 +488,11 @@ void Compiler::visit(const LambdaExpr& expr) {
 }
 
 void Compiler::visit(const PipelineExpr& expr) {
-    expr.right->accept(*this);
+    // Raven evaluation is left-to-right, even though Call expects the
+    // callable underneath its arguments.
     expr.left->accept(*this);
+    expr.right->accept(*this);
+    emit_op(OpCode::Swap);
     uint32_t safepoint_offset = static_cast<uint32_t>(chunk_.code.size());
     emit_op(OpCode::Call);
     emit_byte(1);
@@ -487,43 +505,35 @@ void Compiler::visit(const PipelineExpr& expr) {
 }
 
 void Compiler::visit(const MatchExpr& expr) {
+    // Retain the target on the operand stack, not in a frame-relative local:
+    // a match can be nested inside any expression with live temporaries.
     expr.value->accept(*this);
-    std::string temp_name = "__match_val_" + std::to_string(chunk_.code.size());
-    Token temp_token{TokenType::Identifier, temp_name, 0, 0};
-    add_local(temp_token);
-    uint8_t temp_slot = static_cast<uint8_t>(locals_.size() - 1);
-
     std::vector<int> end_jumps;
 
     for (const auto& arm : expr.arms) {
         if (arm.is_wildcard) {
+            emit_op(OpCode::Pop); // target
             arm.body->accept(*this);
             end_jumps.push_back(emit_jump(OpCode::Jump));
             break;
         }
 
-        emit_op(OpCode::GetLocal);
-        emit_byte(temp_slot);
+        emit_op(OpCode::Dup);
         arm.pattern->accept(*this);
         emit_op(OpCode::Equal);
 
         int next_arm_jump = emit_jump(OpCode::JumpIfFalse);
-        emit_op(OpCode::Pop);
-
+        emit_op(OpCode::Pop); // comparison
+        emit_op(OpCode::Pop); // target
         arm.body->accept(*this);
         end_jumps.push_back(emit_jump(OpCode::Jump));
 
         patch_jump(next_arm_jump);
-        emit_op(OpCode::Pop);
+        emit_op(OpCode::Pop); // false comparison; try the next pattern
     }
-
+    emit_op(OpCode::Pop); // unmatched target
     emit_op(OpCode::Nil);
-
-    for (int j : end_jumps) {
-        patch_jump(j);
-    }
-
-    locals_.pop_back();
+    for (int j : end_jumps) patch_jump(j);
 }
 
 void Compiler::visit(const ExpressionStmt& stmt) {
@@ -537,10 +547,17 @@ void Compiler::visit(const PrintStmt& stmt) {
         if (stmt.expression) {
             stmt.expression->accept(*this);
             emit_op(op);
+        } else if (stmt.newline) {
+            emit_constant(Value(""));
+            emit_op(OpCode::Println);
         }
         return;
     }
     for (size_t i = 0; i < stmt.expressions.size(); ++i) {
+        if (i != 0) {
+            emit_constant(Value(" "));
+            emit_op(OpCode::Print);
+        }
         stmt.expressions[i]->accept(*this);
         if (i + 1 == stmt.expressions.size()) {
             emit_op(op);
@@ -556,6 +573,11 @@ void Compiler::visit(const VarDeclStmt& stmt) {
     } else {
         emit_op(OpCode::Nil);
     }
+    if (!stmt.type_annotation.empty()) {
+        emit_constant(Value(stmt.type_annotation), stmt.name.line);
+        emit_constant(Value(stmt.name.lexeme), stmt.name.line);
+        emit_op(OpCode::AssertDeclaredType, stmt.name.line);
+    }
     if (scope_depth_ > 0) {
         add_local(stmt.name);
     } else {
@@ -569,22 +591,10 @@ void Compiler::visit(const DestructureStmt& stmt) {
     fail("destructuring requires the interpreter");
 }
 
-void Compiler::visit(const UsingStmt& stmt) {
-    scope_depth_++;
-    if (stmt.initializer) {
-        stmt.initializer->accept(*this);
-    } else {
-        emit_op(OpCode::Nil);
-    }
-    add_local(stmt.name);
-    for (const auto& s : stmt.body) {
-        if (s) s->accept(*this);
-    }
-    while (!locals_.empty() && locals_.back().depth >= scope_depth_) {
-        emit_op(OpCode::Pop);
-        locals_.pop_back();
-    }
-    scope_depth_--;
+void Compiler::visit(const UsingStmt& /*stmt*/) {
+    // A scope pop is not resource cleanup. Use the interpreter until Corvus
+    // implements guaranteed cleanup on every control-flow and exception edge.
+    fail("using resource cleanup requires the interpreter");
 }
 
 void Compiler::visit(const BlockStmt& stmt) {
@@ -632,7 +642,7 @@ void Compiler::visit(const IfStmt& stmt) {
 
 void Compiler::visit(const WhileStmt& stmt) {
     int loop_start = static_cast<int>(chunk_.code.size());
-    loop_stack_.push_back(LoopContext{loop_start, scope_depth_, {}});
+    loop_stack_.push_back(LoopContext{loop_start, scope_depth_, {}, false, {}});
 
     stmt.condition->accept(*this);
 
@@ -655,13 +665,14 @@ void Compiler::visit(const ForInStmt& stmt) {
     scope_depth_++;
 
     stmt.iterable->accept(*this);
-    std::string iter_name = "__for_iter_" + std::to_string(chunk_.code.size());
+    emit_op(OpCode::IterationSnapshot);
+    std::string iter_name = "$for_iter_" + std::to_string(chunk_.code.size());
     Token iter_token{TokenType::Identifier, iter_name, stmt.variable.line, 0};
     add_local(iter_token);
     uint8_t iter_slot = static_cast<uint8_t>(locals_.size() - 1);
 
     emit_constant(Value(0.0));
-    std::string idx_name = "__for_idx_" + std::to_string(chunk_.code.size());
+    std::string idx_name = "$for_idx_" + std::to_string(chunk_.code.size());
     Token idx_token{TokenType::Identifier, idx_name, stmt.variable.line, 0};
     add_local(idx_token);
     uint8_t idx_slot = static_cast<uint8_t>(locals_.size() - 1);
@@ -669,7 +680,7 @@ void Compiler::visit(const ForInStmt& stmt) {
     emit_op(OpCode::GetLocal);
     emit_byte(iter_slot);
     emit_op(OpCode::Length);
-    std::string len_name = "__for_len_" + std::to_string(chunk_.code.size());
+    std::string len_name = "$for_len_" + std::to_string(chunk_.code.size());
     Token len_token{TokenType::Identifier, len_name, stmt.variable.line, 0};
     add_local(len_token);
     uint8_t len_slot = static_cast<uint8_t>(locals_.size() - 1);
@@ -679,7 +690,7 @@ void Compiler::visit(const ForInStmt& stmt) {
     uint8_t var_slot = static_cast<uint8_t>(locals_.size() - 1);
 
     int loop_start = static_cast<int>(chunk_.code.size());
-    loop_stack_.push_back(LoopContext{loop_start, scope_depth_, {}});
+    loop_stack_.push_back(LoopContext{loop_start, scope_depth_, {}, true, {}});
 
     emit_op(OpCode::GetLocal);
     emit_byte(idx_slot);
@@ -701,6 +712,8 @@ void Compiler::visit(const ForInStmt& stmt) {
 
     stmt.body->accept(*this);
 
+    // Continue must execute the increment before rechecking the condition.
+    for (int jump : loop_stack_.back().continue_jumps) patch_jump(jump);
     emit_op(OpCode::GetLocal);
     emit_byte(idx_slot);
     emit_constant(Value(1.0));
@@ -731,7 +744,7 @@ void Compiler::visit(const ImportStmt& /*stmt*/) { fail("imports require the int
 void Compiler::visit(const StructStmt& /*stmt*/) { fail("structs require the interpreter"); }
 void Compiler::visit(const ClassStmt& /*stmt*/) { fail("classes require the interpreter"); }
 void Compiler::visit(const BreakStmt& /*stmt*/) {
-    if (loop_stack_.empty()) return;
+    if (loop_stack_.empty()) fail("break outside a loop");
     int pop_count = 0;
     for (auto it = locals_.rbegin(); it != locals_.rend(); ++it) {
         if (it->depth > loop_stack_.back().scope_depth) pop_count++;
@@ -742,16 +755,22 @@ void Compiler::visit(const BreakStmt& /*stmt*/) {
     loop_stack_.back().break_jumps.push_back(jump);
 }
 void Compiler::visit(const ContinueStmt& /*stmt*/) {
-    if (loop_stack_.empty()) return;
+    if (loop_stack_.empty()) fail("continue outside a loop");
     int pop_count = 0;
     for (auto it = locals_.rbegin(); it != locals_.rend(); ++it) {
         if (it->depth > loop_stack_.back().scope_depth) pop_count++;
         else break;
     }
     for (int i = 0; i < pop_count; ++i) emit_op(OpCode::Pop);
-    emit_loop(loop_stack_.back().start_ip);
+    if (loop_stack_.back().forward_continue) {
+        loop_stack_.back().continue_jumps.push_back(emit_jump(OpCode::Jump));
+    } else {
+        emit_loop(loop_stack_.back().start_ip);
+    }
 }
 void Compiler::visit(const FunctionStmt& stmt) {
+    if (stmt.is_async) fail("async functions require the interpreter");
+    if (scope_depth_ != 0) fail("scoped function declarations require the interpreter");
     if (stmt.params.size() > 255) fail("too many parameters (maximum 255)");
     if (stmt.is_variadic || std::any_of(stmt.param_defaults.begin(), stmt.param_defaults.end(),
         [](const auto& value) { return static_cast<bool>(value); })) {

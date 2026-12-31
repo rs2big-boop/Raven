@@ -21,6 +21,9 @@
 #include "raven/interpreter.hpp"
 #include "raven/platform/env.hpp"
 #include "raven/platform/filesystem.hpp"
+#include "raven/runtime/iteration.hpp"
+#include "raven/runtime/declared_type.hpp"
+#include "raven/runtime/collection_access.hpp"
 
 namespace raven::native::rt {
 
@@ -247,121 +250,34 @@ inline Value make_map(const std::vector<std::pair<std::string, Value>>& entries)
 
 // Indexing and Slicing
 inline Value index_get(const Value& obj, const Value& index, bool is_optional = false) {
-    if (is_optional && obj.is_nil()) return Value();
-    if (obj.is_array()) {
-        if (!index.is_number()) throw std::runtime_error("Array index must be a number.");
-        int64_t i = static_cast<int64_t>(index.as_number());
-        const auto& arr = *obj.as_array();
-        if (i < 0) i += arr.size();
-        if (i < 0 || static_cast<size_t>(i) >= arr.size()) {
-            throw std::runtime_error("Index out of bounds: " + std::to_string(i));
-        }
-        return arr[i];
-    }
-    if (obj.is_map()) {
-        std::string key = index.is_string() ? index.as_string() : index.to_string();
-        const auto& m = *obj.as_map();
-        auto it = m.find(key);
-        if (it == m.end()) return Value();
-        return bind_if_method(obj, it->second);
-    }
-    if (obj.is_string()) {
-        if (!index.is_number()) throw std::runtime_error("String index must be a number.");
-        int64_t i = static_cast<int64_t>(index.as_number());
-        const auto& s = obj.as_string();
-        if (i < 0) i += s.size();
-        if (i < 0 || static_cast<size_t>(i) >= s.size()) {
-            throw std::runtime_error("Index out of bounds: " + std::to_string(i));
-        }
-        return Value(std::string(1, s[i]));
-    }
-    if (is_optional) return Value();
-    throw std::runtime_error("Only arrays, maps, and strings can be indexed.");
+    return collection_index_get(obj, index, is_optional);
 }
 
 inline Value index_set(Value& obj, const Value& index, const Value& val) {
-    if (obj.is_array()) {
-        if (!index.is_number()) throw std::runtime_error("Array index must be a number.");
-        int64_t i = static_cast<int64_t>(index.as_number());
-        auto& arr = *obj.as_array();
-        if (i < 0) i += arr.size();
-        if (i < 0 || static_cast<size_t>(i) >= arr.size()) {
-            throw std::runtime_error("Index out of bounds: " + std::to_string(i));
-        }
-        arr[i] = val;
-        return val;
-    }
-    if (obj.is_map()) {
-        std::string key = index.is_string() ? index.as_string() : index.to_string();
-        (*obj.as_map())[key] = val;
-        return val;
-    }
-    throw std::runtime_error("Only arrays and maps support index assignment.");
+    return collection_index_set(obj, index, val);
 }
 
 inline Value slice(const Value& obj, const Value& start_val, const Value& end_val, bool has_start, bool has_end) {
-    if (obj.is_array()) {
-        const auto& arr = *obj.as_array();
-        int64_t s = has_start ? static_cast<int64_t>(start_val.as_number()) : 0;
-        int64_t e = has_end ? static_cast<int64_t>(end_val.as_number()) : static_cast<int64_t>(arr.size());
-        if (s < 0) s += arr.size();
-        if (e < 0) e += arr.size();
-        s = std::max<int64_t>(0, std::min<int64_t>(s, arr.size()));
-        e = std::max<int64_t>(s, std::min<int64_t>(e, arr.size()));
-        auto res = std::make_shared<std::vector<Value>>();
-        for (int64_t i = s; i < e; ++i) {
-            res->push_back(arr[i]);
-        }
-        return Value(res);
-    }
-    if (obj.is_string()) {
-        const auto& str = obj.as_string();
-        int64_t s = has_start ? static_cast<int64_t>(start_val.as_number()) : 0;
-        int64_t e = has_end ? static_cast<int64_t>(end_val.as_number()) : static_cast<int64_t>(str.size());
-        if (s < 0) s += str.size();
-        if (e < 0) e += str.size();
-        s = std::max<int64_t>(0, std::min<int64_t>(s, str.size()));
-        e = std::max<int64_t>(s, std::min<int64_t>(e, str.size()));
-        return Value(str.substr(s, e - s));
-    }
-    throw std::runtime_error("Only arrays and strings can be sliced.");
+    return collection_slice(obj, start_val, end_val, has_start, has_end);
 }
 
 inline Value property_get(const Value& obj, const std::string& prop, bool is_optional = false) {
-    if (is_optional && obj.is_nil()) return Value();
-    if (obj.is_map()) {
-        const auto& m = *obj.as_map();
-        auto it = m.find(prop);
-        if (it == m.end()) return is_optional ? Value() : Value();
-        return bind_if_method(obj, it->second);
-    }
-    if (is_optional) return Value();
-    throw std::runtime_error("Only maps/objects have properties.");
+    return collection_property_get(obj, Value(prop), is_optional);
 }
 
 inline Value property_set(Value& obj, const std::string& prop, const Value& val) {
-    if (obj.is_map()) {
-        (*obj.as_map())[prop] = val;
-        return val;
-    }
-    throw std::runtime_error("Only maps/objects have properties.");
+    return collection_index_set(obj, Value(prop), val, true);
 }
 
 inline std::vector<Value> for_in_iterable(const Value& obj) {
-    std::vector<Value> items;
-    if (obj.is_array()) {
-        const auto& arr = *obj.as_array();
-        items.insert(items.end(), arr.begin(), arr.end());
-    } else if (obj.is_map()) {
-        for (const auto& [k, _] : *obj.as_map()) {
-            items.push_back(Value(k));
-        }
-    } else if (obj.is_string()) {
-        for (char c : obj.as_string()) {
-            items.push_back(Value(std::string(1, c)));
-        }
+    return iteration_snapshot(obj);
+}
+
+inline void assert_declared_type(const Value& value, const std::string& type, const std::string& name) {
+    if (!declared_type_accepts(type, value)) {
+        throw std::runtime_error("Type error: variable '" + name + "' of declared type " +
+            type + " cannot be assigned value of type " + value.type_name());
     }
-    return items;
 }
 
 inline Value destructure_array_elem(const Value& obj, size_t index) {

@@ -28,7 +28,7 @@ public:
         while (offset < code.size()) {
             boundaries[offset] = true;
             uint8_t raw_op = code[offset];
-            if (raw_op > static_cast<uint8_t>(OpCode::BuildMapLong)) {
+            if (raw_op > static_cast<uint8_t>(OpCode::SliceChecked)) {
                 return {false, "Invalid opcode byte " + std::to_string(static_cast<int>(raw_op)) + " at offset " + std::to_string(offset)};
             }
 
@@ -80,6 +80,12 @@ public:
                     offset += 4;
                     break;
                 }
+                case OpCode::SliceChecked:
+                    if (offset + 1 >= code.size() || code[offset + 1] > 3) {
+                        return {false, "Invalid slice bounds flags"};
+                    }
+                    offset += 2;
+                    break;
                 case OpCode::GetLocal:
                 case OpCode::SetLocal:
                 case OpCode::BuildArray:

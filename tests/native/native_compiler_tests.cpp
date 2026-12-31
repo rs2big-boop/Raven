@@ -187,3 +187,47 @@ TEST(NativeCompilerTest, StructAndFieldAccess) {
         "print(p is Point);\n";
     assert_native_match(source);
 }
+
+TEST(NativeCompilerTest, IterationPipelineAndDeclaredTypeParity) {
+    const std::string source = R"(
+        fn left() { print("L"); return 5; }
+        fn twice(x) { return x * 2; }
+        fn right() { print("R"); return twice; }
+        println(left() |> right());
+        let total: Number = 0;
+        let arr = [1, 2, 3];
+        for (let item in arr) {
+            if (item == 2) { continue; }
+            item = item + 1;
+            total = total + item;
+            push(arr, 9);
+        }
+        println(total, len(arr));
+        let m = {"z": 1, "a": 2};
+        for (let key in m) { println(key); m["new"] = 3; }
+        fn side() { print("S"); return 11; }
+        println(10, side());
+    )";
+    assert_native_match(source);
+    EXPECT_EQ(run_with_native_compiler("let x: Number = \"bad\";"), "ERROR: process exited with code 70");
+}
+
+TEST(NativeCompilerTest, CollectionAccessBoundsAndOptionalParity) {
+    const std::string source = R"(
+        let arr = [10, 20, 30];
+        println(arr[0:9999999999999999999999]);
+        println(arr[-9999999999999999999999:2]);
+        let n = nil;
+        fn side() { print("unexpected"); return 0; }
+        println(n?.[side()]);
+        println(n?.[side():side()]);
+        let m = {"name": "Raven"};
+        m.name = "Corvus"; arr[-1] = 40;
+        println(m.name, arr);
+    )";
+    assert_native_match(source);
+    EXPECT_EQ(run_with_native_compiler("println([1,2][9999999999999999999999]);"),
+              "ERROR: process exited with code 70");
+    EXPECT_EQ(run_with_native_compiler("println([1,2][nil:]);"),
+              "ERROR: process exited with code 70");
+}

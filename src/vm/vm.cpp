@@ -6,6 +6,9 @@
 #endif
 #include "raven/interpreter.hpp"
 #include "raven/runtime/safepoint_manager.hpp"
+#include "raven/runtime/iteration.hpp"
+#include "raven/runtime/declared_type.hpp"
+#include "raven/runtime/collection_access.hpp"
 #include "raven/runtime/memory/cycle_collector.hpp"
 
 namespace raven {
@@ -261,25 +264,32 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         stack_.pop_back();
     };
 
-    auto index_get = [](const Value& obj, const Value& idx) -> Value {
-        if (obj.is_map()) {
-            const auto& map = *obj.as_map();
-            auto it = idx.is_string() ? map.find(idx.as_string()) : map.find(idx.to_string());
-            return it == map.end() ? Value() : bind_if_method(obj, it->second);
-        }
-        if (obj.is_array()) {
-            const auto& items = *obj.as_array();
-            int i = static_cast<int>(idx.as_number());
-            if (i < 0) i += static_cast<int>(items.size());
-            if (i >= 0 && static_cast<size_t>(i) < items.size()) return items[i];
-        } else if (obj.is_string()) {
-            const auto& text = obj.as_string();
-            int i = static_cast<int>(idx.as_number());
-            if (i < 0) i += static_cast<int>(text.size());
-            if (i >= 0 && static_cast<size_t>(i) < text.size())
-                return Value(std::string(1, text[i]));
-        }
-        return Value();
+    auto index_get = [](const Value& obj, const Value& idx) {
+        return collection_index_get(obj, idx);
+    };
+    auto index_get_optional = [](const Value& obj, const Value& idx) {
+        return collection_index_get(obj, idx, true);
+    };
+    auto property_get = [](const Value& obj, const Value& key) {
+        return collection_property_get(obj, key);
+    };
+    auto property_get_optional = [](const Value& obj, const Value& key) {
+        return collection_property_get(obj, key, true);
+    };
+    auto index_set = [&](bool property_only) {
+        Value val = pop();
+        Value idx = pop();
+        Value obj = pop();
+        push(collection_index_set(obj, idx, val, property_only));
+    };
+    auto slice = [&](int flags) {
+        Value end = pop();
+        Value start = pop();
+        Value obj = pop();
+        // Historical Slice has no presence bits; nil represented omitted bounds.
+        const bool has_start = flags < 0 ? !start.is_nil() : (flags & 1) != 0;
+        const bool has_end = flags < 0 ? !end.is_nil() : (flags & 2) != 0;
+        push(collection_slice(obj, start, end, has_start, has_end));
     };
 
     auto add = [](const Value& a, const Value& b) -> Value {
@@ -309,6 +319,8 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
     // Fuse load + short constant or local + numeric operation without rewriting bytecode.
     // Only consume the next instructions after all guards have succeeded.
     auto load = [&](const Value& value) {
+        if (value.is_moved()) throw std::runtime_error("Use of moved value: variable '" +
+            value.as_moved().var_name + "' has been moved and can no longer be used.");
         const auto& code = chunk.code;
         const Value* rhs = nullptr;
         if (ip < code.size() && code.size() - ip >= 3 && value.is_number()) {
@@ -413,6 +425,26 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         return true;
     };
 
+    auto duplicate = [&]() { Value value = stack_at(0); push(std::move(value)); };
+    auto swap_top = [&]() {
+        if (stack_.size() < 2) throw std::runtime_error("stack underflow in swap");
+        std::iter_swap(stack_.end() - 1, stack_.end() - 2);
+    };
+    auto snapshot = [&]() {
+        auto items = iteration_snapshot(pop());
+        push(Value(std::make_shared<std::vector<Value>>(std::move(items))));
+    };
+    auto make_moved = [&]() { push(Value::make_moved(pop().as_string())); };
+    auto assert_declared_type = [&]() {
+        const auto name = pop().as_string();
+        const auto type = pop().as_string();
+        const auto& value = stack_at(0);
+        if (!declared_type_accepts(type, value)) {
+            throw std::runtime_error("Type error: variable '" + name + "' of declared type " +
+                type + " cannot be assigned value of type " + value.type_name());
+        }
+    };
+
     // ─── Computed Goto (Direct Threaded Code) ───────────────────────────
     // On GCC/Clang, replace the switch dispatch with a jump table of label
     // addresses.  Each opcode handler ends with DISPATCH() which reads the
@@ -423,7 +455,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
     // Benchmark: ~20-35 % faster opcode dispatch on hot loops vs switch.
     // ────────────────────────────────────────────────────────────────────
 
-#if defined(__GNUC__) || defined(__clang__)
+#if !defined(RAVEN_FORCE_SWITCH_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
     // --- Direct Threaded Code (GCC / Clang) ---
@@ -482,6 +514,16 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         &&op_CheckTypeLong,  // 51
         &&op_BuildArrayLong, // 52
         &&op_BuildMapLong,   // 53
+        &&op_Dup,           // 54
+        &&op_Swap,          // 55
+        &&op_IterationSnapshot, // 56
+        &&op_MakeMoved,      // 57
+        &&op_AssertDeclaredType, // 58
+        &&op_IndexGetOptional, // 59
+        &&op_PropertyGet, // 60
+        &&op_PropertyGetOptional, // 61
+        &&op_PropertySet, // 62
+        &&op_SliceChecked, // 63
     };
 
 #define DISPATCH()                                      \
@@ -584,6 +626,11 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
     }
 
     op_Pop: discard(); DISPATCH();
+    op_Dup: duplicate(); DISPATCH();
+    op_Swap: swap_top(); DISPATCH();
+    op_IterationSnapshot: snapshot(); DISPATCH();
+    op_MakeMoved: make_moved(); DISPATCH();
+    op_AssertDeclaredType: assert_declared_type(); DISPATCH();
 
     op_DefineGlobal: {
         {
@@ -694,30 +741,11 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         binary(index_get);
         DISPATCH();
 
-    op_IndexSet: {
-        {
-        
-                        Value val = pop();
-                        Value idx = pop();
-                        Value obj = pop();
-                        if (obj.is_array()) {
-                            int i = static_cast<int>(idx.as_number());
-                            auto& arr = *obj.as_array();
-                            if (i < 0) i += static_cast<int>(arr.size());
-                            if (i >= 0 && i < static_cast<int>(arr.size())) {
-                                arr[i] = val;
-                            }
-                            push(val);
-                        } else if (obj.is_map()) {
-                            auto& map = *obj.as_map();
-                            map[idx.to_string()] = val;
-                            push(val);
-                        } else {
-                            push(val);
-                        }
-        }
-        DISPATCH();
-    }
+    op_IndexGetOptional: binary(index_get_optional); DISPATCH();
+    op_PropertyGet: binary(property_get); DISPATCH();
+    op_PropertyGetOptional: binary(property_get_optional); DISPATCH();
+    op_IndexSet: index_set(false); DISPATCH();
+    op_PropertySet: index_set(true); DISPATCH();
 
     op_Length: {
         {
@@ -873,41 +901,8 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         DISPATCH();
     }
 
-    op_Slice: {
-        {
-        
-                        Value end_val = pop();
-                        Value start_val = pop();
-                        Value obj = pop();
-        
-                        if (obj.is_array()) {
-                            auto& arr = *obj.as_array();
-                            int sz = static_cast<int>(arr.size());
-                            int start = start_val.is_nil() ? 0 : static_cast<int>(start_val.as_number());
-                            int end = end_val.is_nil() ? sz : static_cast<int>(end_val.as_number());
-                            if (start < 0) start = std::max(0, sz + start);
-                            if (end < 0) end = std::max(0, sz + end);
-                            start = std::max(0, std::min(start, sz));
-                            end = std::max(start, std::min(end, sz));
-                            auto result = std::make_shared<std::vector<Value>>(
-                                arr.begin() + start, arr.begin() + end);
-                            push(Value(result));
-                        } else if (obj.is_string()) {
-                            const std::string& s = obj.as_string();
-                            int sz = static_cast<int>(s.size());
-                            int start = start_val.is_nil() ? 0 : static_cast<int>(start_val.as_number());
-                            int end = end_val.is_nil() ? sz : static_cast<int>(end_val.as_number());
-                            if (start < 0) start = std::max(0, sz + start);
-                            if (end < 0) end = std::max(0, sz + end);
-                            start = std::max(0, std::min(start, sz));
-                            end = std::max(start, std::min(end, sz));
-                            push(Value(s.substr(start, end - start)));
-                        } else {
-                            push(Value());
-                        }
-        }
-        DISPATCH();
-    }
+    op_Slice: slice(-1); DISPATCH();
+    op_SliceChecked: slice(read_byte()); DISPATCH();
 
     op_CheckType:
         check_type(read_byte());
@@ -1060,9 +1055,12 @@ vm_exit_ok:;
                 out_.flush();
                 break;
             }
-            case OpCode::Pop:
-                discard();
-                break;
+            case OpCode::Pop: discard(); break;
+            case OpCode::Dup: duplicate(); break;
+            case OpCode::Swap: swap_top(); break;
+            case OpCode::IterationSnapshot: snapshot(); break;
+            case OpCode::MakeMoved: make_moved(); break;
+            case OpCode::AssertDeclaredType: assert_declared_type(); break;
             case OpCode::DefineGlobal: {
                 const auto& name = read_constant().as_string();
                 globals_[name] = pop();
@@ -1134,27 +1132,11 @@ vm_exit_ok:;
             case OpCode::IndexGet:
                 binary(index_get);
                 break;
-            case OpCode::IndexSet: {
-                Value val = pop();
-                Value idx = pop();
-                Value obj = pop();
-                if (obj.is_array()) {
-                    int i = static_cast<int>(idx.as_number());
-                    auto& arr = *obj.as_array();
-                    if (i < 0) i += static_cast<int>(arr.size());
-                    if (i >= 0 && i < static_cast<int>(arr.size())) {
-                        arr[i] = val;
-                    }
-                    push(val);
-                } else if (obj.is_map()) {
-                    auto& map = *obj.as_map();
-                    map[idx.to_string()] = val;
-                    push(val);
-                } else {
-                    push(val);
-                }
-                break;
-            }
+            case OpCode::IndexGetOptional: binary(index_get_optional); break;
+            case OpCode::PropertyGet: binary(property_get); break;
+            case OpCode::PropertyGetOptional: binary(property_get_optional); break;
+            case OpCode::IndexSet: index_set(false); break;
+            case OpCode::PropertySet: index_set(true); break;
             case OpCode::Length: {
                 Value val = pop();
                 if (val.is_array()) {
@@ -1269,38 +1251,8 @@ vm_exit_ok:;
                 }
                 break;
             }
-            case OpCode::Slice: {
-                Value end_val = pop();
-                Value start_val = pop();
-                Value obj = pop();
-
-                if (obj.is_array()) {
-                    auto& arr = *obj.as_array();
-                    int sz = static_cast<int>(arr.size());
-                    int start = start_val.is_nil() ? 0 : static_cast<int>(start_val.as_number());
-                    int end = end_val.is_nil() ? sz : static_cast<int>(end_val.as_number());
-                    if (start < 0) start = std::max(0, sz + start);
-                    if (end < 0) end = std::max(0, sz + end);
-                    start = std::max(0, std::min(start, sz));
-                    end = std::max(start, std::min(end, sz));
-                    auto result = std::make_shared<std::vector<Value>>(
-                        arr.begin() + start, arr.begin() + end);
-                    push(Value(result));
-                } else if (obj.is_string()) {
-                    const std::string& s = obj.as_string();
-                    int sz = static_cast<int>(s.size());
-                    int start = start_val.is_nil() ? 0 : static_cast<int>(start_val.as_number());
-                    int end = end_val.is_nil() ? sz : static_cast<int>(end_val.as_number());
-                    if (start < 0) start = std::max(0, sz + start);
-                    if (end < 0) end = std::max(0, sz + end);
-                    start = std::max(0, std::min(start, sz));
-                    end = std::max(start, std::min(end, sz));
-                    push(Value(s.substr(start, end - start)));
-                } else {
-                    push(Value());
-                }
-                break;
-            }
+            case OpCode::Slice: slice(-1); break;
+            case OpCode::SliceChecked: slice(read_byte()); break;
             case OpCode::CheckType:
                 check_type(read_byte());
                 break;
@@ -1373,7 +1325,7 @@ vm_exit_ok:;
         out_ << "Runtime error: " << e.what() << "\n";
         return InterpretResult::RuntimeError;
     }
-#endif // __GNUC__
+#endif // threaded vs switch dispatch
 
     return InterpretResult::Ok;
 }

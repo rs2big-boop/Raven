@@ -3,12 +3,18 @@
 #include "raven/vm/loop_jit.hpp"
 #endif
 #include <chrono>
+#include <bit>
+#include <limits>
+#include <random>
+#include "raven/runtime/collection_access.hpp"
 #include <gtest/gtest.h>
 #include <sstream>
 #include <string>
 #include <thread>
 
 #include "raven/compiler.hpp"
+#include "raven/bytecode_serializer.hpp"
+#include "raven/bytecode_verifier.hpp"
 #include "raven/concurrency/spawn_registry.hpp"
 #include "raven/interpreter.hpp"
 #include "raven/lexer.hpp"
@@ -24,6 +30,7 @@ std::string run_with_interpreter(const std::string& source) {
     auto tokens = lexer.tokenize();
     Parser parser(tokens);
     auto stmts = parser.parse();
+    EXPECT_FALSE(parser.has_error());
 
     std::ostringstream out;
     Interpreter interp(out);
@@ -36,10 +43,16 @@ std::string run_with_vm(const std::string& source) {
     auto tokens = lexer.tokenize();
     Parser parser(tokens);
     auto stmts = parser.parse();
-
+    if (parser.has_error()) {
+        ADD_FAILURE() << "Parser rejected test source: " << source;
+        return {};
+    }
     Chunk chunk;
     Compiler compiler(chunk);
-    compiler.compile(stmts);
+    if (!compiler.compile(stmts)) {
+        ADD_FAILURE() << compiler.error_message() << "\n" << source;
+        return {};
+    }
 
     std::ostringstream out;
     VM vm(out);
@@ -685,4 +698,212 @@ TEST(DifferentialTest, LoopLocalBoundAndMultipleWrites) {
         }
         print(process(6000));
     )");
+}
+
+TEST(DifferentialTest, MatchExpressionsBalanceStackAndRoundTrip) {
+    const std::string source = R"(
+        fn add(a, b) { return a + b; }
+        let x = 1 + match (2) { 1 => 20, 2 => 40, _ => 0 };
+        println(x);
+        { let y = match (3) { 3 => 7, _ => 0 }; let z = 8; println(y, z); }
+        println(add(5, match (1) { 1 => match (2) { 2 => 6 }, _ => 0 }));
+        println(match (9) { 1 => 0 });
+        let count = 0;
+        fn tick() { count = count + 1; return count; }
+        println(match (tick()) { 1 => 11, tick() => 22, _ => 0 });
+        println(count);
+    )";
+    const std::string expected = "41\n7 8\n11\nnil\n11\n1\n";
+    EXPECT_EQ(run_with_interpreter(source), expected);
+    EXPECT_EQ(run_with_vm(source), expected);
+    Lexer lexer(source);
+    Parser parser(lexer.tokenize());
+    auto statements = parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    Chunk chunk;
+    Compiler compiler(chunk);
+    ASSERT_TRUE(compiler.compile(statements)) << compiler.error_message();
+    ASSERT_TRUE(BytecodeVerifier::verify(chunk).is_valid);
+    std::stringstream bytes(std::ios::in | std::ios::out | std::ios::binary);
+    ASSERT_TRUE(BytecodeSerializer::serialize(chunk, bytes));
+    Chunk loaded;
+    ASSERT_TRUE(BytecodeSerializer::deserialize(bytes, loaded));
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(loaded), InterpretResult::Ok);
+    EXPECT_EQ(out.str(), expected);
+}
+
+TEST(DifferentialTest, ForContinueBreakAndSnapshot) {
+    const std::string source = R"(
+        let total = 0;
+        let repeated = 0;
+        let items = [1, 2, 3];
+        for (let item in items) {
+            if (item == 2) {
+                repeated = repeated + 1;
+                if (repeated > 1) { break; }
+                continue;
+            }
+            total = total + item;
+            push(items, 9);
+        }
+        println(total, repeated, len(items));
+        let m = {"z": 1, "a": 2};
+        for (let key in m) { println(key); m["new"] = 3; }
+        let outer = 0;
+        for (let x in [1, 2]) {
+            for (let y in [3, 4]) { if (y == 3) { continue; } outer = outer + x + y; }
+        }
+        println(outer);
+    )";
+    const std::string expected = "4 1 5\na\nz\n11\n";
+    EXPECT_EQ(run_with_interpreter(source), expected);
+    EXPECT_EQ(run_with_vm(source), expected);
+    EXPECT_NE(run_with_vm("for (let x in 123) { println(x); }").find("Can only iterate"), std::string::npos);
+}
+
+TEST(DifferentialTest, PipelineAndPrintEvaluateInOrder) {
+    const std::string source = R"(
+        fn left() { print("L"); return 5; }
+        fn twice(x) { return x * 2; }
+        fn right() { print("R"); return twice; }
+        println(left() |> right());
+        println();
+        print(1, 2, 3);
+        println();
+    )";
+    const std::string expected = "LR10\n\n1 2 3\n";
+    EXPECT_EQ(run_with_interpreter(source), expected);
+    EXPECT_EQ(run_with_vm(source), expected);
+}
+
+TEST(DifferentialTest, CorvusMoveInvalidatesAndReassignmentRevives) {
+    assert_differential_match(R"(
+        let x = [1, 2]; let y = move x; println(y); x = 9; println(x);
+        fn f() { let a = "ok"; let b = move a; a = "new"; println(b, a); }
+        f();
+    )");
+    EXPECT_NE(run_with_vm("let x = 1; let y = move x; println(x);").find("Use of moved value"), std::string::npos);
+    EXPECT_NE(run_with_vm("fn f() { let x = 1; let y = move x; let z = move x; } f();").find("Use of moved value"), std::string::npos);
+}
+
+TEST(DifferentialTest, CompilerRejectsUnsupportedSemanticsInsteadOfMiscompiling) {
+    for (const std::string source : {
+        "using x = nil { println(x); }",
+        "fn outer(x) { return fn(y) { return x + y; }; }",
+        "fn outer() { fn inner() { return 1; } return inner(); }",
+        "let x = 1; let y = await x;"
+    }) {
+        Lexer lexer(source);
+        Parser parser(lexer.tokenize());
+        auto statements = parser.parse();
+        ASSERT_FALSE(parser.has_error()) << source;
+        Chunk chunk;
+        Compiler compiler(chunk);
+        EXPECT_FALSE(compiler.compile(statements)) << source;
+        EXPECT_TRUE(chunk.code.empty());
+        EXPECT_NE(compiler.error_message().find("interpreter"), std::string::npos);
+    }
+}
+
+TEST(DifferentialTest, CorvusDeclaredTypesMatchInterpreter) {
+    const std::string source = R"(
+        let n: Number = 3;
+        let s: String = "x";
+        let b: Bool = true;
+        let arr: Array = [1, 2];
+        let m: Map = {"a": 1};
+        let optional: String = nil;
+        fn f() { let inner: Number = 2; return inner; }
+        let callable: Function = f;
+        println(n, s, b, len(arr), len(m), optional, callable());
+    )";
+    const std::string expected = "3 x true 2 1 nil 2\n";
+    EXPECT_EQ(run_with_interpreter(source), expected);
+    EXPECT_EQ(run_with_vm(source), expected);
+    const std::string bad = "let wrong: Number = \"not a number\";";
+    EXPECT_THROW(run_with_interpreter(bad), RuntimeError);
+    EXPECT_NE(run_with_vm(bad).find("Type error: variable 'wrong' of declared type Number"), std::string::npos);
+}
+
+TEST(DifferentialTest, CorvusCollectionAccessEdges) {
+    const std::string source = R"(
+        let arr = [10, 20, 30];
+        println(arr[-1.9], arr[-3], arr[1.9]);
+        println(arr[0:9999999999999999999999]);
+        println(arr[-9999999999999999999999:2]);
+        println(arr[9999999999999999999999:]);
+        println("abc"[-1], "abc"[-9999999999999999999999:2]);
+        let n = nil;
+        fn side() { print("unexpected"); return 0; }
+        println(n?.[side()]);
+        println(n?.[side():side()]);
+        println(1?.name);
+        let m = {"name": "Raven"};
+        println(m.name, m.missing);
+        m.name = "Corvus"; arr[-1] = 40;
+        println(m.name, arr);
+    )";
+    const std::string expected = "30 10 20\n[10, 20, 30]\n[10, 20]\n[]\nc ab\nnil\nnil\nnil\nRaven nil\nCorvus [10, 20, 40]\n";
+    EXPECT_EQ(run_with_interpreter(source), expected);
+    EXPECT_EQ(run_with_vm(source), expected);
+
+    for (const std::string source : {
+        "println([1,2][999999999999999999999999]);",
+        "println([1,2][-999999999999999999999999]);",
+        "println([1,2][num(\"nan\")]);",
+        "println([1,2][num(\"inf\")]);",
+        "let a=[1,2]; a[99]=5; println(a);",
+        "println(1[0]);",
+        "println([1,2][nil:]);",
+        "println([1,2][:nil]);",
+        "println([1,2][num(\"inf\"):]);",
+        "println(1.name);",
+        "let x=1; x.name=2;"
+    }) {
+        EXPECT_THROW(run_with_interpreter(source), RuntimeError) << source;
+        EXPECT_NE(run_with_vm(source).find("Runtime error:"), std::string::npos) << source;
+    }
+    EXPECT_EQ(Value(9223372036854775808.0).to_string(), "9223372036854775808");
+    EXPECT_EQ(Value(-9223372036854775808.0).to_string(), "-9223372036854775808");
+}
+
+TEST(DifferentialTest, CheckedSliceOperandsRejectMalformedBytecode) {
+    Chunk bad;
+    bad.write_op(OpCode::SliceChecked, 1);
+    EXPECT_FALSE(BytecodeVerifier::verify(bad).is_valid);
+    bad.write(4, 1);
+    EXPECT_FALSE(BytecodeVerifier::verify(bad).is_valid);
+    Chunk empty;
+    empty.write_op(OpCode::SliceChecked, 1);
+    empty.write(0, 1);
+    empty.write_op(OpCode::Return, 1);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(empty), InterpretResult::RuntimeError);
+}
+
+TEST(DifferentialTest, NumericIndexConversionsAreBoundedForRandomDoubleBits) {
+    std::mt19937_64 random(0x524156454Eull);
+    constexpr size_t sizes[] = {0, 1, 3, 4096, std::numeric_limits<size_t>::max()};
+    for (int trial = 0; trial < 4096; ++trial) {
+        const double number = std::bit_cast<double>(random());
+        const Value value(number);
+        EXPECT_FALSE(value.to_string().empty());
+        for (const size_t size : sizes) {
+            try {
+                const auto pos = checked_index(value, size, "invalid index");
+                EXPECT_TRUE(std::isfinite(number));
+                EXPECT_LT(pos, size);
+            } catch (const std::runtime_error&) {}
+            try {
+                const auto pos = slice_bound(value, size, "invalid bound");
+                EXPECT_TRUE(std::isfinite(number));
+                EXPECT_LE(pos, size);
+            } catch (const std::runtime_error&) {
+                EXPECT_FALSE(std::isfinite(number));
+            }
+        }
+    }
 }
