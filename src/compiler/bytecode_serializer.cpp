@@ -1,4 +1,5 @@
 #include "raven/bytecode_serializer.hpp"
+#include "raven/bytecode_verifier.hpp"
 
 #include <array>
 #include <algorithm>
@@ -19,6 +20,52 @@ bool read_bytes(std::istream& in, Container& dest, uint32_t count) {
         if (!in.read(buffer.data(), static_cast<std::streamsize>(amount))) return false;
         dest.insert(dest.end(), buffer.data(), buffer.data() + amount);
         count -= static_cast<uint32_t>(amount);
+    }
+    return true;
+}
+// v1.2.0 used opcode 18 for newline Print. The development table inserted
+// Println at 19, shifting that release's opcodes 19..49 by one. Rewriting only
+// opcode bytes preserves operand values, jump offsets and function entries.
+bool translate_release120(Chunk& chunk) {
+    static_assert(static_cast<uint8_t>(OpCode::Print) == 18);
+    static_assert(static_cast<uint8_t>(OpCode::Println) == 19);
+    static_assert(static_cast<uint8_t>(OpCode::Return) == 50);
+    for (size_t offset = 0; offset < chunk.code.size();) {
+        const uint8_t old_op = chunk.code[offset];
+        if (old_op > 49) return false;
+        const uint8_t raw = old_op >= 18 ? old_op + 1 : old_op;
+        size_t width = 1;
+        switch (static_cast<OpCode>(raw)) {
+            case OpCode::Constant:
+            case OpCode::DefineGlobal:
+            case OpCode::GetGlobal:
+            case OpCode::SetGlobal:
+            case OpCode::GetLocal:
+            case OpCode::SetLocal:
+            case OpCode::BuildArray:
+            case OpCode::BuildMap:
+            case OpCode::CheckType:
+            case OpCode::Call:
+                width = 2;
+                break;
+            case OpCode::JumpIfFalse:
+            case OpCode::JumpIfNotNil:
+            case OpCode::Jump:
+            case OpCode::Loop:
+                width = 3;
+                break;
+            case OpCode::ConstantLong:
+            case OpCode::DefineGlobalLong:
+            case OpCode::GetGlobalLong:
+            case OpCode::SetGlobalLong:
+                width = 4;
+                break;
+            default:
+                break;
+        }
+        if (width > chunk.code.size() - offset) return false;
+        chunk.code[offset] = raw;
+        offset += width;
     }
     return true;
 }
@@ -107,7 +154,9 @@ bool BytecodeSerializer::serialize(const Chunk& chunk, std::ostream& out) {
     return out.good();
 }
 
-bool BytecodeSerializer::deserialize(std::istream& in, Chunk& chunk) {
+bool BytecodeSerializer::deserialize(std::istream& in, Chunk& chunk,
+                                     LegacyBytecodeDialect legacy, std::string* error) {
+    if (error) *error = "Malformed or truncated bytecode.";
     // Commit only after the entire payload is parsed successfully.
     Chunk decoded;
 
@@ -118,7 +167,20 @@ bool BytecodeSerializer::deserialize(std::istream& in, Chunk& chunk) {
     }
 
     uint32_t version = 0;
-    if (!read_raw(in, version) || version != VERSION) {
+    if (!read_raw(in, version)) return false;
+    if (version == 1 && legacy == LegacyBytecodeDialect::Reject) {
+        if (error) *error = "Ambiguous bytecode version 1. Recompile from .rvn source, or select "
+                            "--legacy-v1=release-1.2.0 or --legacy-v1=development in rvm "
+                            "only if you know which compiler produced the file.";
+        return false;
+    }
+    if (version != 1 && version != VERSION) {
+        if (error) *error = "Unsupported bytecode version " + std::to_string(version) +
+                            " (expected version " + std::to_string(VERSION) + ").";
+        return false;
+    }
+    if (version == VERSION && legacy != LegacyBytecodeDialect::Reject) {
+        if (error) *error = "--legacy-v1 is only valid for bytecode version 1.";
         return false;
     }
 
@@ -186,7 +248,20 @@ bool BytecodeSerializer::deserialize(std::istream& in, Chunk& chunk) {
         decoded.lines.push_back(line);
     }
 
+    if (version == 1) {
+        if (legacy == LegacyBytecodeDialect::Release120 && !translate_release120(decoded)) {
+            if (error) *error = "Invalid Raven v1.2.0 opcode or operand.";
+            return false;
+        }
+        const auto verification = BytecodeVerifier::verify(decoded);
+        if (!verification.is_valid) {
+            if (error) *error = "Invalid legacy bytecode: " + verification.error_message;
+            return false;
+        }
+    }
+
     chunk = std::move(decoded);
+    if (error) error->clear();
     return true;
 }
 
@@ -196,10 +271,14 @@ bool BytecodeSerializer::save_to_file(const std::string& path, const Chunk& chun
     return serialize(chunk, file);
 }
 
-bool BytecodeSerializer::load_from_file(const std::string& path, Chunk& chunk) {
+bool BytecodeSerializer::load_from_file(const std::string& path, Chunk& chunk,
+                                       LegacyBytecodeDialect legacy, std::string* error) {
     std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) return false;
-    return deserialize(file, chunk);
+    if (!file.is_open()) {
+        if (error) *error = "Cannot open bytecode file.";
+        return false;
+    }
+    return deserialize(file, chunk, legacy, error);
 }
 
 } // namespace raven

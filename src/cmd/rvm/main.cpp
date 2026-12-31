@@ -87,8 +87,9 @@ static bool check_and_run_embedded_native(int argc, char* argv[]) {
 
     std::istringstream stream(payload, std::ios::binary);
     Chunk chunk;
-    if (!BytecodeSerializer::deserialize(stream, chunk)) {
-        std::cerr << "Fatal error: Embedded bytecode payload is corrupted.\n";
+    std::string bytecode_error;
+    if (!BytecodeSerializer::deserialize(stream, chunk, LegacyBytecodeDialect::Reject, &bytecode_error)) {
+        std::cerr << "Fatal error: Embedded bytecode payload: " << bytecode_error << "\n";
         std::exit(1);
     }
 
@@ -103,6 +104,9 @@ void print_usage() {
               << "Options:\n"
               << "  -b, --benchmark Benchmark VM execution time\n"
               << "  -d, --disasm    Print bytecode disassembly before execution\n"
+              << "  --bytecode-version Display the current bytecode format version\n"
+              << "  --legacy-v1=release-1.2.0 | --legacy-v1=development\n"
+              << "                  Explicitly select the known opcode layout for version 1 files\n"
               << "  -h, --help      Display this help message\n";
 }
 
@@ -120,17 +124,29 @@ int main(int argc, char* argv[]) {
     std::string file_path;
     bool benchmark = false;
     bool disasm = false;
+    LegacyBytecodeDialect legacy = LegacyBytecodeDialect::Reject;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "-h" || arg == "--help") {
             print_usage();
             return 0;
+        } else if (arg == "--bytecode-version") {
+            std::cout << BytecodeSerializer::VERSION << "\n";
+            return 0;
         } else if (arg == "-b" || arg == "--benchmark") {
             benchmark = true;
         } else if (arg == "-d" || arg == "--disasm") {
             disasm = true;
-        } else if (arg[0] == '-') {
+        } else if (arg == "--legacy-v1=release-1.2.0" || arg == "--legacy-v1=development") {
+            const auto selected = arg == "--legacy-v1=release-1.2.0" ?
+                LegacyBytecodeDialect::Release120 : LegacyBytecodeDialect::Development;
+            if (legacy != LegacyBytecodeDialect::Reject && legacy != selected) {
+                std::cerr << "Error: Conflicting legacy bytecode layouts.\n";
+                return 1;
+            }
+            legacy = selected;
+        } else if (!arg.empty() && arg[0] == '-') {
             std::cerr << "Unknown option: " << arg << "\n";
             return 1;
         } else {
@@ -148,11 +164,17 @@ int main(int argc, char* argv[]) {
                         file_path.substr(file_path.size() - 4) == ".rvc");
 
     if (is_bytecode) {
-        if (!BytecodeSerializer::load_from_file(file_path, chunk)) {
-            std::cerr << "Error: Failed to load or invalid bytecode file '" << file_path << "'\n";
+        std::string bytecode_error;
+        if (!BytecodeSerializer::load_from_file(file_path, chunk, legacy, &bytecode_error)) {
+            std::cerr << "Error: Failed to load bytecode file '" << file_path << "': "
+                      << bytecode_error << "\n";
             return 1;
         }
     } else {
+        if (legacy != LegacyBytecodeDialect::Reject) {
+            std::cerr << "Error: --legacy-v1 requires a .rvc file.\n";
+            return 1;
+        }
         // Compile on-the-fly
         std::ifstream file(file_path);
         if (!file.is_open()) {

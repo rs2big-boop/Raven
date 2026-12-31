@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cstring>
 #include <gtest/gtest.h>
 #include <sstream>
 #include <fstream>
@@ -2103,4 +2105,119 @@ TEST(InterpreterTest, FileIOPreservesBytesAndReportsFailure) {
     const auto missing = (temp.path() / "missing" / "file").string();
     EXPECT_FALSE(invoke("write_file", {Value(missing), Value(bytes)}).as_bool());
     EXPECT_FALSE(invoke("append_file", {Value(missing), Value(bytes)}).as_bool());
+}
+
+
+namespace {
+// Recreate the original serializer's layout independent of the VM's current
+// opcode enum. The old compiler used the same host-endian header and pool.
+std::string legacy_fixture(uint32_t version, const Chunk& chunk) {
+    std::ostringstream stream(std::ios::binary);
+    EXPECT_TRUE(BytecodeSerializer::serialize(chunk, stream));
+    std::string bytes = stream.str();
+    bytes.replace(sizeof(uint32_t), sizeof(version),
+                  reinterpret_cast<const char*>(&version), sizeof(version));
+    return bytes;
+}
+} // namespace
+
+TEST(InterpreterTest, BytecodeV2RejectsAmbiguousV1AndUnknownVersions) {
+    Chunk current;
+    current.write_op(OpCode::Return, 1);
+    std::ostringstream stream(std::ios::binary);
+    ASSERT_TRUE(BytecodeSerializer::serialize(current, stream));
+    const auto data = stream.str();
+    uint32_t version = 0;
+    std::memcpy(&version, data.data() + sizeof(uint32_t), sizeof(version));
+    EXPECT_EQ(version, 2u);
+
+    for (const uint32_t old_version : {1u, 3u, 0xffffffffu}) {
+        std::istringstream input(legacy_fixture(old_version, current), std::ios::binary);
+        Chunk existing;
+        existing.write_op(OpCode::Return, 9);
+        std::string error;
+        EXPECT_FALSE(BytecodeSerializer::deserialize(input, existing, LegacyBytecodeDialect::Reject, &error));
+        EXPECT_NE(error.find(old_version == 1 ? "Ambiguous" : "Unsupported"), std::string::npos);
+        ASSERT_EQ(existing.lines.size(), 1u);
+        EXPECT_EQ(existing.lines[0], 9);
+    }
+
+    std::istringstream v2(data, std::ios::binary);
+    Chunk loaded;
+    std::string error;
+    EXPECT_FALSE(BytecodeSerializer::deserialize(v2, loaded, LegacyBytecodeDialect::Release120, &error));
+    EXPECT_NE(error.find("only valid"), std::string::npos);
+}
+
+TEST(InterpreterTest, ExplicitRelease120TranslationPreservesOperandsAndJumpTargets) {
+    // Old raw opcode IDs, independent of the current enum:
+    // Constant 19, DefineGlobal 18, GetGlobal 18, Print (newline),
+    // Jump +2, Nil, Pop, Return.
+    Chunk old;
+    for (int i = 0; i < 18; ++i) old.add_constant(Value());
+    old.add_constant(Value("answer"));
+    old.add_constant(Value(42.0));
+    for (uint8_t byte : {0, 19, 20, 18, 22, 18, 18, 30, 0, 2, 2, 19, 49}) old.write(byte, 1);
+    std::istringstream input(legacy_fixture(1, old), std::ios::binary);
+    Chunk loaded;
+    std::string error;
+    ASSERT_TRUE(BytecodeSerializer::deserialize(input, loaded, LegacyBytecodeDialect::Release120, &error)) << error;
+    EXPECT_EQ(loaded.code.size(), old.code.size());
+    EXPECT_EQ(loaded.code[1], 19);
+    EXPECT_EQ(loaded.code[3], 18);
+    EXPECT_EQ(loaded.code[5], 18);
+    EXPECT_EQ(loaded.code[9], 2);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(loaded), InterpretResult::Ok);
+    EXPECT_EQ(out.str(), "42\n");
+
+    // Truncated operands and a post-release opcode are invalid in this dialect.
+    for (const uint8_t code : {static_cast<uint8_t>(1), static_cast<uint8_t>(50)}) {
+        Chunk bad;
+        bad.write(code, 1);
+        std::istringstream malformed(legacy_fixture(1, bad), std::ios::binary);
+        EXPECT_FALSE(BytecodeSerializer::deserialize(malformed, loaded, LegacyBytecodeDialect::Release120));
+    }
+}
+
+TEST(InterpreterTest, ExplicitDevelopmentV1KeepsNewerOpcodes) {
+    Lexer lexer("let x = [1, 2, 3]; println(x[1:]);");
+    Parser parser(lexer.tokenize());
+    auto statements = parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    Chunk current;
+    Compiler compiler(current);
+    ASSERT_TRUE(compiler.compile(statements));
+    ASSERT_NE(std::find(current.code.begin(), current.code.end(), static_cast<uint8_t>(OpCode::SliceChecked)), current.code.end());
+    std::istringstream input(legacy_fixture(1, current), std::ios::binary);
+    Chunk loaded;
+    ASSERT_TRUE(BytecodeSerializer::deserialize(input, loaded, LegacyBytecodeDialect::Development));
+    EXPECT_EQ(loaded.code, current.code);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(loaded), InterpretResult::Ok);
+    EXPECT_EQ(out.str(), "[2, 3]\n");
+}
+
+
+TEST(InterpreterTest, V1LayoutCannotBeInferredFromValidInstructions) {
+    // Both parsers recognize this instruction sequence, but Print's semantics
+    // changed: old Print includes a newline; development Print does not.
+    Chunk ambiguous;
+    ambiguous.add_constant(Value("legacy"));
+    for (uint8_t byte : {0, 0, 18}) ambiguous.write(byte, 1);
+    const auto bytes = legacy_fixture(1, ambiguous);
+    for (const auto dialect : {LegacyBytecodeDialect::Release120, LegacyBytecodeDialect::Development}) {
+        std::istringstream input(bytes, std::ios::binary);
+        Chunk loaded;
+        ASSERT_TRUE(BytecodeSerializer::deserialize(input, loaded, dialect));
+        std::ostringstream out;
+        VM vm(out);
+        EXPECT_EQ(vm.run(loaded), InterpretResult::Ok);
+        EXPECT_EQ(out.str(), dialect == LegacyBytecodeDialect::Release120 ? "legacy\n" : "legacy");
+    }
+    std::istringstream input(bytes, std::ios::binary);
+    Chunk loaded;
+    EXPECT_FALSE(BytecodeSerializer::deserialize(input, loaded));
 }

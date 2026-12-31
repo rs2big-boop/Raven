@@ -5,6 +5,7 @@ All notable changes to the Raven programming language are documented in this fil
 ## [Unreleased]
 
 ### Fixed
+- Write bytecode format version 2 so older VMs cannot accidentally execute incompatible opcodes. Version 1 had two incompatible opcode tables; reject it by default, and offer explicit release-1.2.0 and development compatibility modes in `rvm`.
 - Use checked, finite numeric indices and saturating slice bounds across interpreter, Corvus and C++ backend; reject out-of-bounds reads and assignments instead of silently returning nil or skipping writes.
 - Optional indexing/slicing short-circuits nil receivers without evaluating index expressions; distinguish omitted slice endpoints from explicit nil, and verify encoded slice flags.
 - Large integral numbers outside signed 64-bit range are formatted without an undefined narrowing conversion.

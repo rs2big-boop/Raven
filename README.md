@@ -114,7 +114,7 @@ Standard Go-style root scripts are provided for fast development:
 ## File Formats
 
 - **`.rvn`** — Human-readable Raven source code.
-- **`.rvc`** — Raven Compiled Bytecode binary (Magic bytes `\x7fRVC`, Constant Pool, OpCode instructions).
+- **`.rvc`** — Raven Compiled Bytecode binary (Magic bytes `\x7fRVC`, Constant Pool, OpCode instructions). Current format is v2; [legacy v1 loading](docs/language-spec.md#file-format) requires explicit compiler provenance.
 
 ---
 

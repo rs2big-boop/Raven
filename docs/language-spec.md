@@ -30,6 +30,12 @@
 
 Raven source files use the `.rvn` extension (e.g., `main.rvn`).
 Compiled bytecode uses the `.rvc` extension (Raven Compiled Bytecode, magic bytes `\x7fRVC`).
+Current compilers write format version 2 (check with `rvm --bytecode-version`); older version 1 readers reject it instead of interpreting unknown instructions. Version 1 was emitted with at least two incompatible opcode layouts, so the current VM rejects it by default. Prefer recompiling the original `.rvn` source. If the compiler's provenance is known, use:
+
+- `rvm --legacy-v1=release-1.2.0 old.rvc` for the v1.2.0 release layout (old newline Print and shifted opcode IDs).
+- `rvm --legacy-v1=development old.rvc` for development builds containing separate Print and Println opcodes.
+
+Do not guess the layout: a file can be structurally valid under both tables yet execute differently. Older release layouts are not guaranteed compatible. The compiler and runtime must agree on the bytecode format used for newly packaged standalone programs.
 
 ---
 
