@@ -215,15 +215,17 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
             auto it = idx.is_string() ? map.find(idx.as_string()) : map.find(idx.to_string());
             return it == map.end() ? Value() : bind_if_method(obj, it->second);
         }
-        if (obj.is_array() || obj.is_string()) {
-            const bool array = obj.is_array();
-            const auto size = array ? obj.as_array()->size() : obj.as_string().size();
+        if (obj.is_array()) {
+            const auto& items = *obj.as_array();
             int i = static_cast<int>(idx.as_number());
-            if (i < 0) i += static_cast<int>(size);
-            if (i >= 0 && static_cast<size_t>(i) < size) {
-                if (array) return (*obj.as_array())[i];
-                return Value(std::string(1, obj.as_string()[i]));
-            }
+            if (i < 0) i += static_cast<int>(items.size());
+            if (i >= 0 && static_cast<size_t>(i) < items.size()) return items[i];
+        } else if (obj.is_string()) {
+            const auto& text = obj.as_string();
+            int i = static_cast<int>(idx.as_number());
+            if (i < 0) i += static_cast<int>(text.size());
+            if (i >= 0 && static_cast<size_t>(i) < text.size())
+                return Value(std::string(1, text[i]));
         }
         return Value();
     };
@@ -262,7 +264,9 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
             const auto index = code[ip + 1];
             if (operand == OpCode::Constant && index < chunk.constants.size()) {
                 rhs = &chunk.constants[index];
-            } else if (operand == OpCode::GetLocal) {
+            } else if (operand == OpCode::GetLocal
+                       && code[ip + 2] >= static_cast<uint8_t>(OpCode::Add)
+                       && code[ip + 2] <= static_cast<uint8_t>(OpCode::LessEqual)) {
                 const size_t base = frames_.empty() ? 0 : frames_.back().slots;
                 if (base + index < stack_.size()) rhs = &stack_[base + index];
             }
