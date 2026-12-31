@@ -1,4 +1,7 @@
 #include "raven/vm.hpp"
+#ifdef RAVEN_LLVM_JIT
+#include "raven/vm/loop_jit.hpp"
+#endif
 #include "raven/interpreter.hpp"
 #include "raven/runtime/safepoint_manager.hpp"
 #include "raven/runtime/memory/cycle_collector.hpp"
@@ -125,6 +128,21 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         return (static_cast<uint16_t>(chunk.code[ip - 2]) << 8) | chunk.code[ip - 1];
     };
 
+#ifdef RAVEN_LLVM_JIT
+    LoopJit jit;
+#endif
+    auto loop_back = [&]() {
+        const auto offset = read_short();
+#ifdef RAVEN_LLVM_JIT
+        const size_t end = ip - 3;
+#endif
+        ip -= offset;
+        SafepointManager::instance().poll_safepoint();
+#ifdef RAVEN_LLVM_JIT
+        jit.backedge(chunk, ip, end, stack_, frames_.empty() ? 0 : frames_.back().slots);
+#endif
+    };
+
     auto read_constant = [&]() -> const Value& {
         return chunk.constants[read_byte()];
     };
@@ -234,23 +252,27 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         return std::fmod(a.as_number(), b.as_number());
     };
 
-    // Fuse load + short constant + numeric operation without rewriting bytecode.
+    // Fuse load + short constant or local + numeric operation without rewriting bytecode.
     // Only consume the next instructions after all guards have succeeded.
     auto load = [&](const Value& value) {
         const auto& code = chunk.code;
-        if (ip >= code.size() || code.size() - ip < 3
-            || code[ip] != static_cast<uint8_t>(OpCode::Constant)
-            || !value.is_number() || code[ip + 1] >= chunk.constants.size()) {
-            stack_.push_back(value);
-            return;
+        const Value* rhs = nullptr;
+        if (ip < code.size() && code.size() - ip >= 3 && value.is_number()) {
+            const auto operand = static_cast<OpCode>(code[ip]);
+            const auto index = code[ip + 1];
+            if (operand == OpCode::Constant && index < chunk.constants.size()) {
+                rhs = &chunk.constants[index];
+            } else if (operand == OpCode::GetLocal) {
+                const size_t base = frames_.empty() ? 0 : frames_.back().slots;
+                if (base + index < stack_.size()) rhs = &stack_[base + index];
+            }
         }
-        const auto& constant = chunk.constants[code[ip + 1]];
-        if (!constant.is_number()) {
+        if (!rhs || !rhs->is_number()) {
             stack_.push_back(value);
             return;
         }
         const double a = value.as_number();
-        const double b = constant.as_number();
+        const double b = rhs->as_number();
         const auto op = static_cast<OpCode>(code[ip + 2]);
         // A comparison used as a condition normally consumes its true
         // result immediately. A false result must remain for the jump target.
@@ -589,15 +611,9 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         DISPATCH();
     }
 
-    op_Loop: {
-        {
-        
-                        uint16_t offset = read_short();
-                        ip -= offset;
-                        SafepointManager::instance().poll_safepoint();
-        }
+    op_Loop:
+        loop_back();
         DISPATCH();
-    }
 
     op_BuildArray: {
         {
@@ -1072,12 +1088,9 @@ vm_exit_ok:;
                 ip += offset;
                 break;
             }
-            case OpCode::Loop: {
-                uint16_t offset = read_short();
-                ip -= offset;
-                SafepointManager::instance().poll_safepoint();
+            case OpCode::Loop:
+                loop_back();
                 break;
-            }
             case OpCode::BuildArray: {
                 uint8_t count = read_byte();
                 auto list = std::make_shared<std::vector<Value>>();

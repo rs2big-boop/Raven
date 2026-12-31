@@ -137,6 +137,28 @@ target_include_directories(raven_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+option(RAVEN_COMPACT_VALUES "Share immutable strings to shrink Value slots" OFF)
+if(RAVEN_COMPACT_VALUES)
+    target_compile_definitions(raven_core PUBLIC RAVEN_COMPACT_VALUES)
+endif()
+
+option(RAVEN_LLVM_JIT "Experimental native numeric loops (LLVM 17-19)" OFF)
+if(RAVEN_LLVM_JIT)
+    find_program(RAVEN_LLVM_CONFIG NAMES llvm-config-19 llvm-config-18 llvm-config-17 llvm-config REQUIRED)
+    execute_process(COMMAND ${RAVEN_LLVM_CONFIG} --version OUTPUT_VARIABLE LLVM_VERSION_STRING OUTPUT_STRIP_TRAILING_WHITESPACE)
+    string(REGEX MATCH "^[0-9]+" LLVM_MAJOR "${LLVM_VERSION_STRING}")
+    if(LLVM_MAJOR LESS 17 OR LLVM_MAJOR GREATER 19)
+        message(FATAL_ERROR "Raven JIT requires LLVM 17, 18 or 19")
+    endif()
+    execute_process(COMMAND ${RAVEN_LLVM_CONFIG} --includedir OUTPUT_VARIABLE LLVM_HEADERS OUTPUT_STRIP_TRAILING_WHITESPACE)
+    execute_process(COMMAND ${RAVEN_LLVM_CONFIG} --libdir OUTPUT_VARIABLE LLVM_LIBDIR OUTPUT_STRIP_TRAILING_WHITESPACE)
+    find_library(RAVEN_LLVM NAMES LLVM-${LLVM_MAJOR} LLVM HINTS "${LLVM_LIBDIR}" NO_DEFAULT_PATH REQUIRED)
+    target_sources(raven_core PRIVATE src/vm/loop_jit.cpp)
+    target_include_directories(raven_core SYSTEM PRIVATE "${LLVM_HEADERS}")
+    target_compile_definitions(raven_core PUBLIC RAVEN_LLVM_JIT)
+    target_link_libraries(raven_core PRIVATE ${RAVEN_LLVM})
+endif()
+
 find_package(OpenSSL REQUIRED)
 target_link_libraries(raven_core PUBLIC OpenSSL::Crypto)
 
@@ -167,6 +189,8 @@ target_link_libraries(rvndb PRIVATE raven_core)
 # Optional standalone benchmark, independent of GoogleTest.
 add_executable(corvus_loops EXCLUDE_FROM_ALL tests/benchmark/corvus_loops.cpp)
 target_link_libraries(corvus_loops PRIVATE raven_core)
+add_executable(gc_churn EXCLUDE_FROM_ALL tests/benchmark/gc_churn.cpp)
+target_link_libraries(gc_churn PRIVATE raven_core)
 
 # Tests
 option(RAVEN_BUILD_TESTS "Build Raven test suite" ON)

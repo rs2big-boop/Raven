@@ -33,6 +33,23 @@ static void measure(const char* name, const char* source, const char* expected) 
 }
 
 int main() {
+    std::cout << "Value bytes: " << sizeof(raven::Value) << std::endl;
+    measure("numeric", R"(
+        fn count(n) {
+            let total = 0;
+            while (n > 0) { total = total + 2; n = n - 1; }
+            return total;
+        }
+        print(count(1000000));
+    )", "2000000");
+    measure("local-pair", R"(
+        fn accumulate(n, delta) {
+            let total = 0;
+            while (n > 0) { total = total + delta; n = n - 1; }
+            return total;
+        }
+        print(accumulate(200000, 3));
+    )", "600000");
     measure("locals", R"(
         fn sum(n) {
             let total = 0;

@@ -1,3 +1,7 @@
+#include "raven/runtime/memory/cycle_collector.hpp"
+#ifdef RAVEN_LLVM_JIT
+#include "raven/vm/loop_jit.hpp"
+#endif
 #include <chrono>
 #include <gtest/gtest.h>
 #include <sstream>
@@ -448,4 +452,105 @@ TEST(DifferentialTest, ReturnValuesOutliveLocalSlots) {
         print(result[1][0]);
         print(make(99)[0]);
     )");
+}
+
+TEST(DifferentialTest, HotNumericLoopAndFallback) {
+    assert_differential_match(R"(
+        fn sum(n) {
+            let a = 1;
+            let b = 0;
+            while (n > 0) {
+                b = b + a * 2;
+                a = a + 1;
+                n = n - 1;
+            }
+            return b;
+        }
+        print(sum(5000));
+        print(sum(3));
+    )");
+    assert_differential_match(R"(
+        fn other(n) {
+            let total = 0;
+            while (n > 0) { total = total + n % 3; n = n - 1; }
+            return total;
+        }
+        print(other(5000));
+    )");
+}
+
+TEST(DifferentialTest, SharedStringAndMoveDiagnostics) {
+    Value text("longer than the small string representation");
+    Value copy = text;
+    text = Value(1);
+    EXPECT_EQ(copy.as_string(), "longer than the small string representation");
+    Value moved = Value::make_moved("example");
+    Value alias = moved;
+    moved = Value();
+    EXPECT_EQ(alias.as_moved().var_name, "example");
+    EXPECT_EQ(alias.to_string(), "<moved:example>");
+}
+
+TEST(DifferentialTest, ExpiredTrackingIsPrunedWithoutCollection) {
+    auto& registry = gc::GCRegistry::instance();
+    const auto before = registry.stats();
+    auto live = std::make_shared<std::vector<Value>>();
+    live->push_back(Value(42));
+    Value retained(live);
+    for (int i = 0; i < 10000; ++i) {
+        Value a(std::make_shared<std::vector<Value>>());
+        Value m(std::make_shared<std::unordered_map<std::string, Value>>());
+    }
+    const auto after = registry.stats();
+    EXPECT_EQ(before.total_collections, after.total_collections);
+    EXPECT_LT(after.tracked_arrays, before.tracked_arrays + 2048);
+    EXPECT_LT(after.tracked_maps, before.tracked_maps + 2048);
+    EXPECT_EQ(retained.as_array()->at(0).as_number(), 42);
+}
+
+#ifdef RAVEN_LLVM_JIT
+TEST(DifferentialTest, JitCompilesAndGuardsLocalTypes) {
+    Chunk chunk;
+    chunk.add_constant(Value(0));
+    chunk.add_constant(Value(1));
+    auto emit = [&](OpCode op) { chunk.write_op(op, 1); };
+    auto arg = [&](uint8_t byte) { chunk.write(byte, 1); };
+    emit(OpCode::GetLocal); arg(0);
+    emit(OpCode::Constant); arg(0);
+    emit(OpCode::Greater);
+    emit(OpCode::JumpIfFalse); arg(0); arg(12);
+    emit(OpCode::Pop);
+    emit(OpCode::GetLocal); arg(0);
+    emit(OpCode::Constant); arg(1);
+    emit(OpCode::Subtract);
+    emit(OpCode::SetLocal); arg(0);
+    emit(OpCode::Pop);
+    auto end = chunk.code.size();
+    emit(OpCode::Loop); arg(0); arg(20);
+    emit(OpCode::Pop);
+    LoopJit jit;
+    std::vector<Value> stack{Value(5)};
+    for (int i = 0; i < 4096; ++i) jit.backedge(chunk, 0, end, stack, 0);
+    EXPECT_EQ(jit.compiled(), true);
+    EXPECT_EQ(stack[0].as_number(), 0);
+    stack[0] = Value("changed");
+    jit.backedge(chunk, 0, end, stack, 0);
+    EXPECT_EQ(stack[0].as_string(), "changed");
+}
+#endif
+
+TEST(DifferentialTest, LocalPairSpecializationKeepsDynamicSemantics) {
+    assert_differential_match(R"(
+        fn combine(x, y) {
+            let saved = x + y;
+            print(saved);
+            print(x == y);
+        }
+        combine(2, 4);
+        combine("ab", 4);
+        combine([1], [2]);
+        combine(7, 7);
+    )");
+    EXPECT_EQ(run_with_vm("fn ratio(x, y) { return x / y; } print(ratio(1, 0));"),
+              "Runtime error: division by zero.\n");
 }
