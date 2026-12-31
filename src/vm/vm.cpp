@@ -1,4 +1,5 @@
 #include "raven/vm.hpp"
+#include "numeric_loop.hpp"
 #ifdef RAVEN_LLVM_JIT
 #include "raven/vm/loop_jit.hpp"
 #endif
@@ -18,9 +19,9 @@ VM::VM(std::ostream& out) : out_(out) {
         globals_[name] = val;
     }
 
-    // Pre-allocate execution stack and call frames to eliminate dynamic reallocations in the VM loop
-    stack_.reserve(65536);
-    frames_.reserve(256);
+    // Frames store indices, so the vectors can grow with the program.
+    stack_.reserve(256);
+    frames_.reserve(32);
 
     // Register VM execution state as a dynamic GC root scanner
     // Ensures globals and execution stack values are fully tracked during GC passes.
@@ -131,15 +132,18 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
 #ifdef RAVEN_LLVM_JIT
     LoopJit jit;
 #endif
+    unsigned backedges = 0;
     auto loop_back = [&]() {
         const auto offset = read_short();
-#ifdef RAVEN_LLVM_JIT
         const size_t end = ip - 3;
-#endif
         ip -= offset;
         SafepointManager::instance().poll_safepoint();
+        const size_t base = frames_.empty() ? 0 : frames_.back().slots;
+        // Sample periodically so unmatched loops pay no per-iteration decoding cost.
+        if ((++backedges & 63u) == 0)
+            vm::try_numeric_loop(chunk, ip, end, stack_, base, globals_);
 #ifdef RAVEN_LLVM_JIT
-        jit.backedge(chunk, ip, end, stack_, frames_.empty() ? 0 : frames_.back().slots);
+        jit.backedge(chunk, ip, end, stack_, base);
 #endif
     };
 

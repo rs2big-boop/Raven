@@ -12,6 +12,16 @@ A numeric load can combine with another local load and a binary operator.
 Corvus checks both types on every execution. Mixed operands, zero divisors
 and unsupported operations use the existing handlers.
 
+Stacks start with room for 256 values and 32 call frames, growing as needed.
+Every 64th backedge, the VM checks for a counted summation loop with two
+assignments. Eligible loops add a constant, an invariant variable, the
+counter, its remainder or an indexed array element, then update the counter.
+The VM checks slot identity and types before entering the fast path.
+It preserves binary64 addition order and safepoint checks. A mixed or
+out-of-range element resumes bytecode at the current iteration. For
+nonnegative integral inputs in the uint32 range, a scalar remainder can
+advance by the stride modulo the divisor without calling fmod each time.
+
 The collector prunes expired weak registrations after the first 1,024
 entries in each container category. The next threshold grows with the
 number of survivors. This housekeeping does not trace or clear any live
@@ -41,6 +51,7 @@ library and matching `llvm-config` (17–19). Testing used LLVM 17 on Linux
 x86-64. Supply `-DRAVEN_LLVM_CONFIG=/path/to/llvm-config` if necessary.
 Use the regular build on systems that disallow executable memory.
 
+Loops handled by the default numeric path do not require LLVM.
 After 4,096 consecutive visits to the same loop header, a VM invocation
 attempts one compilation. Eligible loops compare a numeric local to a
 short numeric constant with an ordered comparison and use straight-line
@@ -72,3 +83,24 @@ and 500,000 temporary maps. Compare maximum resident set size on the same
 host. For the differential tests install GoogleTest before configuring,
 then build the `differential_tests` target and run
 `ctest --test-dir "$dir" -R DifferentialTest --output-on-failure`.
+
+## Compare numeric kernels
+
+Build the same Release configuration on one machine. With Rust 1.66 or
+later available, the optional third command builds a Rust reference.
+
+```sh
+cmake --build build/base --target corvus_loops native_loops
+build/base/corvus_loops
+rustc -O tests/benchmark/native_loops.rs -o build/base/rust_loops
+build/base/native_loops
+build/base/rust_loops
+```
+
+Compare the labels `numeric`, `local-pair` and `locals`. The inputs, binary64
+arithmetic, iteration counts, expected totals and warmup policy match.
+The native kernels time arithmetic and a result barrier. Corvus times
+bytecode execution including function setup and formatting one result.
+No start-up, parsing or ahead-of-time compilation cost is included.
+Run the binaries several times in alternating order. Shared runners are
+noisy and these cases do not establish a language-wide speed ranking.

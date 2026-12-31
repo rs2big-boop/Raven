@@ -554,3 +554,76 @@ TEST(DifferentialTest, LocalPairSpecializationKeepsDynamicSemantics) {
     EXPECT_EQ(run_with_vm("fn ratio(x, y) { return x / y; } print(ratio(1, 0));"),
               "Runtime error: division by zero.\n");
 }
+
+TEST(DifferentialTest, CountedReductionsAndAliasing) {
+    assert_differential_match(R"(
+        fn sum(n, step) {
+            let x = 0;
+            while (n > 0) { x = x + n; n = n - step; }
+            print(n);
+            return x;
+        }
+        print(sum(64, 1));
+        print(sum(65, 1));
+        print(sum(130.25, 0.5));
+        let total = 0;
+        let i = 0;
+        while (i < 201) { total = total + i % 7; i = i + 1; }
+        print(total);
+        print(i);
+        let limit = 200;
+        let j = 0;
+        while (j < limit) { limit = limit + 0.5; j = j + 1; }
+        print(j);
+        print(limit);
+    )");
+}
+
+TEST(DifferentialTest, ArrayReductionCanResumeWithMixedValues) {
+    assert_differential_match(R"(
+        fn mixed(values, limit) {
+            let i = 0;
+            let total = 0;
+            while (i < limit) { total = total + values[i]; i = i + 1; }
+            return total;
+        }
+        let values = [];
+        let k = 0;
+        while (k < 80) { push(values, 2); k = k + 1; }
+        push(values, " end");
+        print(mixed(values, 81));
+        print(mixed(values, 80));
+    )");
+}
+
+TEST(DifferentialTest, StackGrowsWhileFramesAreLive) {
+    assert_differential_match(R"(
+        fn deep(n) {
+            let label = "retained local string";
+            if (n <= 0) { return 0; }
+            let value = deep(n - 1);
+            return value + 1;
+        }
+        print(deep(100));
+    )");
+}
+
+TEST(DifferentialTest, ModularReductionsPreserveRoundingAndDirection) {
+    assert_differential_match(R"(
+        fn down(n, stride, divisor) {
+            let sum = 0.25;
+            while (n > 0) { sum = sum + n % divisor; n = n - stride; }
+            print(n);
+            print(sum);
+        }
+        down(5001, 13, 7);
+        down(2001, 10, 5);
+        down(500.5, 0.25, 3.5);
+        down(500, 1, -3);
+        let total = 0;
+        let i = 1;
+        while (i < 4000) { total = total + i % 7; i = i + 13; }
+        print(total);
+        print(i);
+    )");
+}

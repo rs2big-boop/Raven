@@ -187,6 +187,7 @@ add_executable(rvndb src/cmd/rvndb/main.cpp)
 target_link_libraries(rvndb PRIVATE raven_core)
 
 # Optional standalone benchmark, independent of GoogleTest.
+add_executable(native_loops EXCLUDE_FROM_ALL tests/benchmark/native_loops.cpp)
 add_executable(corvus_loops EXCLUDE_FROM_ALL tests/benchmark/corvus_loops.cpp)
 target_link_libraries(corvus_loops PRIVATE raven_core)
 add_executable(gc_churn EXCLUDE_FROM_ALL tests/benchmark/gc_churn.cpp)
