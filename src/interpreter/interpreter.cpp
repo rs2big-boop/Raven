@@ -48,6 +48,7 @@
 #include "raven/runtime/safepoint_manager.hpp"
 #include "raven/platform/system_info.hpp"
 #include "raven/graphics/engine.hpp"
+#include "raven/graphics/obj.hpp"
 #include "raven/physics/collision.hpp"
 
 #include "raven/lexer.hpp"
@@ -861,6 +862,22 @@ void Interpreter::register_builtins() {
         }
         return result;
     };
+    def("gfx_load_obj", 4, [gfx_color,gfx_value3](Interpreter&, const std::vector<Value>& a) -> Value {
+        if(!a[0].is_string())throw std::runtime_error("gfx_load_obj expects a path string.");
+        auto mesh=graphics::load_obj(a[0].as_string(),gfx_color(a,1));
+        auto vertices=std::make_shared<std::vector<Value>>();
+        vertices->reserve(mesh.vertices.size());
+        for(auto v:mesh.vertices)vertices->push_back(gfx_value3(v));
+        auto faces=std::make_shared<std::vector<Value>>();
+        faces->reserve(mesh.faces.size());
+        for(const auto& f:mesh.faces)faces->push_back(Value(std::make_shared<std::vector<Value>>(
+            std::initializer_list<Value>{Value(static_cast<double>(f.indices[0])),
+                Value(static_cast<double>(f.indices[1])),Value(static_cast<double>(f.indices[2])),
+                Value(static_cast<double>(f.color.r)),Value(static_cast<double>(f.color.g)),Value(static_cast<double>(f.color.b))})));
+        auto result=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*result)["vertices"]=Value(vertices);(*result)["faces"]=Value(faces);
+        return Value(result);
+    });
     def("gfx_mesh3", 3, [gfx_handle,gfx_vec3,gfx_faces](Interpreter&, const std::vector<Value>& a) -> Value {
         if(!a[1].is_array()||a[1].as_array()->size()>graphics::max_mesh_vertices)
             throw std::runtime_error("Mesh vertices require an array of at most 65536 points.");

@@ -117,6 +117,7 @@ add_library(raven_core
 
     # Platform Subsystem (Sockets, HTTP Client, Crypto, Filesystem, System Info)
     src/graphics/engine.cpp
+    src/graphics/obj.cpp
     src/physics/collision.cpp
     src/platform/crypto.cpp
     src/platform/sockets.cpp

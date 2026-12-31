@@ -1,0 +1,34 @@
+// Import an original low-poly OBJ, transform its points and shade its faces.
+// Run from the Raven repository root (the OBJ remains an external asset).
+let model=gfx_load_obj("examples/graphics/assets/crystal.obj",83,190,224);
+let frame=gfx_canvas(800,500);
+gfx_clear(frame,15,24,40);
+gfx_camera(frame,[4.6,3.1,-8],[0,-0.2,0],[0,1,0],45,0.1,100);
+gfx_triangle3(frame,[-6,-1.38,-4],[6,-1.38,-4],[6,-1.38,5],32,48,67);
+gfx_triangle3(frame,[-6,-1.38,-4],[6,-1.38,5],[-6,-1.38,5],32,48,67);
+let instances=[[-2.1,0.63,-0.45,0.23],[0,1,0,-0.17],[1.95,0.78,0.45,0.65]];
+let palette=[[76,159,239],[84,221,198],[206,137,235]];
+let i=0;
+while(i<len(instances)){
+    let instance=instances[i];let scale=instance[1];let color=palette[i];
+    let vertices=[];
+    for(let v in model.vertices){
+        let p=gfx_rotate3([v[0]*scale,v[1]*scale,v[2]*scale],1,instance[3]);
+        push(vertices,[p[0]+instance[0],p[1]-1.35*(1-scale),p[2]+instance[2]]);
+    }
+    let faces=[];
+    for(let f in model.faces){
+        let tint=gfx_light3(vertices[f[0]],vertices[f[1]],vertices[f[2]],[-3,6,-4],0.24,color[0],color[1],color[2]);
+        push(faces,[f[0],f[1],f[2],tint[0],tint[1],tint[2]]);
+    }
+    gfx_mesh3(frame,vertices,faces);
+    i=i+1;
+}
+gfx_rect(frame,0,0,800,74,19,30,47);
+gfx_text(frame,20,16,"RAVEN / Model gallery",3,83,200,212);
+gfx_text(frame,20,48,"Wavefront OBJ / vertex transforms / flat lighting",2,180,199,224);
+gfx_rect(frame,0,452,800,48,19,30,47);
+gfx_text(frame,20,468,str(len(model.vertices))+" vertices / "+str(len(model.faces))+" triangles / 3 instances",2,213,226,243);
+println(len(model.vertices));println(len(model.faces));
+println(gfx_save_ppm(frame,"raven-obj-gallery.ppm"));
+gfx_close(frame);

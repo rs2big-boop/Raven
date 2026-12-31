@@ -5,6 +5,7 @@ All notable changes to the Raven programming language are documented in this fil
 ## [Unreleased]
 
 ### Added
+- Bounded geometry-only Wavefront OBJ import with relative indices, planar concave polygon triangulation, and a model gallery demo.
 - Validated indexed 3D/4D meshes and filled 4D surface triangles clipped before 4D-to-3D projection, with solid tesseract demos.
 - Headless 2D/3D/4D AABB and hypersphere collision queries, continuous swept-box contact and restitution response, with fixed-step graphics demos.
 - Built-in ASCII bitmap text, fixed-cell text measurement, and keyboard/mouse snapshot press/release edges, with labeled UI and dashboard demos.

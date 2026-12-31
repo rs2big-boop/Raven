@@ -194,7 +194,7 @@ Vertices contain three or four coordinates. Each face row is
 Meshes are limited to 65,536 vertices and 32,768 triangles per call. All
 vertices and indices are validated before drawing. Color, camera, depth
 and clipping semantics match individual triangles. Mesh data is supplied
-as arrays; an external OBJ/glTF model loader is not yet included.
+as arrays; the OBJ loader below converts external files to those arrays.
 
 4D surfaces clip against the fourth-coordinate near plane **before**
 perspective projection. The resulting polygon (at most four vertices)
@@ -210,3 +210,38 @@ raven --vm examples/graphics/tesseract4d_faces.rvn
 raven --vm examples/graphics/tesseract4d_faces_window.rvn
 # arrows rotate in 4D, Space pauses, Escape exits
 ```
+
+## Wavefront OBJ model assets
+
+`gfx_load_obj(path,r,g,b)` returns `{vertices,faces}`, ready to pass to
+`gfx_mesh3(handle,model.vertices,model.faces)`. RGB is the initial flat
+face color; edit the face rows or use `gfx_light3` for per-face lighting.
+
+The bounded geometry-only loader accepts:
+- vertex positions `v x y z [w]` (homogeneous w is divided out);
+- texture/normal coordinates `vt` and `vn`; their indices are validated
+  but the flat mesh renderer does not yet consume them;
+- face corners `v`, `v/vt`, `v//vn`, `v/vt/vn`, using OBJ's one-based
+  positive indices or negative indices relative to the current arrays;
+- simple planar polygons of 3–64 corners, including concave faces,
+  triangulated with winding-preserving ear clipping;
+- inline comments, CRLF, object/group/smoothing/material metadata.
+
+Invalid indices, self-intersections, degenerate/non-planar polygons and
+unsupported records are rejected with line numbers. Triangulate unusually
+thin or non-planar faces in your modeling application before exporting.
+Only previously declared vertices, texture coordinates and normals may be
+referenced. Input is capped at 16 MiB, lines at 16 KiB, vertices/normals/UVs
+at 65,536 each and triangles at 32,768. Material definitions and texture
+files are **not** opened or interpreted. The loader does not yet support
+glTF, animation, curves or full textured OBJ materials.
+
+```sh
+# from the repository root
+raven --vm examples/graphics/obj_gallery.rvn
+# outputs raven-obj-gallery.ppm
+```
+
+External OBJ files are ordinary runtime assets, not automatically embedded
+in standalone executables. Reads follow Raven's existing filesystem-read
+policy; no referenced files are loaded implicitly.

@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "raven/graphics/engine.hpp"
+#include "raven/graphics/obj.hpp"
 #include "raven/graphics/input_state.hpp"
 #include <array>
 #include "raven/platform/filesystem.hpp"
@@ -444,5 +445,84 @@ TEST(GraphicsTest, MeshBuiltinsMatchInterpreterAndVM) {
     Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
     std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[255, 80, 0]\n[20, 255, 0]\n[10, 20, 255]\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}
+
+TEST(GraphicsTest, ObjImportSupportsConcaveFacesAndRelativeIndices) {
+    // Concave L-shaped polygon: six corners, four triangles, area 3.
+    const std::string model=
+        "\xef\xbb\xbf# geometry\r\n"
+        "mtllib never-open-this.mtl\r\n"
+        "v 0 0 0\n"
+        "v 2 0 0\n"
+        "v 2 1 0\n"
+        "v 1 1 0\n"
+        "v 1 2 0\n"
+        "v 0 2 0\n"
+        "vt 0.5 1\n"
+        "vn 0 0 1\n"
+        "f -6/1/1 -5/1/1 -4/1/1 -3/1/1 -2/1/1 -1/1/1 # no final newline";
+    constexpr gfx::Color color{70,150,220};
+    auto mesh=gfx::parse_obj(model,color);
+    ASSERT_EQ(mesh.vertices.size(),6u);ASSERT_EQ(mesh.faces.size(),4u);
+    double area=0;
+    for(const auto& face:mesh.faces){
+        EXPECT_EQ(face.color,color);
+        const auto a=mesh.vertices[face.indices[0]],b=mesh.vertices[face.indices[1]],c=mesh.vertices[face.indices[2]];
+        const double signed_area=((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x))*.5;
+        EXPECT_GT(signed_area,0);
+        area+=signed_area;
+    }
+    EXPECT_DOUBLE_EQ(area,3);
+    const auto reversed=gfx::parse_obj("v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\nf 4 3 2 1",color);
+    ASSERT_EQ(reversed.faces.size(),2u);
+    for(auto f:reversed.faces){
+        const auto a=reversed.vertices[f.indices[0]],b=reversed.vertices[f.indices[1]],c=reversed.vertices[f.indices[2]];
+        EXPECT_LT((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x),0);
+    }
+    auto other=gfx::parse_obj("v 0 0 0 1\nv 2 0 0 2\nv 0 2 0 2\nvt .5\nvn 0 0 1\nf +1//1 2/1/1 3/1",color);
+    ASSERT_EQ(other.faces.size(),1u);
+    EXPECT_DOUBLE_EQ(other.vertices[1].x,1);
+    EXPECT_DOUBLE_EQ(other.vertices[2].y,1);
+}
+
+TEST(GraphicsTest, ObjRejectsMalformedGeometryAndResourceAbuse) {
+    constexpr gfx::Color white{255,255,255};
+    const std::string base="v 0 0 0\nv 1 0 0\nv 0 1 0\n";
+    for(const std::string face:{"f 1 2 0","f 1 2 4","f 1 2 -4","f 1 2 2147483648","f 1 2 +-1",
+                                "f 1/1 2 3","f 1//1 2 3","f 1/ 2 3","f 1 2 2","f 1 2",
+                                "f 1 2 3/1/1/2","f 1 2 3.0","l 1 2"})
+        EXPECT_THROW(gfx::parse_obj(base+face,white),std::runtime_error)<<face;
+    for(const std::string vertex:{"v NaN 0 0","v 1e999 0 0","v 1e10 0 0","v 0 0 0 0",
+                                  "v 1 2 3 4 5","v 1e-300 0 0 1e-320"})
+        EXPECT_THROW(gfx::parse_obj(vertex+"\n"+base+"f 2 3 4",white),std::runtime_error);
+    EXPECT_THROW(gfx::parse_obj("v 0 0 0\nv 2 2 0\nv 0 2 0\nv 2 0 0\nf 1 2 3 4",white),std::runtime_error);
+    EXPECT_THROW(gfx::parse_obj("v 0 0 0\nv 2 0 0\nv 2 2 1\nv 0 2 0\nf 1 2 3 4",white),std::runtime_error);
+    EXPECT_THROW(gfx::parse_obj(base+"#"+std::string(16385,'x'),white),std::runtime_error);
+    EXPECT_THROW(gfx::parse_obj(std::string(16u*1024u*1024u+1,'x'),white),std::runtime_error);
+    EXPECT_THROW(gfx::parse_obj(base+std::string("f 1 2 3\0",8),white),std::runtime_error);
+    EXPECT_THROW(gfx::parse_obj(base,white),std::runtime_error);
+    EXPECT_THROW(gfx::load_obj(std::string("missing\0x",9),white),std::runtime_error);
+}
+
+TEST(GraphicsTest, ObjFileImportBuiltinMatchesEngines) {
+    raven::platform::TemporaryDirectory temp;
+    ASSERT_FALSE(temp.path().empty());
+    const auto file=(std::filesystem::path(temp.path())/"test.obj");
+    {std::ofstream out(file,std::ios::binary);out<<"v -1 -1 0\nv 1 -1 0\nv 0 1 0\nf 1 2 3\n";}
+    const auto mesh=gfx::load_obj(file.string(),{80,120,220});
+    ASSERT_EQ(mesh.faces.size(),1u);
+    // Generic path uses '/' on Windows, avoiding Raven string escapes.
+    const std::string source="let model=gfx_load_obj(\""+file.generic_string()+"\",80,120,220);\n"
+        "let frame=gfx_canvas(64,64);\n"
+        "gfx_mesh3(frame,model.vertices,model.faces);\n"
+        "println(len(model.vertices));println(len(model.faces));\n"
+        "println(gfx_get_pixel(frame,32,32));gfx_close(frame);";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"3\n1\n[80, 120, 220]\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
