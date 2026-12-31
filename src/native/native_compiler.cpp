@@ -67,6 +67,14 @@ static const std::unordered_set<std::string> BUILTINS = {
     "env", "get_env", "set_env"
 };
 
+// Delegate these standard functions to the interpreter's shared implementations
+// (including binary I/O and type checking), not duplicated native semantics.
+// Global Value bindings allow local variables and parameters to shadow them.
+static const std::vector<std::string> SHARED_BUILTINS = {
+    "read_file", "write_file", "append_file", "file_exists",
+    "to_lower", "to_upper", "trim", "replace"
+};
+
 class NativeExprEmitter : public ExprVisitor<std::string> {
 public:
     explicit NativeExprEmitter(const std::unordered_set<std::string>& known_functions)
@@ -660,6 +668,9 @@ std::string NativeCompiler::compile_to_c(const std::vector<std::shared_ptr<Stmt>
 
     // 2. Forward declare functions and value wrappers
     out << "// --- Forward Declarations ---\n";
+    for (const auto& name : SHARED_BUILTINS) {
+        out << "Value " << var_ident(name) << ";\n";
+    }
     for (const auto* fn : functions) {
         out << "Value " << fn_ident(fn->name.lexeme) << "(const std::vector<Value>& rvn_args);\n";
         out << "extern Value " << val_ident(fn->name.lexeme) << ";\n";
@@ -737,6 +748,10 @@ std::string NativeCompiler::compile_to_c(const std::vector<std::shared_ptr<Stmt>
 
     // Top-level statements inside try-catch block
     out << "    try {\n";
+    for (const auto& name : SHARED_BUILTINS) {
+        out << "        " << var_ident(name) << " = rvn_rt::bind_shared_builtin("
+            << escape_cpp_string(name) << ");\n";
+    }
     {
         NativeStmtEmitter main_emitter(out, known_functions, 2);
         for (const auto* stmt : top_level_stmts) {

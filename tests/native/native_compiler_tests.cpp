@@ -231,3 +231,45 @@ TEST(NativeCompilerTest, CollectionAccessBoundsAndOptionalParity) {
     EXPECT_EQ(run_with_native_compiler("println([1,2][nil:]);"),
               "ERROR: process exited with code 70");
 }
+
+
+TEST(NativeCompilerTest, SharedFileAndTextBuiltinsMatchInterpreter) {
+    raven::platform::TemporaryDirectory temp;
+    ASSERT_FALSE(temp.path().empty());
+    const auto input_path = fs::path(temp.path()) / "input log.bin";
+    const auto output_path = fs::path(temp.path()) / "output log.bin";
+    const std::string raw("API\r\nA\0B", 8);
+    {
+        std::ofstream file(input_path, std::ios::binary);
+        file.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+    }
+    const auto quoted = [](const fs::path& path) { return "\"" + path.generic_string() + "\""; };
+    const auto in = quoted(input_path);
+    const auto out = quoted(output_path);
+    const std::string script =
+        "let normalize = to_lower; let raw = read_file(" + in + ");"
+        "let cleaned = replace(normalize(raw), \"\\r\\n\", \"\\n\");"
+        "println(write_file(" + out + ", cleaned));"
+        "println(append_file(" + out + ", \"!\"));"
+        "println(file_exists(" + out + "));"
+        "println(len(read_file(" + out + ")));"
+        "println(trim(to_upper(\" ok \")));"
+        "fn shadow(read_file) { return read_file(\"x\"); }"
+        "println(shadow(fn(x) { return \"shadowed\"; }));";
+
+    const auto interpreter_output = run_with_interpreter(script);
+    ASSERT_EQ(interpreter_output, "true\ntrue\ntrue\n8\nOK\nshadowed\n");
+    fs::remove(output_path);
+    EXPECT_EQ(run_with_native_compiler(script), interpreter_output);
+    std::ifstream file(output_path, std::ios::binary);
+    ASSERT_TRUE(file.is_open());
+    const std::string actual((std::istreambuf_iterator<char>(file)), {});
+    EXPECT_EQ(actual, std::string("api\na\0b!", 8));
+}
+
+TEST(NativeCompilerTest, SharedBuiltinRejectsWrongArityAndTypes) {
+    for (const auto* script : {"println(read_file());", "println(replace(1, \"a\", \"b\"));"}) {
+        EXPECT_THROW(run_with_interpreter(script), RuntimeError);
+        EXPECT_EQ(run_with_native_compiler(script), "ERROR: process exited with code 70");
+    }
+}

@@ -472,6 +472,27 @@ inline Value builtin_set_env(const Value& name, const Value& val) {
     return val;
 }
 
+// Bind a known shared builtin as a first-class native callable. Interpreter
+// implementations assume their caller checked arity before indexing arguments.
+inline Value bind_shared_builtin(const std::string& name) {
+    auto& interp = get_interpreter();
+    Value value = interp.globals()->get(Token{TokenType::Identifier, name, 0, 0});
+    if (!value.is_callable()) {
+        throw std::runtime_error("Builtin '" + name + "' is not callable.");
+    }
+    auto fn = value.as_callable();
+    return make_callable(name, fn->arity(), [name, fn](const std::vector<Value>& args) {
+        const int min = fn->min_arity();
+        const int max = fn->arity();
+        if ((min >= 0 && args.size() < static_cast<size_t>(min)) ||
+            (max >= 0 && args.size() > static_cast<size_t>(max))) {
+            throw std::runtime_error("Invalid argument count for builtin '" + name + "'.");
+        }
+        // Do not catch and disguise legitimate type, sandbox or I/O errors.
+        return fn->call(get_interpreter(), args);
+    });
+}
+
 inline Value call_global_or_builtin(const std::string& name, const std::vector<Value>& args) {
     auto& interp = get_interpreter();
     try {
