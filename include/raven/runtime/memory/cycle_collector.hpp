@@ -97,25 +97,20 @@ public:
     //
     // Returns the number of cycle groups broken.
     size_t collect() {
-        // Stop-The-World: pause all mutator threads before scanning roots.
-        // If no threads are registered (single-threaded mode), safepoint is a no-op.
-        bool stw_active = false;
-        if (SafepointManager::instance().registered_thread_count() > 0) {
-            try {
-                SafepointManager::instance().request_safepoint(std::chrono::milliseconds(5000));
-                stw_active = true;
-            } catch (const std::runtime_error&) {
-                // The registry lock cannot protect container writes by running mutators.
-                return 0;
-            }
+        // Always establish the safepoint barrier, even if no mutator is
+        // registered yet: a new mutator may arrive during root scanning.
+        try {
+            SafepointManager::instance().request_safepoint(std::chrono::milliseconds(5000));
+        } catch (const std::runtime_error&) {
+            // The registry lock cannot protect container writes by running mutators.
+            return 0;
         }
 
         struct ResumeGuard {
-            bool active;
             ~ResumeGuard() {
-                if (active) SafepointManager::instance().resume_mutators();
+                SafepointManager::instance().resume_mutators();
             }
-        } resume{stw_active};
+        } resume;
         std::lock_guard<std::mutex> lk(mutex_);
 
         stats_.total_collections++;

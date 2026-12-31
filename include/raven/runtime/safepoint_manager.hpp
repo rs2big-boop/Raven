@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
@@ -33,23 +34,46 @@ public:
             throw std::invalid_argument("SafepointManager: cannot register non-current thread.");
         }
         std::unique_lock<std::mutex> lock(mtx_);
+        // A callback can re-enter the VM on an already registered thread.
+        // Suspend the outer registration rather than replacing it.
+        auto [it, inserted] = thread_states_.try_emplace(tid);
+        if (!inserted) it->second.suspended.push_back(it->second.state);
         if (safepoint_requested_.load(std::memory_order_acquire)) {
-            thread_states_[tid] = MutatorState::AtSafepoint;
+            it->second.state = MutatorState::AtSafepoint;
             cv_gc_.notify_all();
             cv_mutator_.wait(lock, [this]() {
                 return !safepoint_requested_.load(std::memory_order_acquire);
             });
         }
-        thread_states_[tid] = MutatorState::Running;
+        thread_states_[tid].state = MutatorState::Running;
     }
 
     void unregister_thread(std::thread::id tid = std::this_thread::get_id()) {
         if (tid != std::this_thread::get_id()) {
             throw std::invalid_argument("SafepointManager: cannot unregister non-current thread.");
         }
-        std::lock_guard<std::mutex> lock(mtx_);
-        thread_states_.erase(tid);
-        cv_gc_.notify_all();
+        std::unique_lock<std::mutex> lock(mtx_);
+        auto it = thread_states_.find(tid);
+        if (it == thread_states_.end()) return;
+        if (it->second.suspended.empty()) {
+            thread_states_.erase(it);
+            cv_gc_.notify_all();
+            return;
+        }
+        // On callback return, the outer mutator still exists. Do not resume
+        // it while a different thread owns a stop-the-world pause.
+        const auto previous = it->second.suspended.back();
+        it->second.suspended.pop_back();
+        if (safepoint_requested_.load(std::memory_order_acquire)) {
+            it->second.state = MutatorState::AtSafepoint;
+            cv_gc_.notify_all();
+            cv_mutator_.wait(lock, [this]() {
+                return !safepoint_requested_.load(std::memory_order_acquire);
+            });
+        }
+        if (auto resumed = thread_states_.find(tid); resumed != thread_states_.end()) {
+            resumed->second.state = previous;
+        }
     }
 
     /**
@@ -64,7 +88,7 @@ public:
         std::lock_guard<std::mutex> lock(mtx_);
         auto it = thread_states_.find(tid);
         if (it != thread_states_.end()) {
-            it->second = MutatorState::InNativeBlocked;
+            it->second.state = MutatorState::InNativeBlocked;
             if (safepoint_requested_.load(std::memory_order_relaxed)) {
                 cv_gc_.notify_all();
             }
@@ -84,13 +108,16 @@ public:
         if (it == thread_states_.end()) return;
 
         if (safepoint_requested_.load(std::memory_order_acquire)) {
-            it->second = MutatorState::AtSafepoint;
+            it->second.state = MutatorState::AtSafepoint;
             cv_gc_.notify_all();
             cv_mutator_.wait(lock, [this]() {
                 return !safepoint_requested_.load(std::memory_order_acquire);
             });
         }
-        it->second = MutatorState::Running;
+        // Other registrations may rehash the map while the lock is released.
+        if (auto resumed = thread_states_.find(tid); resumed != thread_states_.end()) {
+            resumed->second.state = MutatorState::Running;
+        }
     }
 
     /**
@@ -109,14 +136,17 @@ public:
         auto it = thread_states_.find(tid);
         if (it == thread_states_.end()) return;
 
-        it->second = MutatorState::AtSafepoint;
+        it->second.state = MutatorState::AtSafepoint;
         cv_gc_.notify_all();
 
         cv_mutator_.wait(lock, [this]() {
             return !safepoint_requested_.load(std::memory_order_acquire);
         });
 
-        it->second = MutatorState::Running;
+        // Other registrations may rehash the map while the lock is released.
+        if (auto resumed = thread_states_.find(tid); resumed != thread_states_.end()) {
+            resumed->second.state = MutatorState::Running;
+        }
     }
 
     /**
@@ -128,20 +158,34 @@ public:
     void request_safepoint(std::chrono::milliseconds timeout = std::chrono::milliseconds(5000)) {
         std::unique_lock<std::mutex> lock(mtx_);
 
-        // 1. Serialize concurrent GC coordinator requests
+        const auto caller = std::this_thread::get_id();
+        if (safepoint_requested_.load(std::memory_order_acquire) && active_gc_owner_ == caller) {
+            throw std::runtime_error("SafepointManager: recursive GC request by active owner.");
+        }
+
+        // A registered mutator calling gc_collect is itself stopped while
+        // coordinating collection. Park it before waiting for another owner,
+        // otherwise each coordinator can wait for the other to reach a safepoint.
+        std::optional<MutatorState> caller_state;
+        if (auto it = thread_states_.find(caller); it != thread_states_.end()) {
+            caller_state = it->second.state;
+            it->second.state = MutatorState::AtSafepoint;
+            cv_gc_.notify_all();
+        }
         cv_coordinator_.wait(lock, [this]() {
             return !safepoint_requested_.load(std::memory_order_acquire);
         });
 
-        // 2. Claim ownership of this safepoint session
-        active_gc_owner_ = std::this_thread::get_id();
+        // Claim ownership of this safepoint session.
+        active_gc_owner_ = caller;
+        owner_previous_state_ = caller_state;
         safepoint_epoch_++;
         safepoint_requested_.store(true, std::memory_order_release);
 
         // 3. Wait with timeout for all registered mutators to park or block in native
         bool ok = cv_gc_.wait_for(lock, timeout, [this]() {
-            for (const auto& [tid, state] : thread_states_) {
-                if (state == MutatorState::Running) {
+            for (const auto& [tid, thread] : thread_states_) {
+                if (thread.state == MutatorState::Running) {
                     return false;
                 }
             }
@@ -151,12 +195,13 @@ public:
         if (!ok) {
             // Collect unparked threads for diagnostics
             std::string offenders;
-            for (const auto& [tid, state] : thread_states_) {
-                if (state == MutatorState::Running) {
+            for (const auto& [tid, thread] : thread_states_) {
+                if (thread.state == MutatorState::Running) {
                     offenders += "[tid " + std::to_string(std::hash<std::thread::id>{}(tid)) + "] ";
                 }
             }
             // Teardown aborted session
+            restore_owner_state();
             active_gc_owner_ = std::thread::id{};
             safepoint_requested_.store(false, std::memory_order_release);
             cv_mutator_.notify_all();
@@ -181,6 +226,7 @@ public:
             throw std::runtime_error("SafepointManager: resume_mutators called by non-owner thread.");
         }
 
+        restore_owner_state();
         active_gc_owner_ = std::thread::id{};
         safepoint_requested_.store(false, std::memory_order_release);
         cv_mutator_.notify_all();
@@ -209,8 +255,8 @@ public:
     size_t parked_thread_count() const {
         std::lock_guard<std::mutex> lock(mtx_);
         size_t count = 0;
-        for (const auto& [tid, state] : thread_states_) {
-            if (state == MutatorState::AtSafepoint || state == MutatorState::InNativeBlocked) {
+        for (const auto& [tid, thread] : thread_states_) {
+            if (thread.state == MutatorState::AtSafepoint || thread.state == MutatorState::InNativeBlocked) {
                 count++;
             }
         }
@@ -220,13 +266,14 @@ public:
     MutatorState get_thread_state(std::thread::id tid) const {
         std::lock_guard<std::mutex> lock(mtx_);
         auto it = thread_states_.find(tid);
-        return (it != thread_states_.end()) ? it->second : MutatorState::Running;
+        return (it != thread_states_.end()) ? it->second.state : MutatorState::Running;
     }
 
     void reset() {
         std::lock_guard<std::mutex> lock(mtx_);
         safepoint_requested_.store(false, std::memory_order_release);
         active_gc_owner_ = std::thread::id{};
+        owner_previous_state_.reset();
         thread_states_.clear();
         cv_coordinator_.notify_all();
         cv_mutator_.notify_all();
@@ -235,6 +282,21 @@ public:
 private:
     SafepointManager() : safepoint_requested_(false) {}
 
+    struct ThreadRegistration {
+        MutatorState state = MutatorState::Running;
+        std::vector<MutatorState> suspended;
+    };
+
+    // Requires mtx_. Restore the owner only if it was registered on entry.
+    void restore_owner_state() {
+        if (owner_previous_state_) {
+            if (auto it = thread_states_.find(active_gc_owner_); it != thread_states_.end()) {
+                it->second.state = *owner_previous_state_;
+            }
+        }
+        owner_previous_state_.reset();
+    }
+
     mutable std::mutex mtx_;
     std::condition_variable cv_gc_;
     std::condition_variable cv_mutator_;
@@ -242,7 +304,8 @@ private:
     std::atomic<bool> safepoint_requested_{false};
     std::thread::id active_gc_owner_{};
     uint64_t safepoint_epoch_{0};
-    std::unordered_map<std::thread::id, MutatorState> thread_states_;
+    std::optional<MutatorState> owner_previous_state_;
+    std::unordered_map<std::thread::id, ThreadRegistration> thread_states_;
 };
 
 } // namespace raven

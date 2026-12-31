@@ -162,6 +162,24 @@ Safepoints are checked at:
   - The GC treats `InNative` threads as parked and considers their roots frozen.
   - Upon return, the thread calls `ThreadManager::exit_native()`. If a GC STW pause is active, the thread suspends before touching the heap.
 
+### 4.3 Re-entrant registration and collection ownership
+
+The same OS thread can enter the VM inside a native callback. Each nested
+`SafepointManager::register_thread()` suspends the outer registration's state;
+its matching unregister restores that state instead of removing the thread.
+Returning from a nested registration waits for an active collection to finish.
+
+A registered mutator that starts a collection is parked as the GC coordinator.
+If another coordinator already owns the pause, the waiting caller stays parked,
+avoiding a circular wait. The coordinator restores its previous mutator state
+when the collection resumes or times out. A recursive request by the same
+active owner is rejected. The cycle collector establishes the registration
+barrier even when no mutators are currently registered, so joining threads
+cannot start during root scanning.
+
+This protocol assumes that native-blocked code does not mutate registered
+roots while parked; re-entrant execution must register before touching them.
+
 ---
 
 ## 5. Background Resource Reaper Queue

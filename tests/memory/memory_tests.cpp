@@ -3,6 +3,7 @@
 #include <barrier>
 #include <chrono>
 #include <thread>
+#include <sstream>
 #include <vector>
 #include "raven/runtime/memory/managed_object.hpp"
 #include "raven/runtime/memory/reference_counter.hpp"
@@ -19,6 +20,7 @@
 #include "raven/runtime/memory/card_table.hpp"
 #include "raven/interpreter.hpp"
 #include "raven/compiler.hpp"
+#include "raven/vm.hpp"
 #include "raven/lexer.hpp"
 #include "raven/parser.hpp"
 
@@ -579,8 +581,13 @@ TEST(MemoryTest, SafepointMutatorPollingSuspendsCleanly) {
 
     // Resume mutators
     sp.resume_mutators();
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    // Thread has resumed advancing!
+    // Verify observable progress, not that the OS schedules the worker within
+    // an arbitrary 10 ms interval on a loaded CI machine.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (iteration_count.load() == count_during_pause &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+    }
     EXPECT_GT(iteration_count.load(), count_during_pause);
 
     stop_flag.store(true, std::memory_order_release);
@@ -1430,3 +1437,190 @@ TEST(MemoryTest, SafepointManagerUnregisterDuringActiveSTWDoesNotHang) {
     sp_mgr.reset();
 }
 
+
+
+TEST(MemoryTest, SafepointNestedRegistrationRestoresOuterState) {
+    auto& sm = raven::SafepointManager::instance();
+    sm.reset();
+    const auto tid = std::this_thread::get_id();
+    sm.register_thread();
+    sm.enter_native();
+    sm.register_thread(); // VM re-entry from a native callback
+    EXPECT_EQ(sm.registered_thread_count(), 1u);
+    EXPECT_EQ(sm.get_thread_state(tid), raven::MutatorState::Running);
+    sm.register_thread();
+    sm.unregister_thread();
+    EXPECT_EQ(sm.registered_thread_count(), 1u);
+    EXPECT_EQ(sm.get_thread_state(tid), raven::MutatorState::Running);
+    sm.unregister_thread();
+    EXPECT_EQ(sm.registered_thread_count(), 1u);
+    EXPECT_EQ(sm.get_thread_state(tid), raven::MutatorState::InNativeBlocked);
+    sm.exit_native();
+    EXPECT_EQ(sm.get_thread_state(tid), raven::MutatorState::Running);
+    sm.unregister_thread();
+    EXPECT_EQ(sm.registered_thread_count(), 0u);
+    sm.reset();
+}
+
+TEST(MemoryTest, SafepointNestedUnregisterParksBeforeReturningToOuterMutator) {
+    auto& sm = raven::SafepointManager::instance();
+    sm.reset();
+    std::atomic<bool> ready{false}, returned{false}, cancelled{false};
+    std::thread worker([&]() {
+        sm.register_thread();
+        sm.register_thread();
+        ready.store(true, std::memory_order_release);
+        while (!sm.is_safepoint_requested() && !cancelled.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        sm.unregister_thread();
+        returned.store(true, std::memory_order_release);
+        sm.unregister_thread();
+    });
+    while (!ready.load(std::memory_order_acquire)) std::this_thread::yield();
+    bool acquired = false;
+    try {
+        sm.request_safepoint(std::chrono::seconds(2));
+        acquired = true;
+        EXPECT_EQ(sm.registered_thread_count(), 1u);
+        EXPECT_EQ(sm.get_thread_state(worker.get_id()), raven::MutatorState::AtSafepoint);
+        EXPECT_FALSE(returned.load(std::memory_order_acquire));
+    } catch (const std::exception& e) {
+        ADD_FAILURE() << e.what();
+    }
+    if (acquired) sm.resume_mutators();
+    cancelled.store(true, std::memory_order_release);
+    worker.join();
+    EXPECT_TRUE(returned.load(std::memory_order_acquire));
+    EXPECT_EQ(sm.registered_thread_count(), 0u);
+    sm.reset();
+}
+
+TEST(MemoryTest, RegisteredMutatorCanCoordinateGCWithoutSelfWaiting) {
+    auto& sm = raven::SafepointManager::instance();
+    sm.reset();
+    const auto tid = std::this_thread::get_id();
+    for (auto previous : {raven::MutatorState::Running, raven::MutatorState::InNativeBlocked}) {
+        sm.register_thread();
+        if (previous == raven::MutatorState::InNativeBlocked) sm.enter_native();
+        bool acquired = false;
+        try {
+            sm.request_safepoint(std::chrono::milliseconds(500));
+            acquired = true;
+            EXPECT_EQ(sm.get_thread_state(tid), raven::MutatorState::AtSafepoint);
+            EXPECT_THROW(sm.request_safepoint(std::chrono::milliseconds(500)), std::runtime_error);
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << e.what();
+        }
+        if (acquired) sm.resume_mutators();
+        EXPECT_EQ(sm.get_thread_state(tid), previous);
+        if (previous == raven::MutatorState::InNativeBlocked) sm.exit_native();
+        sm.unregister_thread();
+    }
+    EXPECT_EQ(sm.registered_thread_count(), 0u);
+    sm.reset();
+}
+
+TEST(MemoryTest, RegisteredConcurrentCoordinatorsParkWhileWaitingForOwnership) {
+    auto& sm = raven::SafepointManager::instance();
+    sm.reset();
+    std::barrier both_registered(2);
+    std::atomic<int> completed{0}, failed{0};
+    auto coordinator = [&]() {
+        sm.register_thread();
+        both_registered.arrive_and_wait();
+        try {
+            sm.request_safepoint(std::chrono::seconds(2));
+            sm.resume_mutators();
+            ++completed;
+        } catch (...) {
+            ++failed;
+        }
+        sm.unregister_thread();
+    };
+    std::thread first(coordinator), second(coordinator);
+    first.join();
+    second.join();
+    EXPECT_EQ(completed.load(), 2);
+    EXPECT_EQ(failed.load(), 0);
+    EXPECT_EQ(sm.registered_thread_count(), 0u);
+    sm.reset();
+}
+
+TEST(MemoryTest, SafepointTimeoutRestoresRegisteredOwner) {
+    auto& sm = raven::SafepointManager::instance();
+    sm.reset();
+    std::atomic<bool> ready{false}, stop{false};
+    std::thread worker([&]() {
+        sm.register_thread();
+        ready.store(true, std::memory_order_release);
+        while (!stop.load(std::memory_order_acquire)) std::this_thread::yield();
+        sm.unregister_thread();
+    });
+    while (!ready.load(std::memory_order_acquire)) std::this_thread::yield();
+    sm.register_thread();
+    EXPECT_THROW(sm.request_safepoint(std::chrono::milliseconds(20)), std::runtime_error);
+    EXPECT_FALSE(sm.is_safepoint_requested());
+    EXPECT_EQ(sm.get_thread_state(std::this_thread::get_id()), raven::MutatorState::Running);
+    sm.unregister_thread();
+    stop.store(true, std::memory_order_release);
+    worker.join();
+    sm.reset();
+}
+
+TEST(MemoryTest, VMRemainsRegisteredAfterHigherOrderCallbacks) {
+    auto& sm = raven::SafepointManager::instance();
+    sm.reset();
+    struct Probe : raven::Callable {
+        int arity() const override { return 0; }
+        std::string to_string() const override { return "<registration probe>"; }
+        raven::Value call(raven::Interpreter&, const std::vector<raven::Value>&) override {
+            return raven::Value(static_cast<double>(raven::SafepointManager::instance().registered_thread_count()));
+        }
+    };
+    raven::Lexer lexer("fn twice(x) { return x * 2; } "
+                       "println(map([1, 2], twice)); println(probe());");
+    raven::Parser parser(lexer.tokenize());
+    auto statements = parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    raven::Chunk chunk;
+    raven::Compiler compiler(chunk);
+    ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream output;
+    raven::VM vm(output);
+    vm.globals()["probe"] = raven::Value(std::make_shared<Probe>());
+    EXPECT_EQ(vm.run(chunk), raven::InterpretResult::Ok);
+    EXPECT_EQ(output.str(), "[2, 4]\n1\n");
+    EXPECT_EQ(sm.registered_thread_count(), 0u);
+    sm.reset();
+}
+
+
+TEST(MemoryTest, GCStartsSafepointEvenBeforeAnyMutatorRegisters) {
+    auto& sm = raven::SafepointManager::instance();
+    auto& gc = raven::gc::GCRegistry::instance();
+    sm.reset();
+    bool barrier_seen = false;
+    int scanner_key = 0;
+    gc.register_root_scanner(&scanner_key, [&](auto) {
+        barrier_seen = sm.is_safepoint_requested();
+    });
+    gc.collect();
+    gc.unregister_root_scanner(&scanner_key);
+    EXPECT_TRUE(barrier_seen);
+    EXPECT_FALSE(sm.is_safepoint_requested());
+    sm.reset();
+}
+
+TEST(MemoryTest, GCCollectionFromRegisteredMutatorActuallyRuns) {
+    auto& sm = raven::SafepointManager::instance();
+    auto& gc = raven::gc::GCRegistry::instance();
+    sm.reset();
+    gc.reset_stats();
+    sm.register_thread();
+    gc.collect();
+    EXPECT_EQ(gc.stats().total_collections, 1u);
+    EXPECT_EQ(sm.get_thread_state(std::this_thread::get_id()), raven::MutatorState::Running);
+    sm.unregister_thread();
+    sm.reset();
+}

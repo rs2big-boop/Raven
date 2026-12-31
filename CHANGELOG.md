@@ -5,6 +5,7 @@ All notable changes to the Raven programming language are documented in this fil
 ## [Unreleased]
 
 ### Fixed
+- Preserve outer GC mutator registration across nested VM callbacks; park registered GC coordinators while waiting for ownership and restore owner state on completion or timeout. Establish the collection barrier even when no threads have registered yet.
 - Use checked, finite numeric indices and saturating slice bounds across interpreter, Corvus and C++ backend; reject out-of-bounds reads and assignments instead of silently returning nil or skipping writes.
 - Optional indexing/slicing short-circuits nil receivers without evaluating index expressions; distinguish omitted slice endpoints from explicit nil, and verify encoded slice flags.
 - Large integral numbers outside signed 64-bit range are formatted without an undefined narrowing conversion.
