@@ -1,0 +1,26 @@
+// Minimal immediate-mode graphical app: click the colored rectangle.
+let window = gfx_open("Raven Button", 400, 240);
+let toggled = false;
+let previous = false;
+let running = true;
+while (running) {
+    let input = gfx_poll(window);
+    if (input.quit || gfx_key(window, "Escape")) {
+        running = false;
+        continue;
+    }
+    let pressed = input.mouse_buttons % 2 == 1;
+    let hover = input.mouse_x >= 100 && input.mouse_x < 300 && input.mouse_y >= 85 && input.mouse_y < 155;
+    if (pressed && !previous && hover) {
+        toggled = !toggled;
+        println(toggled);
+    }
+    previous = pressed;
+    gfx_clear(window, 26, 30, 40);
+    if (toggled) { gfx_rect(window,100,85,200,70,52,190,115); }
+    else { gfx_rect(window,100,85,200,70,70,120,220); }
+    if (hover) { gfx_line(window,100,85,299,85,240,240,240); }
+    gfx_present(window);
+    sleep(1);
+}
+gfx_close(window);

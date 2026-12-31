@@ -4,6 +4,9 @@ All notable changes to the Raven programming language are documented in this fil
 
 ## [Unreleased]
 
+### Added
+- Initial Raven Graphics 2D software framebuffer, optional SDL2 window/input presentation, framebuffer export and game/UI examples.
+
 ### Fixed
 - Use checked, finite numeric indices and saturating slice bounds across interpreter, Corvus and C++ backend; reject out-of-bounds reads and assignments instead of silently returning nil or skipping writes.
 - Optional indexing/slicing short-circuits nil receivers without evaluating index expressions; distinguish omitted slice endpoints from explicit nil, and verify encoded slice flags.

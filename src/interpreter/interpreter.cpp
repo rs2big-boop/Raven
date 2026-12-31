@@ -14,6 +14,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <limits>
 #include <mutex>
 #include <random>
 #include <regex>
@@ -46,6 +47,7 @@
 #include "raven/runtime/collection_access.hpp"
 #include "raven/runtime/safepoint_manager.hpp"
 #include "raven/platform/system_info.hpp"
+#include "raven/graphics/engine.hpp"
 
 #include "raven/lexer.hpp"
 #include "raven/parser.hpp"
@@ -664,6 +666,81 @@ void Interpreter::register_builtins() {
     auto def = [this](const std::string& name, int arity, BuiltinFunction::NativeFn fn) {
         globals_->define(name, Value(std::make_shared<BuiltinFunction>(name, arity, std::move(fn))));
     };
+
+    // The graphics API is also available to Corvus via its builtin bridge.
+    const auto gfx_int = [](const Value& value, const char* name, double lo, double hi) -> int {
+        if (!value.is_number() || !std::isfinite(value.as_number()) ||
+            std::trunc(value.as_number()) != value.as_number() ||
+            value.as_number() < lo || value.as_number() > hi)
+            throw std::runtime_error(std::string(name) + " expects an integer in range.");
+        return static_cast<int>(value.as_number());
+    };
+    const auto gfx_coord = [gfx_int](const Value& value) {
+        return gfx_int(value, "graphics coordinate", std::numeric_limits<int>::min(),
+                       std::numeric_limits<int>::max());
+    };
+    const auto gfx_handle = [gfx_int](const Value& value) {
+        return static_cast<graphics::Handle>(gfx_int(value, "graphics handle", 1,
+                                                       std::numeric_limits<int>::max()));
+    };
+    const auto gfx_color = [gfx_int](const std::vector<Value>& args, size_t start) {
+        return graphics::Color{
+            static_cast<uint8_t>(gfx_int(args[start], "red", 0, 255)),
+            static_cast<uint8_t>(gfx_int(args[start+1], "green", 0, 255)),
+            static_cast<uint8_t>(gfx_int(args[start+2], "blue", 0, 255)), 255};
+    };
+    def("gfx_available", 0, [](Interpreter&, const std::vector<Value>&) -> Value {
+        return Value(graphics::window_available());
+    });
+    def("gfx_canvas", 2, [gfx_int](Interpreter&, const std::vector<Value>& a) -> Value {
+        return Value(static_cast<double>(graphics::canvas(gfx_int(a[0],"width",1,4096),gfx_int(a[1],"height",1,4096))));
+    });
+    def("gfx_open", 3, [gfx_int](Interpreter&, const std::vector<Value>& a) -> Value {
+        if (!a[0].is_string()) throw std::runtime_error("gfx_open expects a title string.");
+        return Value(static_cast<double>(graphics::open_window(a[0].as_string(),gfx_int(a[1],"width",1,4096),gfx_int(a[2],"height",1,4096))));
+    });
+    def("gfx_close", 1, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::close(gfx_handle(a[0])); return Value();
+    });
+    def("gfx_clear", 4, [gfx_handle,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::clear(gfx_handle(a[0]),gfx_color(a,1)); return Value();
+    });
+    def("gfx_pixel", 6, [gfx_handle,gfx_coord,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::pixel(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]),gfx_color(a,3)); return Value();
+    });
+    def("gfx_get_pixel", 3, [gfx_handle,gfx_coord](Interpreter&, const std::vector<Value>& a) -> Value {
+        const auto c=graphics::get_pixel(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
+            Value(static_cast<double>(c.r)),Value(static_cast<double>(c.g)),Value(static_cast<double>(c.b))}));
+    });
+    def("gfx_rect", 8, [gfx_handle,gfx_coord,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::rectangle(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]),gfx_coord(a[3]),gfx_coord(a[4]),gfx_color(a,5)); return Value();
+    });
+    def("gfx_line", 8, [gfx_handle,gfx_coord,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::line(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]),gfx_coord(a[3]),gfx_coord(a[4]),gfx_color(a,5)); return Value();
+    });
+    def("gfx_present", 1, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::present(gfx_handle(a[0])); return Value();
+    });
+    def("gfx_poll", 1, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
+        const auto input=graphics::poll(gfx_handle(a[0]));
+        auto result=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*result)["quit"]=Value(input.quit);
+        (*result)["mouse_x"]=Value(static_cast<double>(input.mouse_x));
+        (*result)["mouse_y"]=Value(static_cast<double>(input.mouse_y));
+        (*result)["mouse_buttons"]=Value(static_cast<double>(input.mouse_buttons));
+        return Value(result);
+    });
+    def("gfx_key", 2, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
+        if (!a[1].is_string()) throw std::runtime_error("gfx_key expects a key name.");
+        return Value(graphics::key_down(gfx_handle(a[0]),a[1].as_string()));
+    });
+    def("gfx_save_ppm", 2, [gfx_handle](Interpreter& interp, const std::vector<Value>& a) -> Value {
+        if (interp.sandbox().enabled && !interp.sandbox().allow_fs_write)
+            throw std::runtime_error("Security violation: gfx_save_ppm is blocked by sandbox policy.");
+        if (!a[1].is_string()) throw std::runtime_error("gfx_save_ppm expects a path string.");
+        return Value(graphics::save_ppm(gfx_handle(a[0]),a[1].as_string()));
+    });
 
     def("len", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {
         const auto& arg = args[0];

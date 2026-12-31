@@ -116,6 +116,7 @@ add_library(raven_core
     src/packages/package_manager.cpp
 
     # Platform Subsystem (Sockets, HTTP Client, Crypto, Filesystem, System Info)
+    src/graphics/engine.cpp
     src/platform/crypto.cpp
     src/platform/sockets.cpp
     src/platform/http_client.cpp
@@ -160,7 +161,7 @@ if(RAVEN_LLVM_JIT)
 endif()
 
 find_package(OpenSSL REQUIRED)
-target_link_libraries(raven_core PUBLIC OpenSSL::Crypto)
+target_link_libraries(raven_core PUBLIC OpenSSL::Crypto ${CMAKE_DL_LIBS})
 # The optional C++ backend must use the compiler and crypto library that
 # produced this runtime, including Homebrew/vcpkg's non-standard locations.
 target_compile_definitions(raven_core PRIVATE
@@ -225,6 +226,10 @@ if(RAVEN_BUILD_TESTS)
             -DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}
             -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_build_test
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/build_paths.cmake)
+
+    add_executable(graphics_tests tests/graphics/graphics_tests.cpp)
+    target_link_libraries(graphics_tests PRIVATE raven_core GTest::gtest_main)
+    gtest_discover_tests(graphics_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
     add_executable(lexer_tests tests/lexer_tests.cpp)
     target_link_libraries(lexer_tests PRIVATE raven_core GTest::gtest_main)

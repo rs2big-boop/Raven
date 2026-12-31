@@ -118,6 +118,10 @@ Standard Go-style root scripts are provided for fast development:
 
 ---
 
+## Graphics and games
+
+Raven has an early [2D graphics foundation](docs/graphics.md) with headless drawing, SDL2 window presentation, input, and runnable game/UI examples.
+
 ## Quickstart
 
 ### 1. Compile to a Standalone Executable (No Host Compiler)
