@@ -13,3 +13,5 @@ permissions:
 jobs:
   packages:
     uses: ./.github/workflows/package-build.yml
+    with:
+      include_editor: true

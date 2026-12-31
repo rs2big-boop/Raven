@@ -159,7 +159,10 @@ def main():
 
         install_prefix = temp / "installed Raven"
         installer_env = dict(env, RAVEN_INSTALL_PREFIX=str(install_prefix),
-                             RAVEN_NO_PATH_UPDATE="1", RAVEN_NO_EDITOR="1")
+                             RAVEN_NO_PATH_UPDATE="1",
+                             RAVEN_NO_EDITOR="0" if args.include_editor else "1")
+        if args.include_editor:
+            (home / ".vscode" / "extensions").mkdir(parents=True)
         if os_name == "windows":
             powershell = shutil.which("pwsh") or str(Path(env["SystemRoot"]) / "System32" /
                                                       "WindowsPowerShell" / "v1.0" / "powershell.exe")
@@ -168,6 +171,14 @@ def main():
         else:
             run(["/bin/bash", extracted / name / "install.sh"], cwd=work, env=installer_env)
         smoke(install_prefix / "bin", work, env, version)
+        if args.include_editor:
+            installed_editor = home / ".vscode" / "extensions" / "raven-lang"
+            for relative in ("package.json", "language-configuration.json", "out/extension.js"):
+                actual = installed_editor / relative
+                expected = extracted / name / "editors" / "vscode" / relative
+                if not actual.is_file() or sha256(actual) != sha256(expected):
+                    raise RuntimeError(f"Packaged editor extension was not installed correctly: {relative}")
+            print("Packaged VS Code extension files installed in isolated editor home (activation not tested).")
         # No archive is accepted for a different version or if the program needs
         # build-tree paths. The platform's OS/CRT dependencies still apply.
         checksum = archive.with_name(archive.name + ".sha256")
