@@ -25,6 +25,11 @@ std::string opcode_name(OpCode op) {
         case OpCode::Negate:        return "NEGATE";
         case OpCode::Print:         return "PRINT";
         case OpCode::Println:       return "PRINTLN";
+        case OpCode::Dup:           return "DUP";
+        case OpCode::Swap:          return "SWAP";
+        case OpCode::IterationSnapshot: return "ITERATION_SNAPSHOT";
+        case OpCode::MakeMoved:     return "MAKE_MOVED";
+        case OpCode::AssertDeclaredType: return "ASSERT_DECLARED_TYPE";
         case OpCode::Pop:           return "POP";
         case OpCode::DefineGlobal:  return "DEFINE_GLOBAL";
         case OpCode::GetGlobal:     return "GET_GLOBAL";

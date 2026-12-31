@@ -28,7 +28,7 @@ public:
         while (offset < code.size()) {
             boundaries[offset] = true;
             uint8_t raw_op = code[offset];
-            if (raw_op > static_cast<uint8_t>(OpCode::BuildMapLong)) {
+            if (raw_op > static_cast<uint8_t>(OpCode::AssertDeclaredType)) {
                 return {false, "Invalid opcode byte " + std::to_string(static_cast<int>(raw_op)) + " at offset " + std::to_string(offset)};
             }
 

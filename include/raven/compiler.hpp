@@ -64,6 +64,8 @@ private:
         int start_ip;
         int scope_depth;
         std::vector<int> break_jumps;
+        bool forward_continue = false;
+        std::vector<int> continue_jumps;
     };
 
     void emit_byte(uint8_t byte, int line = 0);

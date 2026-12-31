@@ -21,6 +21,8 @@
 #include "raven/interpreter.hpp"
 #include "raven/platform/env.hpp"
 #include "raven/platform/filesystem.hpp"
+#include "raven/runtime/iteration.hpp"
+#include "raven/runtime/declared_type.hpp"
 
 namespace raven::native::rt {
 
@@ -348,20 +350,14 @@ inline Value property_set(Value& obj, const std::string& prop, const Value& val)
 }
 
 inline std::vector<Value> for_in_iterable(const Value& obj) {
-    std::vector<Value> items;
-    if (obj.is_array()) {
-        const auto& arr = *obj.as_array();
-        items.insert(items.end(), arr.begin(), arr.end());
-    } else if (obj.is_map()) {
-        for (const auto& [k, _] : *obj.as_map()) {
-            items.push_back(Value(k));
-        }
-    } else if (obj.is_string()) {
-        for (char c : obj.as_string()) {
-            items.push_back(Value(std::string(1, c)));
-        }
+    return iteration_snapshot(obj);
+}
+
+inline void assert_declared_type(const Value& value, const std::string& type, const std::string& name) {
+    if (!declared_type_accepts(type, value)) {
+        throw std::runtime_error("Type error: variable '" + name + "' of declared type " +
+            type + " cannot be assigned value of type " + value.type_name());
     }
-    return items;
 }
 
 inline Value destructure_array_elem(const Value& obj, size_t index) {

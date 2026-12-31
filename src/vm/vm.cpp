@@ -6,6 +6,8 @@
 #endif
 #include "raven/interpreter.hpp"
 #include "raven/runtime/safepoint_manager.hpp"
+#include "raven/runtime/iteration.hpp"
+#include "raven/runtime/declared_type.hpp"
 #include "raven/runtime/memory/cycle_collector.hpp"
 
 namespace raven {
@@ -309,6 +311,8 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
     // Fuse load + short constant or local + numeric operation without rewriting bytecode.
     // Only consume the next instructions after all guards have succeeded.
     auto load = [&](const Value& value) {
+        if (value.is_moved()) throw std::runtime_error("Use of moved value: variable '" +
+            value.as_moved().var_name + "' has been moved and can no longer be used.");
         const auto& code = chunk.code;
         const Value* rhs = nullptr;
         if (ip < code.size() && code.size() - ip >= 3 && value.is_number()) {
@@ -413,6 +417,26 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         return true;
     };
 
+    auto duplicate = [&]() { Value value = stack_at(0); push(std::move(value)); };
+    auto swap_top = [&]() {
+        if (stack_.size() < 2) throw std::runtime_error("stack underflow in swap");
+        std::iter_swap(stack_.end() - 1, stack_.end() - 2);
+    };
+    auto snapshot = [&]() {
+        auto items = iteration_snapshot(pop());
+        push(Value(std::make_shared<std::vector<Value>>(std::move(items))));
+    };
+    auto make_moved = [&]() { push(Value::make_moved(pop().as_string())); };
+    auto assert_declared_type = [&]() {
+        const auto name = pop().as_string();
+        const auto type = pop().as_string();
+        const auto& value = stack_at(0);
+        if (!declared_type_accepts(type, value)) {
+            throw std::runtime_error("Type error: variable '" + name + "' of declared type " +
+                type + " cannot be assigned value of type " + value.type_name());
+        }
+    };
+
     // ─── Computed Goto (Direct Threaded Code) ───────────────────────────
     // On GCC/Clang, replace the switch dispatch with a jump table of label
     // addresses.  Each opcode handler ends with DISPATCH() which reads the
@@ -423,7 +447,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
     // Benchmark: ~20-35 % faster opcode dispatch on hot loops vs switch.
     // ────────────────────────────────────────────────────────────────────
 
-#if defined(__GNUC__) || defined(__clang__)
+#if !defined(RAVEN_FORCE_SWITCH_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
     // --- Direct Threaded Code (GCC / Clang) ---
@@ -482,6 +506,11 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         &&op_CheckTypeLong,  // 51
         &&op_BuildArrayLong, // 52
         &&op_BuildMapLong,   // 53
+        &&op_Dup,           // 54
+        &&op_Swap,          // 55
+        &&op_IterationSnapshot, // 56
+        &&op_MakeMoved,      // 57
+        &&op_AssertDeclaredType, // 58
     };
 
 #define DISPATCH()                                      \
@@ -584,6 +613,11 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
     }
 
     op_Pop: discard(); DISPATCH();
+    op_Dup: duplicate(); DISPATCH();
+    op_Swap: swap_top(); DISPATCH();
+    op_IterationSnapshot: snapshot(); DISPATCH();
+    op_MakeMoved: make_moved(); DISPATCH();
+    op_AssertDeclaredType: assert_declared_type(); DISPATCH();
 
     op_DefineGlobal: {
         {
@@ -1060,9 +1094,12 @@ vm_exit_ok:;
                 out_.flush();
                 break;
             }
-            case OpCode::Pop:
-                discard();
-                break;
+            case OpCode::Pop: discard(); break;
+            case OpCode::Dup: duplicate(); break;
+            case OpCode::Swap: swap_top(); break;
+            case OpCode::IterationSnapshot: snapshot(); break;
+            case OpCode::MakeMoved: make_moved(); break;
+            case OpCode::AssertDeclaredType: assert_declared_type(); break;
             case OpCode::DefineGlobal: {
                 const auto& name = read_constant().as_string();
                 globals_[name] = pop();
@@ -1373,7 +1410,7 @@ vm_exit_ok:;
         out_ << "Runtime error: " << e.what() << "\n";
         return InterpretResult::RuntimeError;
     }
-#endif // __GNUC__
+#endif // threaded vs switch dispatch
 
     return InterpretResult::Ok;
 }

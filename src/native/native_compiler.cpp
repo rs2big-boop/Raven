@@ -374,7 +374,8 @@ public:
     std::string visit(const PipelineExpr& expr) override {
         std::string l = emit(*expr.left);
         std::string r = emit(*expr.right);
-        return "rvn_rt::call(" + r + ", {" + l + "})";
+        return "([&]() -> Value { Value _pipe_left = " + l +
+               "; Value _pipe_right = " + r + "; return rvn_rt::call(_pipe_right, {_pipe_left}); })()";
     }
 
     std::string visit(const MatchExpr& expr) override {
@@ -417,23 +418,36 @@ public:
     }
 
     void visit(const PrintStmt& stmt) override {
-        indent();
-        out_ << "rvn_rt::print(std::vector<Value>{";
-        if (!stmt.expressions.empty()) {
-            for (size_t i = 0; i < stmt.expressions.size(); ++i) {
-                if (i > 0) out_ << ", ";
-                out_ << expr_emitter_.emit(*stmt.expressions[i]);
-            }
-        } else if (stmt.expression) {
-            out_ << expr_emitter_.emit(*stmt.expression);
+        // A later argument may perform I/O itself; print each previous value
+        // and the separating space before evaluating the next argument.
+        if (stmt.expressions.empty()) {
+            indent();
+            out_ << "rvn_rt::print(std::vector<Value>{";
+            if (stmt.expression) out_ << expr_emitter_.emit(*stmt.expression);
+            out_ << "}, " << (stmt.newline ? "true" : "false") << ");\n";
+            return;
         }
-        out_ << "}, " << (stmt.newline ? "true" : "false") << ");\n";
+        for (size_t i = 0; i < stmt.expressions.size(); ++i) {
+            if (i > 0) {
+                indent();
+                out_ << "rvn_rt::print(std::vector<Value>{Value(\" \")}, false);\n";
+            }
+            indent();
+            out_ << "rvn_rt::print(std::vector<Value>{" << expr_emitter_.emit(*stmt.expressions[i])
+                 << "}, " << (stmt.newline && i + 1 == stmt.expressions.size() ? "true" : "false") << ");\n";
+        }
     }
 
     void visit(const VarDeclStmt& stmt) override {
         indent();
         std::string init = stmt.initializer ? expr_emitter_.emit(*stmt.initializer) : "Value()";
         out_ << "Value " << var_ident(stmt.name.lexeme) << " = " << init << ";\n";
+        if (!stmt.type_annotation.empty()) {
+            indent();
+            out_ << "rvn_rt::assert_declared_type(" << var_ident(stmt.name.lexeme)
+                 << ", " << escape_cpp_string(stmt.type_annotation) << ", "
+                 << escape_cpp_string(stmt.name.lexeme) << ");\n";
+        }
     }
 
     void visit(const BlockStmt& stmt) override {
@@ -477,7 +491,7 @@ public:
 
     void visit(const ForInStmt& stmt) override {
         indent();
-        out_ << "for (const auto& " << var_ident(stmt.variable.lexeme)
+        out_ << "for (auto " << var_ident(stmt.variable.lexeme)
              << " : rvn_rt::for_in_iterable(" << expr_emitter_.emit(*stmt.iterable) << ")) {\n";
         {
             NativeStmtEmitter inner(out_, known_functions_, indent_level_ + 1);

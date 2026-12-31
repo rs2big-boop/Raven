@@ -41,6 +41,8 @@
 #include "raven/platform/filesystem.hpp"
 #include "raven/platform/env.hpp"
 #include "raven/runtime/resource_handle.hpp"
+#include "raven/runtime/iteration.hpp"
+#include "raven/runtime/declared_type.hpp"
 #include "raven/runtime/safepoint_manager.hpp"
 #include "raven/platform/system_info.hpp"
 
@@ -2963,21 +2965,10 @@ void Interpreter::visit(const VarDeclStmt& stmt) {
     if (stmt.initializer != nullptr) {
         value = evaluate(*stmt.initializer);
     }
-    if (!stmt.type_annotation.empty() && !value.is_nil()) {
-        const std::string& expected = stmt.type_annotation;
-        bool type_match = true;
-        if (expected == "Number" && !value.is_number()) type_match = false;
-        else if (expected == "String" && !value.is_string()) type_match = false;
-        else if (expected == "Bool" && !value.is_bool()) type_match = false;
-        else if (expected == "Array" && !value.is_array()) type_match = false;
-        else if (expected == "Map" && !value.is_map()) type_match = false;
-        else if (expected == "Function" && !value.is_callable()) type_match = false;
-
-        if (!type_match) {
-            throw RuntimeError(stmt.name, "Type error: variable '" + stmt.name.lexeme +
-                                          "' of declared type " + expected +
-                                          " cannot be assigned value of type " + value.type_name());
-        }
+    if (!declared_type_accepts(stmt.type_annotation, value)) {
+        throw RuntimeError(stmt.name, "Type error: variable '" + stmt.name.lexeme +
+                                     "' of declared type " + stmt.type_annotation +
+                                     " cannot be assigned value of type " + value.type_name());
     }
     environment_->define(stmt.name.lexeme, value);
 }
@@ -3009,37 +3000,21 @@ void Interpreter::visit(const WhileStmt& stmt) {
 
 void Interpreter::visit(const ForInStmt& stmt) {
     Value iterable = evaluate(*stmt.iterable);
-
-    if (iterable.is_array()) {
-        const auto& arr = *iterable.as_array();
-        for (const auto& item : arr) {
-            SafepointManager::instance().poll_safepoint();
-            auto loop_env = std::make_shared<Environment>(environment_);
-            loop_env->define(stmt.variable.lexeme, item);
-            try {
-                execute_block({stmt.body}, loop_env);
-            } catch (const BreakException&) {
-                break;
-            } catch (const ContinueException&) {
-                continue;
-            }
-        }
-    } else if (iterable.is_map()) {
-        const auto& m = *iterable.as_map();
-        for (const auto& [k, v] : m) {
-            SafepointManager::instance().poll_safepoint();
-            auto loop_env = std::make_shared<Environment>(environment_);
-            loop_env->define(stmt.variable.lexeme, Value(k));
-            try {
-                execute_block({stmt.body}, loop_env);
-            } catch (const BreakException&) {
-                break;
-            } catch (const ContinueException&) {
-                continue;
-            }
-        }
-    } else {
+    if (!iterable.is_array() && !iterable.is_map()) {
         throw RuntimeError(stmt.variable, "Can only iterate over arrays or maps.");
+    }
+    const auto items = iteration_snapshot(iterable);
+    for (const auto& item : items) {
+        SafepointManager::instance().poll_safepoint();
+        auto loop_env = std::make_shared<Environment>(environment_);
+        loop_env->define(stmt.variable.lexeme, item);
+        try {
+            execute_block({stmt.body}, loop_env);
+        } catch (const BreakException&) {
+            break;
+        } catch (const ContinueException&) {
+            continue;
+        }
     }
 }
 

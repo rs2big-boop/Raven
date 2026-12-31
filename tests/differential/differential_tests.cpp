@@ -9,6 +9,8 @@
 #include <thread>
 
 #include "raven/compiler.hpp"
+#include "raven/bytecode_serializer.hpp"
+#include "raven/bytecode_verifier.hpp"
 #include "raven/concurrency/spawn_registry.hpp"
 #include "raven/interpreter.hpp"
 #include "raven/lexer.hpp"
@@ -24,6 +26,7 @@ std::string run_with_interpreter(const std::string& source) {
     auto tokens = lexer.tokenize();
     Parser parser(tokens);
     auto stmts = parser.parse();
+    EXPECT_FALSE(parser.has_error());
 
     std::ostringstream out;
     Interpreter interp(out);
@@ -36,10 +39,16 @@ std::string run_with_vm(const std::string& source) {
     auto tokens = lexer.tokenize();
     Parser parser(tokens);
     auto stmts = parser.parse();
-
+    if (parser.has_error()) {
+        ADD_FAILURE() << "Parser rejected test source: " << source;
+        return {};
+    }
     Chunk chunk;
     Compiler compiler(chunk);
-    compiler.compile(stmts);
+    if (!compiler.compile(stmts)) {
+        ADD_FAILURE() << compiler.error_message() << "\n" << source;
+        return {};
+    }
 
     std::ostringstream out;
     VM vm(out);
@@ -685,4 +694,131 @@ TEST(DifferentialTest, LoopLocalBoundAndMultipleWrites) {
         }
         print(process(6000));
     )");
+}
+
+TEST(DifferentialTest, MatchExpressionsBalanceStackAndRoundTrip) {
+    const std::string source = R"(
+        fn add(a, b) { return a + b; }
+        let x = 1 + match (2) { 1 => 20, 2 => 40, _ => 0 };
+        println(x);
+        { let y = match (3) { 3 => 7, _ => 0 }; let z = 8; println(y, z); }
+        println(add(5, match (1) { 1 => match (2) { 2 => 6 }, _ => 0 }));
+        println(match (9) { 1 => 0 });
+        let count = 0;
+        fn tick() { count = count + 1; return count; }
+        println(match (tick()) { 1 => 11, tick() => 22, _ => 0 });
+        println(count);
+    )";
+    const std::string expected = "41\n7 8\n11\nnil\n11\n1\n";
+    EXPECT_EQ(run_with_interpreter(source), expected);
+    EXPECT_EQ(run_with_vm(source), expected);
+    Lexer lexer(source);
+    Parser parser(lexer.tokenize());
+    auto statements = parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    Chunk chunk;
+    Compiler compiler(chunk);
+    ASSERT_TRUE(compiler.compile(statements)) << compiler.error_message();
+    ASSERT_TRUE(BytecodeVerifier::verify(chunk).is_valid);
+    std::stringstream bytes(std::ios::in | std::ios::out | std::ios::binary);
+    ASSERT_TRUE(BytecodeSerializer::serialize(chunk, bytes));
+    Chunk loaded;
+    ASSERT_TRUE(BytecodeSerializer::deserialize(bytes, loaded));
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(loaded), InterpretResult::Ok);
+    EXPECT_EQ(out.str(), expected);
+}
+
+TEST(DifferentialTest, ForContinueBreakAndSnapshot) {
+    const std::string source = R"(
+        let total = 0;
+        let repeated = 0;
+        let items = [1, 2, 3];
+        for (let item in items) {
+            if (item == 2) {
+                repeated = repeated + 1;
+                if (repeated > 1) { break; }
+                continue;
+            }
+            total = total + item;
+            push(items, 9);
+        }
+        println(total, repeated, len(items));
+        let m = {"z": 1, "a": 2};
+        for (let key in m) { println(key); m["new"] = 3; }
+        let outer = 0;
+        for (let x in [1, 2]) {
+            for (let y in [3, 4]) { if (y == 3) { continue; } outer = outer + x + y; }
+        }
+        println(outer);
+    )";
+    const std::string expected = "4 1 5\na\nz\n11\n";
+    EXPECT_EQ(run_with_interpreter(source), expected);
+    EXPECT_EQ(run_with_vm(source), expected);
+    EXPECT_NE(run_with_vm("for (let x in 123) { println(x); }").find("Can only iterate"), std::string::npos);
+}
+
+TEST(DifferentialTest, PipelineAndPrintEvaluateInOrder) {
+    const std::string source = R"(
+        fn left() { print("L"); return 5; }
+        fn twice(x) { return x * 2; }
+        fn right() { print("R"); return twice; }
+        println(left() |> right());
+        println();
+        print(1, 2, 3);
+        println();
+    )";
+    const std::string expected = "LR10\n\n1 2 3\n";
+    EXPECT_EQ(run_with_interpreter(source), expected);
+    EXPECT_EQ(run_with_vm(source), expected);
+}
+
+TEST(DifferentialTest, CorvusMoveInvalidatesAndReassignmentRevives) {
+    assert_differential_match(R"(
+        let x = [1, 2]; let y = move x; println(y); x = 9; println(x);
+        fn f() { let a = "ok"; let b = move a; a = "new"; println(b, a); }
+        f();
+    )");
+    EXPECT_NE(run_with_vm("let x = 1; let y = move x; println(x);").find("Use of moved value"), std::string::npos);
+    EXPECT_NE(run_with_vm("fn f() { let x = 1; let y = move x; let z = move x; } f();").find("Use of moved value"), std::string::npos);
+}
+
+TEST(DifferentialTest, CompilerRejectsUnsupportedSemanticsInsteadOfMiscompiling) {
+    for (const std::string source : {
+        "using x = nil { println(x); }",
+        "fn outer(x) { return fn(y) { return x + y; }; }",
+        "fn outer() { fn inner() { return 1; } return inner(); }",
+        "let x = 1; let y = await x;"
+    }) {
+        Lexer lexer(source);
+        Parser parser(lexer.tokenize());
+        auto statements = parser.parse();
+        ASSERT_FALSE(parser.has_error()) << source;
+        Chunk chunk;
+        Compiler compiler(chunk);
+        EXPECT_FALSE(compiler.compile(statements)) << source;
+        EXPECT_TRUE(chunk.code.empty());
+        EXPECT_NE(compiler.error_message().find("interpreter"), std::string::npos);
+    }
+}
+
+TEST(DifferentialTest, CorvusDeclaredTypesMatchInterpreter) {
+    const std::string source = R"(
+        let n: Number = 3;
+        let s: String = "x";
+        let b: Bool = true;
+        let arr: Array = [1, 2];
+        let m: Map = {"a": 1};
+        let optional: String = nil;
+        fn f() { let inner: Number = 2; return inner; }
+        let callable: Function = f;
+        println(n, s, b, len(arr), len(m), optional, callable());
+    )";
+    const std::string expected = "3 x true 2 1 nil 2\n";
+    EXPECT_EQ(run_with_interpreter(source), expected);
+    EXPECT_EQ(run_with_vm(source), expected);
+    const std::string bad = "let wrong: Number = \"not a number\";";
+    EXPECT_THROW(run_with_interpreter(bad), RuntimeError);
+    EXPECT_NE(run_with_vm(bad).find("Type error: variable 'wrong' of declared type Number"), std::string::npos);
 }

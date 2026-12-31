@@ -235,6 +235,8 @@ for (let i in range(0, 10)) {
 }
 ```
 
+The iterable expression is evaluated once. The loop snapshots array elements (in array order) or map keys (in byte-lexicographic order) before executing the body. Mutating the original collection in the body does not change the number or order of iterations; mutations to referenced objects remain visible. Other iterable types are runtime errors.
+
 ### Break & Continue
 
 ```raven
@@ -287,6 +289,8 @@ let doubled = map([1, 2, 3], fn(x) { return x * 2; });  // [2, 4, 6]
 ---
 
 ## Pattern Matching
+
+The target is evaluated once and patterns are evaluated in source order until the first match. Only the selected arm's body is evaluated; if no arm matches, the expression returns `nil`. This also applies to matches nested inside other expressions.
 
 ```raven
 let desc = match (val) {
