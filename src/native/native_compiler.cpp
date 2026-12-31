@@ -312,24 +312,26 @@ public:
     }
 
     std::string visit(const IndexExpr& expr) override {
-        std::string obj_str = emit(*expr.object);
+        std::string code = "([&]() -> Value { Value _access_obj = " + emit(*expr.object) + "; ";
+        if (expr.is_optional) code += "if (_access_obj.is_nil()) return Value(); ";
         if (expr.is_slice) {
-            std::string s_val = expr.slice_start ? emit(*expr.slice_start) : "Value(0.0)";
-            std::string e_val = expr.slice_end ? emit(*expr.slice_end) : "Value(0.0)";
+            std::string s_val = expr.slice_start ? emit(*expr.slice_start) : "Value()";
+            std::string e_val = expr.slice_end ? emit(*expr.slice_end) : "Value()";
             std::string has_s = expr.slice_start ? "true" : "false";
             std::string has_e = expr.slice_end ? "true" : "false";
-            return "rvn_rt::slice(" + obj_str + ", " + s_val + ", " + e_val + ", " + has_s + ", " + has_e + ")";
+            return code + "Value _access_start = " + s_val + "; Value _access_end = " + e_val +
+                "; return rvn_rt::slice(_access_obj, _access_start, _access_end, " + has_s + ", " + has_e + "); })()";
         }
         std::string idx_str = expr.index ? emit(*expr.index) : "Value()";
         std::string opt_str = expr.is_optional ? "true" : "false";
-        return "rvn_rt::index_get(" + obj_str + ", " + idx_str + ", " + opt_str + ")";
+        return code + "Value _access_idx = " + idx_str +
+            "; return rvn_rt::index_get(_access_obj, _access_idx, " + opt_str + "); })()";
     }
 
     std::string visit(const IndexAssignExpr& expr) override {
-        std::string obj_str = emit(*expr.object);
-        std::string idx_str = emit(*expr.index);
-        std::string val_str = emit(*expr.value);
-        return "rvn_rt::index_set(" + obj_str + ", " + idx_str + ", " + val_str + ")";
+        return "([&]() -> Value { Value _access_obj = " + emit(*expr.object) +
+            "; Value _access_idx = " + emit(*expr.index) + "; Value _access_val = " +
+            emit(*expr.value) + "; return rvn_rt::index_set(_access_obj, _access_idx, _access_val); })()";
     }
 
     std::string visit(const PropertyExpr& expr) override {
@@ -340,10 +342,9 @@ public:
     }
 
     std::string visit(const PropertyAssignExpr& expr) override {
-        std::string obj_str = emit(*expr.object);
-        std::string prop = escape_cpp_string(expr.name.lexeme);
-        std::string val_str = emit(*expr.value);
-        return "rvn_rt::property_set(" + obj_str + ", " + prop + ", " + val_str + ")";
+        return "([&]() -> Value { Value _access_obj = " + emit(*expr.object) +
+            "; Value _access_val = " + emit(*expr.value) + "; return rvn_rt::property_set(_access_obj, " +
+            escape_cpp_string(expr.name.lexeme) + ", _access_val); })()";
     }
 
     std::string visit(const LambdaExpr& expr) override {

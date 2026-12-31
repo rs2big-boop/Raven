@@ -211,3 +211,23 @@ TEST(NativeCompilerTest, IterationPipelineAndDeclaredTypeParity) {
     assert_native_match(source);
     EXPECT_EQ(run_with_native_compiler("let x: Number = \"bad\";"), "ERROR: process exited with code 70");
 }
+
+TEST(NativeCompilerTest, CollectionAccessBoundsAndOptionalParity) {
+    const std::string source = R"(
+        let arr = [10, 20, 30];
+        println(arr[0:9999999999999999999999]);
+        println(arr[-9999999999999999999999:2]);
+        let n = nil;
+        fn side() { print("unexpected"); return 0; }
+        println(n?.[side()]);
+        println(n?.[side():side()]);
+        let m = {"name": "Raven"};
+        m.name = "Corvus"; arr[-1] = 40;
+        println(m.name, arr);
+    )";
+    assert_native_match(source);
+    EXPECT_EQ(run_with_native_compiler("println([1,2][9999999999999999999999]);"),
+              "ERROR: process exited with code 70");
+    EXPECT_EQ(run_with_native_compiler("println([1,2][nil:]);"),
+              "ERROR: process exited with code 70");
+}

@@ -106,7 +106,12 @@ enum class OpCode : uint8_t {
     Swap,
     IterationSnapshot,
     MakeMoved,
-    AssertDeclaredType
+    AssertDeclaredType,
+    IndexGetOptional,
+    PropertyGet,
+    PropertyGetOptional,
+    PropertySet,
+    SliceChecked
 };
 
 class Chunk {
@@ -337,6 +342,16 @@ public:
             case OpCode::IndexGet:
                 os << "OP_INDEX_GET\n";
                 return offset + 1;
+            case OpCode::IndexGetOptional:
+                os << "OP_INDEX_GET_OPTIONAL\n"; return offset + 1;
+            case OpCode::PropertyGet:
+                os << "OP_PROPERTY_GET\n"; return offset + 1;
+            case OpCode::PropertyGetOptional:
+                os << "OP_PROPERTY_GET_OPTIONAL\n"; return offset + 1;
+            case OpCode::PropertySet:
+                os << "OP_PROPERTY_SET\n"; return offset + 1;
+            case OpCode::SliceChecked:
+                os << "OP_SLICE_CHECKED " << static_cast<int>(code[offset + 1]) << "\n"; return offset + 2;
             case OpCode::IndexSet:
                 os << "OP_INDEX_SET\n";
                 return offset + 1;

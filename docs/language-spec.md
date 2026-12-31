@@ -222,6 +222,10 @@ while (i < 5) {
 }
 ```
 
+### Indexing and slicing
+
+Array and string indices must be finite numbers. Fractional indices truncate toward zero; negative indices count backward from the end. Out-of-range reads and writes are runtime errors. Slice endpoints are clamped to the collection bounds; omitted endpoints use the start/end of the collection, whereas an explicit `nil` is invalid. Map lookup of a missing key returns `nil`. Optional access `obj?.[index]` and `obj?.[start:end]` does not evaluate the index or endpoints when the receiver is `nil`.
+
 ### For-In
 
 ```raven

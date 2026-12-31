@@ -45,6 +45,11 @@ std::string opcode_name(OpCode op) {
         case OpCode::BuildArrayLong: return "BUILD_ARRAY_LONG";
         case OpCode::BuildMapLong: return "BUILD_MAP_LONG";
         case OpCode::IndexGet:      return "INDEX_GET";
+        case OpCode::IndexGetOptional: return "INDEX_GET_OPTIONAL";
+        case OpCode::PropertyGet: return "PROPERTY_GET";
+        case OpCode::PropertyGetOptional: return "PROPERTY_GET_OPTIONAL";
+        case OpCode::PropertySet: return "PROPERTY_SET";
+        case OpCode::SliceChecked: return "SLICE_CHECKED";
         case OpCode::IndexSet:      return "INDEX_SET";
         case OpCode::Length:        return "LENGTH";
         case OpCode::CheckType:     return "CHECK_TYPE";
@@ -67,6 +72,7 @@ int opcode_operand_count(OpCode op) {
         case OpCode::BuildMap:
         case OpCode::CheckType:
         case OpCode::Call:
+        case OpCode::SliceChecked:
             return 1;
 
         case OpCode::ConstantLong:

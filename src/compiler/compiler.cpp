@@ -412,18 +412,26 @@ void Compiler::visit(const MapExpr& expr) {
 }
 
 void Compiler::visit(const IndexExpr& expr) {
+    expr.object->accept(*this);
+    int skip = -1;
+    if (expr.is_optional) {
+        // A nil receiver must not evaluate the index or slice expressions.
+        const int non_nil = emit_jump(OpCode::JumpIfNotNil);
+        skip = emit_jump(OpCode::Jump);
+        patch_jump(non_nil);
+    }
     if (expr.is_slice) {
-        expr.object->accept(*this);
         if (expr.slice_start) expr.slice_start->accept(*this);
         else emit_op(OpCode::Nil);
         if (expr.slice_end) expr.slice_end->accept(*this);
         else emit_op(OpCode::Nil);
-        emit_op(OpCode::Slice);
-        return;
+        emit_op(OpCode::SliceChecked);
+        emit_byte((expr.slice_start ? 1 : 0) | (expr.slice_end ? 2 : 0));
+    } else {
+        expr.index->accept(*this);
+        emit_op(expr.is_optional ? OpCode::IndexGetOptional : OpCode::IndexGet);
     }
-    expr.object->accept(*this);
-    expr.index->accept(*this);
-    emit_op(OpCode::IndexGet);
+    if (skip >= 0) patch_jump(skip);
 }
 
 void Compiler::visit(const IndexAssignExpr& expr) {
@@ -436,14 +444,14 @@ void Compiler::visit(const IndexAssignExpr& expr) {
 void Compiler::visit(const PropertyExpr& expr) {
     expr.object->accept(*this);
     emit_constant(Value(expr.name.lexeme));
-    emit_op(OpCode::IndexGet);
+    emit_op(expr.is_optional ? OpCode::PropertyGetOptional : OpCode::PropertyGet);
 }
 
 void Compiler::visit(const PropertyAssignExpr& expr) {
     expr.object->accept(*this);
     emit_constant(Value(expr.name.lexeme));
     expr.value->accept(*this);
-    emit_op(OpCode::IndexSet);
+    emit_op(OpCode::PropertySet);
 }
 
 void Compiler::visit(const LambdaExpr& expr) {

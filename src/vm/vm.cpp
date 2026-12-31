@@ -8,6 +8,7 @@
 #include "raven/runtime/safepoint_manager.hpp"
 #include "raven/runtime/iteration.hpp"
 #include "raven/runtime/declared_type.hpp"
+#include "raven/runtime/collection_access.hpp"
 #include "raven/runtime/memory/cycle_collector.hpp"
 
 namespace raven {
@@ -263,25 +264,32 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         stack_.pop_back();
     };
 
-    auto index_get = [](const Value& obj, const Value& idx) -> Value {
-        if (obj.is_map()) {
-            const auto& map = *obj.as_map();
-            auto it = idx.is_string() ? map.find(idx.as_string()) : map.find(idx.to_string());
-            return it == map.end() ? Value() : bind_if_method(obj, it->second);
-        }
-        if (obj.is_array()) {
-            const auto& items = *obj.as_array();
-            int i = static_cast<int>(idx.as_number());
-            if (i < 0) i += static_cast<int>(items.size());
-            if (i >= 0 && static_cast<size_t>(i) < items.size()) return items[i];
-        } else if (obj.is_string()) {
-            const auto& text = obj.as_string();
-            int i = static_cast<int>(idx.as_number());
-            if (i < 0) i += static_cast<int>(text.size());
-            if (i >= 0 && static_cast<size_t>(i) < text.size())
-                return Value(std::string(1, text[i]));
-        }
-        return Value();
+    auto index_get = [](const Value& obj, const Value& idx) {
+        return collection_index_get(obj, idx);
+    };
+    auto index_get_optional = [](const Value& obj, const Value& idx) {
+        return collection_index_get(obj, idx, true);
+    };
+    auto property_get = [](const Value& obj, const Value& key) {
+        return collection_property_get(obj, key);
+    };
+    auto property_get_optional = [](const Value& obj, const Value& key) {
+        return collection_property_get(obj, key, true);
+    };
+    auto index_set = [&](bool property_only) {
+        Value val = pop();
+        Value idx = pop();
+        Value obj = pop();
+        push(collection_index_set(obj, idx, val, property_only));
+    };
+    auto slice = [&](int flags) {
+        Value end = pop();
+        Value start = pop();
+        Value obj = pop();
+        // Historical Slice has no presence bits; nil represented omitted bounds.
+        const bool has_start = flags < 0 ? !start.is_nil() : (flags & 1) != 0;
+        const bool has_end = flags < 0 ? !end.is_nil() : (flags & 2) != 0;
+        push(collection_slice(obj, start, end, has_start, has_end));
     };
 
     auto add = [](const Value& a, const Value& b) -> Value {
@@ -511,6 +519,11 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         &&op_IterationSnapshot, // 56
         &&op_MakeMoved,      // 57
         &&op_AssertDeclaredType, // 58
+        &&op_IndexGetOptional, // 59
+        &&op_PropertyGet, // 60
+        &&op_PropertyGetOptional, // 61
+        &&op_PropertySet, // 62
+        &&op_SliceChecked, // 63
     };
 
 #define DISPATCH()                                      \
@@ -728,30 +741,11 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         binary(index_get);
         DISPATCH();
 
-    op_IndexSet: {
-        {
-        
-                        Value val = pop();
-                        Value idx = pop();
-                        Value obj = pop();
-                        if (obj.is_array()) {
-                            int i = static_cast<int>(idx.as_number());
-                            auto& arr = *obj.as_array();
-                            if (i < 0) i += static_cast<int>(arr.size());
-                            if (i >= 0 && i < static_cast<int>(arr.size())) {
-                                arr[i] = val;
-                            }
-                            push(val);
-                        } else if (obj.is_map()) {
-                            auto& map = *obj.as_map();
-                            map[idx.to_string()] = val;
-                            push(val);
-                        } else {
-                            push(val);
-                        }
-        }
-        DISPATCH();
-    }
+    op_IndexGetOptional: binary(index_get_optional); DISPATCH();
+    op_PropertyGet: binary(property_get); DISPATCH();
+    op_PropertyGetOptional: binary(property_get_optional); DISPATCH();
+    op_IndexSet: index_set(false); DISPATCH();
+    op_PropertySet: index_set(true); DISPATCH();
 
     op_Length: {
         {
@@ -907,41 +901,8 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         DISPATCH();
     }
 
-    op_Slice: {
-        {
-        
-                        Value end_val = pop();
-                        Value start_val = pop();
-                        Value obj = pop();
-        
-                        if (obj.is_array()) {
-                            auto& arr = *obj.as_array();
-                            int sz = static_cast<int>(arr.size());
-                            int start = start_val.is_nil() ? 0 : static_cast<int>(start_val.as_number());
-                            int end = end_val.is_nil() ? sz : static_cast<int>(end_val.as_number());
-                            if (start < 0) start = std::max(0, sz + start);
-                            if (end < 0) end = std::max(0, sz + end);
-                            start = std::max(0, std::min(start, sz));
-                            end = std::max(start, std::min(end, sz));
-                            auto result = std::make_shared<std::vector<Value>>(
-                                arr.begin() + start, arr.begin() + end);
-                            push(Value(result));
-                        } else if (obj.is_string()) {
-                            const std::string& s = obj.as_string();
-                            int sz = static_cast<int>(s.size());
-                            int start = start_val.is_nil() ? 0 : static_cast<int>(start_val.as_number());
-                            int end = end_val.is_nil() ? sz : static_cast<int>(end_val.as_number());
-                            if (start < 0) start = std::max(0, sz + start);
-                            if (end < 0) end = std::max(0, sz + end);
-                            start = std::max(0, std::min(start, sz));
-                            end = std::max(start, std::min(end, sz));
-                            push(Value(s.substr(start, end - start)));
-                        } else {
-                            push(Value());
-                        }
-        }
-        DISPATCH();
-    }
+    op_Slice: slice(-1); DISPATCH();
+    op_SliceChecked: slice(read_byte()); DISPATCH();
 
     op_CheckType:
         check_type(read_byte());
@@ -1171,27 +1132,11 @@ vm_exit_ok:;
             case OpCode::IndexGet:
                 binary(index_get);
                 break;
-            case OpCode::IndexSet: {
-                Value val = pop();
-                Value idx = pop();
-                Value obj = pop();
-                if (obj.is_array()) {
-                    int i = static_cast<int>(idx.as_number());
-                    auto& arr = *obj.as_array();
-                    if (i < 0) i += static_cast<int>(arr.size());
-                    if (i >= 0 && i < static_cast<int>(arr.size())) {
-                        arr[i] = val;
-                    }
-                    push(val);
-                } else if (obj.is_map()) {
-                    auto& map = *obj.as_map();
-                    map[idx.to_string()] = val;
-                    push(val);
-                } else {
-                    push(val);
-                }
-                break;
-            }
+            case OpCode::IndexGetOptional: binary(index_get_optional); break;
+            case OpCode::PropertyGet: binary(property_get); break;
+            case OpCode::PropertyGetOptional: binary(property_get_optional); break;
+            case OpCode::IndexSet: index_set(false); break;
+            case OpCode::PropertySet: index_set(true); break;
             case OpCode::Length: {
                 Value val = pop();
                 if (val.is_array()) {
@@ -1306,38 +1251,8 @@ vm_exit_ok:;
                 }
                 break;
             }
-            case OpCode::Slice: {
-                Value end_val = pop();
-                Value start_val = pop();
-                Value obj = pop();
-
-                if (obj.is_array()) {
-                    auto& arr = *obj.as_array();
-                    int sz = static_cast<int>(arr.size());
-                    int start = start_val.is_nil() ? 0 : static_cast<int>(start_val.as_number());
-                    int end = end_val.is_nil() ? sz : static_cast<int>(end_val.as_number());
-                    if (start < 0) start = std::max(0, sz + start);
-                    if (end < 0) end = std::max(0, sz + end);
-                    start = std::max(0, std::min(start, sz));
-                    end = std::max(start, std::min(end, sz));
-                    auto result = std::make_shared<std::vector<Value>>(
-                        arr.begin() + start, arr.begin() + end);
-                    push(Value(result));
-                } else if (obj.is_string()) {
-                    const std::string& s = obj.as_string();
-                    int sz = static_cast<int>(s.size());
-                    int start = start_val.is_nil() ? 0 : static_cast<int>(start_val.as_number());
-                    int end = end_val.is_nil() ? sz : static_cast<int>(end_val.as_number());
-                    if (start < 0) start = std::max(0, sz + start);
-                    if (end < 0) end = std::max(0, sz + end);
-                    start = std::max(0, std::min(start, sz));
-                    end = std::max(start, std::min(end, sz));
-                    push(Value(s.substr(start, end - start)));
-                } else {
-                    push(Value());
-                }
-                break;
-            }
+            case OpCode::Slice: slice(-1); break;
+            case OpCode::SliceChecked: slice(read_byte()); break;
             case OpCode::CheckType:
                 check_type(read_byte());
                 break;

@@ -3,6 +3,10 @@
 #include "raven/vm/loop_jit.hpp"
 #endif
 #include <chrono>
+#include <bit>
+#include <limits>
+#include <random>
+#include "raven/runtime/collection_access.hpp"
 #include <gtest/gtest.h>
 #include <sstream>
 #include <string>
@@ -821,4 +825,85 @@ TEST(DifferentialTest, CorvusDeclaredTypesMatchInterpreter) {
     const std::string bad = "let wrong: Number = \"not a number\";";
     EXPECT_THROW(run_with_interpreter(bad), RuntimeError);
     EXPECT_NE(run_with_vm(bad).find("Type error: variable 'wrong' of declared type Number"), std::string::npos);
+}
+
+TEST(DifferentialTest, CorvusCollectionAccessEdges) {
+    const std::string source = R"(
+        let arr = [10, 20, 30];
+        println(arr[-1.9], arr[-3], arr[1.9]);
+        println(arr[0:9999999999999999999999]);
+        println(arr[-9999999999999999999999:2]);
+        println(arr[9999999999999999999999:]);
+        println("abc"[-1], "abc"[-9999999999999999999999:2]);
+        let n = nil;
+        fn side() { print("unexpected"); return 0; }
+        println(n?.[side()]);
+        println(n?.[side():side()]);
+        println(1?.name);
+        let m = {"name": "Raven"};
+        println(m.name, m.missing);
+        m.name = "Corvus"; arr[-1] = 40;
+        println(m.name, arr);
+    )";
+    const std::string expected = "30 10 20\n[10, 20, 30]\n[10, 20]\n[]\nc ab\nnil\nnil\nnil\nRaven nil\nCorvus [10, 20, 40]\n";
+    EXPECT_EQ(run_with_interpreter(source), expected);
+    EXPECT_EQ(run_with_vm(source), expected);
+
+    for (const std::string source : {
+        "println([1,2][999999999999999999999999]);",
+        "println([1,2][-999999999999999999999999]);",
+        "println([1,2][num(\"nan\")]);",
+        "println([1,2][num(\"inf\")]);",
+        "let a=[1,2]; a[99]=5; println(a);",
+        "println(1[0]);",
+        "println([1,2][nil:]);",
+        "println([1,2][:nil]);",
+        "println([1,2][num(\"inf\"):]);",
+        "println(1.name);",
+        "let x=1; x.name=2;"
+    }) {
+        EXPECT_THROW(run_with_interpreter(source), RuntimeError) << source;
+        EXPECT_NE(run_with_vm(source).find("Runtime error:"), std::string::npos) << source;
+    }
+    EXPECT_EQ(Value(9223372036854775808.0).to_string(), "9223372036854775808");
+    EXPECT_EQ(Value(-9223372036854775808.0).to_string(), "-9223372036854775808");
+}
+
+TEST(DifferentialTest, CheckedSliceOperandsRejectMalformedBytecode) {
+    Chunk bad;
+    bad.write_op(OpCode::SliceChecked, 1);
+    EXPECT_FALSE(BytecodeVerifier::verify(bad).is_valid);
+    bad.write(4, 1);
+    EXPECT_FALSE(BytecodeVerifier::verify(bad).is_valid);
+    Chunk empty;
+    empty.write_op(OpCode::SliceChecked, 1);
+    empty.write(0, 1);
+    empty.write_op(OpCode::Return, 1);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(empty), InterpretResult::RuntimeError);
+}
+
+TEST(DifferentialTest, NumericIndexConversionsAreBoundedForRandomDoubleBits) {
+    std::mt19937_64 random(0x524156454Eull);
+    constexpr size_t sizes[] = {0, 1, 3, 4096, std::numeric_limits<size_t>::max()};
+    for (int trial = 0; trial < 4096; ++trial) {
+        const double number = std::bit_cast<double>(random());
+        const Value value(number);
+        EXPECT_FALSE(value.to_string().empty());
+        for (const size_t size : sizes) {
+            try {
+                const auto pos = checked_index(value, size, "invalid index");
+                EXPECT_TRUE(std::isfinite(number));
+                EXPECT_LT(pos, size);
+            } catch (const std::runtime_error&) {}
+            try {
+                const auto pos = slice_bound(value, size, "invalid bound");
+                EXPECT_TRUE(std::isfinite(number));
+                EXPECT_LE(pos, size);
+            } catch (const std::runtime_error&) {
+                EXPECT_FALSE(std::isfinite(number));
+            }
+        }
+    }
 }

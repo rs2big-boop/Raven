@@ -140,7 +140,10 @@ public:
         if (is_bool()) return as_bool() ? "true" : "false";
         if (is_number()) {
             double n = as_number();
-            if (std::floor(n) == n && !std::isinf(n)) {
+            // A finite integral double can still exceed signed 64-bit range.
+            // Convert only when representable; larger values use decimal formatting below.
+            if (std::isfinite(n) && std::floor(n) == n &&
+                n >= -9223372036854775808.0 && n < 9223372036854775808.0) {
                 return std::to_string(static_cast<long long>(n));
             }
             std::string s = std::to_string(n);
