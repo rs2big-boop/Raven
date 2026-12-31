@@ -341,3 +341,93 @@ TEST(DifferentialTest, AssignmentResultAndDiscard) {
         print(update(5));
     )");
 }
+
+TEST(DifferentialTest, GlobalCacheTracksWritesAndCollisions) {
+    Chunk chunk;
+    chunk.add_constant(Value("first"));
+    for (int i = 1; i < 320; ++i) chunk.add_constant(Value(i));
+    chunk.add_constant(Value("second"));
+    auto short_op = [&](OpCode op, uint8_t index) {
+        chunk.write_op(op, 1);
+        chunk.write(index, 1);
+    };
+    auto long_op = [&](OpCode op) {
+        chunk.write_op(op, 1);
+        chunk.write(0, 1);
+        chunk.write(1, 1);
+        chunk.write(64, 1); // index 320 shares a cache slot with 0
+    };
+    short_op(OpCode::Constant, 1);
+    short_op(OpCode::DefineGlobal, 0);
+    short_op(OpCode::Constant, 2);
+    long_op(OpCode::DefineGlobalLong);
+    short_op(OpCode::GetGlobal, 0);
+    chunk.write_op(OpCode::Print, 1);
+    long_op(OpCode::GetGlobalLong);
+    chunk.write_op(OpCode::Print, 1);
+    short_op(OpCode::Constant, 3);
+    long_op(OpCode::SetGlobalLong);
+    chunk.write_op(OpCode::Pop, 1);
+    long_op(OpCode::GetGlobalLong);
+    chunk.write_op(OpCode::Print, 1);
+    short_op(OpCode::GetGlobal, 0);
+    chunk.write_op(OpCode::Print, 1);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(chunk), InterpretResult::Ok);
+    EXPECT_EQ(out.str(), "1231");
+}
+
+TEST(DifferentialTest, MutableGlobalAccessDuringExecution) {
+    struct ErasingBuffer : std::stringbuf {
+        VM* vm = nullptr;
+        int sync() override {
+            vm->globals().erase("x");
+            return 0;
+        }
+    } buffer;
+    std::ostream out(&buffer);
+    VM vm(out);
+    buffer.vm = &vm;
+    Chunk chunk;
+    chunk.add_constant(Value("x"));
+    chunk.write_op(OpCode::True, 1);
+    chunk.write_op(OpCode::DefineGlobal, 1);
+    chunk.write(0, 1);
+    chunk.write_op(OpCode::GetGlobal, 1);
+    chunk.write(0, 1);
+    chunk.write_op(OpCode::Print, 1); // flush exposes the globals map and erases x
+    chunk.write_op(OpCode::GetGlobal, 1);
+    chunk.write(0, 1);
+    EXPECT_EQ(vm.run(chunk), InterpretResult::RuntimeError);
+    EXPECT_NE(buffer.str().find("undefined variable 'x'"), std::string::npos);
+}
+
+TEST(DifferentialTest, IndexTemporaryContainers) {
+    assert_differential_match(R"(
+        print(["a", "longer than the small string buffer"][-1]);
+        print("abc"[-2]);
+        let table = {"text": "hello", "nested": [3, 4]};
+        print(table["text"]);
+        print(table["nested"][0]);
+    )");
+}
+
+TEST(DifferentialTest, NumericConditionAndLocalDestinations) {
+    assert_differential_match(R"(
+        fn count(n) {
+            let result = 0;
+            let changed = "text";
+            changed = n + 1;
+            while (n > 0) {
+                if (n > 2 && n < 5) { result = result + 2; }
+                n = n - 1;
+            }
+            print(n > 1 && n < 5);
+            print(changed);
+            return result;
+        }
+        print(count(6));
+        print(count(0));
+    )");
+}

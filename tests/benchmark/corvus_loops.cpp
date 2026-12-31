@@ -54,4 +54,21 @@ int main() {
         }
         print(fib(25));
     )", "75025");
+    measure("index", R"(
+        fn sum_items(items, n) {
+            let total = 0;
+            while (n > 0) { total = total + items[n % 4]; n = n - 1; }
+            return total;
+        }
+        print(sum_items([1, 2, 3, 4], 200000));
+    )", "500000");
+    measure("calls", R"(
+        fn inc(n) { return n + 1; }
+        fn repeat(n) {
+            let i = 0;
+            while (i < n) { i = inc(i); }
+            return i;
+        }
+        print(repeat(200000));
+    )", "200000");
 }
