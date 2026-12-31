@@ -1,6 +1,4 @@
 #include <gtest/gtest.h>
-#include <array>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -12,6 +10,7 @@
 #include "raven/lexer.hpp"
 #include "raven/parser.hpp"
 #include "raven/platform/filesystem.hpp"
+#include "raven/platform/process.hpp"
 
 namespace fs = std::filesystem;
 using namespace raven;
@@ -31,30 +30,30 @@ std::string run_with_interpreter(const std::string& source) {
     return out.str();
 }
 
-struct PipeCloser {
-    void operator()(FILE* fp) const {
-        if (fp) pclose(fp);
+std::string execute_binary(const fs::path& bin_path) {
+    const auto output_path = bin_path.parent_path() / "stdout.txt";
+    const auto exit_code = raven::platform::run_process(bin_path.string(), {}, output_path.string());
+    if (exit_code != 0) {
+        return "ERROR: process exited with code " + std::to_string(exit_code);
     }
-};
-
-std::string execute_binary(const std::string& bin_path) {
-    std::array<char, 256> buffer;
-    std::string result;
-    std::unique_ptr<FILE, PipeCloser> pipe(popen(bin_path.c_str(), "r"));
-    if (!pipe) {
-        return "ERROR: popen failed";
-    }
-    while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr) {
-        result += buffer.data();
-    }
-    return result;
+    std::ifstream file(output_path);
+    if (!file) return "ERROR: failed to capture output";
+    std::ostringstream result;
+    result << file.rdbuf();
+    return result.str();
 }
 
 std::string run_with_native_compiler(const std::string& source) {
     raven::platform::TemporaryDirectory temp_dir;
     if (temp_dir.path().empty()) return "ERROR: Temporary directory creation failed";
-    const fs::path src_path = temp_dir.path() / "source.rvn";
-    const fs::path bin_path = temp_dir.path() / "program";
+    const auto project = temp_dir.path() / "native project with spaces & symbols";
+    fs::create_directory(project);
+    const fs::path src_path = project / "source file.rvn";
+#ifdef _WIN32
+    const fs::path bin_path = project / "program.exe";
+#else
+    const fs::path bin_path = project / "program";
+#endif
 
     {
         std::ofstream out(src_path);
@@ -69,7 +68,7 @@ std::string run_with_native_compiler(const std::string& source) {
         return "ERROR: Native compilation failed";
     }
 
-    return execute_binary(bin_path.string());
+    return execute_binary(bin_path);
 }
 
 void assert_native_match(const std::string& source) {

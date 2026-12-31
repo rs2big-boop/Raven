@@ -1018,11 +1018,21 @@ void Interpreter::register_builtins() {
     // File I/O
     def("read_file", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {
         if (!args[0].is_string()) throw RuntimeError(Token{TokenType::Identifier, "read_file", 0, 0}, "read_file() expects path string.");
-        std::ifstream f(args[0].as_string());
+        const auto& path = args[0].as_string();
+        std::ifstream f(path, std::ios::binary);
         if (!f.is_open()) return Value();
-        std::stringstream buf;
-        buf << f.rdbuf();
-        return Value(std::move(buf).str());
+        std::string result;
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(path, ec);
+        // Reserve common file sizes, but do not preallocate arbitrarily
+        // large files or assume that a file cannot change while reading.
+        if (!ec && size <= 64u * 1024u * 1024u) result.reserve(static_cast<size_t>(size));
+        std::array<char, 64 * 1024> buffer;
+        while (f.read(buffer.data(), buffer.size()) || f.gcount() != 0) {
+            result.append(buffer.data(), static_cast<size_t>(f.gcount()));
+        }
+        if (f.bad() || !f.eof()) return Value();
+        return Value(std::move(result));
     });
     def("write_file", 2, [](Interpreter& interp, const std::vector<Value>& args) -> Value {
         if (interp.sandbox().enabled && !interp.sandbox().allow_fs_write) {
@@ -1032,10 +1042,11 @@ void Interpreter::register_builtins() {
         if (!args[0].is_string() || !args[1].is_string()) {
             throw RuntimeError(Token{TokenType::Identifier, "write_file", 0, 0}, "write_file() expects path and content strings.");
         }
-        std::ofstream f(args[0].as_string());
+        std::ofstream f(args[0].as_string(), std::ios::binary);
         if (!f.is_open()) return Value(false);
         f << args[1].as_string();
-        return Value(true);
+        f.close();
+        return Value(!f.fail());
     });
     def("file_exists", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {
         if (!args[0].is_string()) return Value(false);
@@ -1907,10 +1918,11 @@ void Interpreter::register_builtins() {
         }
         std::string path = args[0].to_string();
         std::string content = args[1].to_string();
-        std::ofstream file(path, std::ios::app);
+        std::ofstream file(path, std::ios::app | std::ios::binary);
         if (!file.is_open()) return Value(false);
         file << content;
-        return Value(true);
+        file.close();
+        return Value(!file.fail());
     });
 
     def("is_dir", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {

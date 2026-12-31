@@ -161,6 +161,13 @@ endif()
 
 find_package(OpenSSL REQUIRED)
 target_link_libraries(raven_core PUBLIC OpenSSL::Crypto)
+# The optional C++ backend must use the compiler and crypto library that
+# produced this runtime, including Homebrew/vcpkg's non-standard locations.
+target_compile_definitions(raven_core PRIVATE
+    RAVEN_NATIVE_CXX_PATH="${CMAKE_CXX_COMPILER}"
+    RAVEN_NATIVE_CRYPTO_LIBRARY="$<TARGET_FILE:OpenSSL::Crypto>"
+    $<$<CONFIG:Debug>:RAVEN_NATIVE_DEBUG_BUILD>
+)
 
 # Windows: suppress min/max macros and enable Unicode
 if(WIN32)

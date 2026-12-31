@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 #include <sstream>
+#include <fstream>
+#include "raven/platform/filesystem.hpp"
 
 #include "raven/bytecode_serializer.hpp"
 #include "raven/bytecode_verifier.hpp"
@@ -1999,4 +2001,32 @@ TEST(InterpreterTest, BytecodeCompilerRejectsOversizedJumpInsteadOfTruncating) {
     EXPECT_FALSE(compiler.compile(statements));
     EXPECT_NE(compiler.error_message().find("branch"), std::string::npos);
     EXPECT_TRUE(chunk.code.empty());
+}
+
+
+TEST(InterpreterTest, FileIOPreservesBytesAndReportsFailure) {
+    raven::platform::TemporaryDirectory temp;
+    ASSERT_FALSE(temp.path().empty());
+    const auto file = (temp.path() / "binary file with spaces").string();
+    const std::string bytes("a\r\nb\0c\x1a", 7);
+    const std::string tail("\n\r\0", 3);
+    std::ostringstream out;
+    Interpreter interpreter(out);
+    auto invoke = [&](const std::string& name, std::vector<Value> arguments) {
+        const auto method = interpreter.globals()->get(Token{TokenType::Identifier, name, 1, 1});
+        return method.as_callable()->call(interpreter, arguments);
+    };
+    EXPECT_TRUE(invoke("write_file", {Value(file), Value(bytes)}).as_bool());
+    EXPECT_TRUE(invoke("append_file", {Value(file), Value(tail)}).as_bool());
+    const auto read = invoke("read_file", {Value(file)});
+    ASSERT_TRUE(read.is_string());
+    EXPECT_EQ(read.as_string(), bytes + tail);
+    std::ifstream raw(file, std::ios::binary);
+    std::ostringstream contents;
+    contents << raw.rdbuf();
+    EXPECT_EQ(contents.str(), bytes + tail);
+    EXPECT_TRUE(invoke("read_file", {Value(file + ".missing")}).is_nil());
+    const auto missing = (temp.path() / "missing" / "file").string();
+    EXPECT_FALSE(invoke("write_file", {Value(missing), Value(bytes)}).as_bool());
+    EXPECT_FALSE(invoke("append_file", {Value(missing), Value(bytes)}).as_bool());
 }

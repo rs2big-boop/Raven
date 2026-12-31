@@ -10,6 +10,12 @@ All notable changes to the Raven programming language are documented in this fil
 - Explicit bytecode compilation rejects unsupported constructs and operand overflows instead of silently truncating or dropping code. Standalone packaging falls back to the AST runtime when a valid program cannot be lowered.
 - The canonical bytecode verifier checks instruction boundaries, function entries and arity, string operands and source-line tables. VM execution rejects malformed chunks, and disassembly occurs after verification. Deserialization rejects unknown tags and truncated payloads without allocating their claimed full lengths.
 
+### Portability
+- Fix macOS temporary-directory declarations and executable discovery through dyld.
+- Use direct argument-vector process launches for generated C++ (instead of shell commands), add MSVC/VCPKG host-link support, and select the matching OpenSSL library on macOS/Linux.
+- Capture subprocess stdout and preserve exit status across platforms. Run real host-compiler round-trip tests in paths with spaces and shell metacharacters.
+- Preserve CRLF, NUL and other bytes in file read/write/append; report failed writes.
+
 ### Testing
 - Add regression tests for wide operands, invalid bytecode, compiler limits and standalone interpreter fallback.
 - Run non-publishing pull-request CI on Windows and macOS as well as Linux. Existing Linux benchmark output checks now include an equivalent Go program alongside Rust and C++.

@@ -7,6 +7,8 @@
 #else
 #include <cerrno>
 #include <cstring>
+#include <fcntl.h>
+#include <unistd.h>
 #include <spawn.h>
 #include <sys/wait.h>
 extern char** environ;
@@ -35,7 +37,8 @@ static std::string quote_argument(const std::string& argument) {
 }
 #endif
 
-int run_process(const std::string& executable, const std::vector<std::string>& arguments) {
+int run_process(const std::string& executable, const std::vector<std::string>& arguments,
+                const std::string& stdout_path) {
 #ifdef _WIN32
     std::string command = quote_argument(executable);
     for (const auto& argument : arguments) {
@@ -43,13 +46,30 @@ int run_process(const std::string& executable, const std::vector<std::string>& a
     }
     STARTUPINFOA startup{};
     startup.cb = sizeof(startup);
+    HANDLE output = INVALID_HANDLE_VALUE;
+    if (!stdout_path.empty()) {
+        SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        output = CreateFileA(stdout_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+                             &security, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (output == INVALID_HANDLE_VALUE) {
+            std::cerr << "Error: Could not capture process output: " << GetLastError() << "\n";
+            return 1;
+        }
+        startup.dwFlags |= STARTF_USESTDHANDLES;
+        startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        startup.hStdOutput = output;
+    }
     PROCESS_INFORMATION process{};
     if (!CreateProcessA(nullptr, command.data(), nullptr, nullptr, TRUE, 0,
                         nullptr, nullptr, &startup, &process)) {
+        const auto error = GetLastError();
+        if (output != INVALID_HANDLE_VALUE) CloseHandle(output);
         std::cerr << "Error: Could not launch '" << executable
-                  << "' (Windows error " << GetLastError() << ").\n";
+                  << "' (Windows error " << error << ").\n";
         return 1;
     }
+    if (output != INVALID_HANDLE_VALUE) CloseHandle(output);
     CloseHandle(process.hThread);
     DWORD exit_code = 1;
     if (WaitForSingleObject(process.hProcess, INFINITE) == WAIT_OBJECT_0) {
@@ -66,9 +86,22 @@ int run_process(const std::string& executable, const std::vector<std::string>& a
     }
     argv.push_back(nullptr);
 
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_t* action_ptr = nullptr;
+    if (!stdout_path.empty()) {
+        if (posix_spawn_file_actions_init(&actions) != 0) return 1;
+        const int error = posix_spawn_file_actions_addopen(
+            &actions, STDOUT_FILENO, stdout_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (error != 0) {
+            posix_spawn_file_actions_destroy(&actions);
+            return 1;
+        }
+        action_ptr = &actions;
+    }
     pid_t child;
-    const int error = posix_spawnp(&child, executable.c_str(), nullptr, nullptr,
+    const int error = posix_spawnp(&child, executable.c_str(), action_ptr, nullptr,
                                    argv.data(), environ);
+    if (action_ptr) posix_spawn_file_actions_destroy(action_ptr);
     if (error != 0) {
         std::cerr << "Error: Could not launch '" << executable << "': "
                   << std::strerror(error) << ".\n";

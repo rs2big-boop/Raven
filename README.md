@@ -474,10 +474,14 @@ Raven provides a strictly defined and documented language specification in [**do
 | **Tier 1** | **Linux x86_64** | **Official Production Target** | Full support: standalone executable packaging (`raven build`) and AOT native backend (`ravenc --c-backend`), Corvus VM, Tree-Walk, LSP, VS Code extension, and `rvndb` debugger. Covered by the automated test suite. |
 | **Tier 2** | **macOS (Apple Silicon M-series & Intel x86_64)** | **Source-Compatible** | Full support for source builds via Clang/CMake. Tree-Walk Interpreter, Corvus VM, REPL, and tools. |
 | **Tier 2** | **Linux ARM64 (aarch64)** | **Source-Compatible** | Full support for Linux on ARM (Raspberry Pi, AWS Graviton). |
-| **Tier 3** | **Windows 10/11 (x86_64)** | **Roadmap (v1.1 - v2.0)** | Currently runnable via WSL2. Native Windows PE standalone `.exe` generator and Win32 thread scheduler planned. |
+| **Tier 2 (validation in progress)** | **Windows 10/11 (x86_64)** | **Native source build** | Native PE executable packaging (`raven build`), MSVC/CMake builds, Corvus and interpreter. Windows CI is configured to validate functionality; not all platforms/releases are yet production-certified. |
 | **Tier 3** | **WebAssembly (Wasm)** | **Roadmap (v1.1)** | Corvus VM in-browser compilation to power client-side playground execution without a backend server. |
 
 ---
+
+### Optional host-C++ backend
+
+`raven build` packages the runtime without a host compiler; any linked runtime shared libraries must still be available. `ravenc --c-backend` instead emits C++ and invokes an ABI-compatible host compiler. On Windows, build Raven with MSVC and run the optional backend from a matching Visual Studio Developer Command Prompt (x64 for an x64 build). On macOS/Linux, use the compiler that built Raven and its matching OpenSSL library. The backend accepts single-executable `CXX`, `RAVEN_LIB_DIR`, `RAVEN_INCLUDE_DIR`, and `RAVEN_CRYPTO_LIB` overrides when using relocated toolchains. Platform CI results, not the presence of a build target, establish verified support.
 
 ## Community & Open Source
 
