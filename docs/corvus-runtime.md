@@ -22,10 +22,12 @@ out-of-range element resumes bytecode at the current iteration. For
 nonnegative integral inputs in the uint32 range, a scalar remainder can
 advance by the stride modulo the divisor without calling fmod each time.
 
-The collector prunes expired weak registrations after the first 1,024
-entries in each container category. The next threshold grows with the
-number of survivors. This housekeeping does not trace or clear any live
-objects. Explicit collection still handles cycles. A timeout while parking
+The collector groups weak registrations by age. A nursery sweep every
+1,024 new registrations of each container type discards expired entries and
+promotes live entries. Mature metadata is pruned on a separate allocation
+budget proportional to its size, even when no new objects survive.
+These minor passes never break references or assume that old objects cannot
+point to young ones. Explicit collection still handles cycles. A timeout while parking
 mutators skips the collection instead of inspecting concurrently changing
 containers. The counters `tracked_arrays` and `tracked_maps` include expired
 registrations pending pruning.
@@ -53,10 +55,11 @@ Use the regular build on systems that disallow executable memory.
 
 Loops handled by the default numeric path do not require LLVM.
 After 4,096 consecutive visits to the same loop header, a VM invocation
-attempts one compilation. Eligible loops compare a numeric local to a
-short numeric constant with an ordered comparison and use straight-line
-numeric assignments with addition, subtraction or multiplication. The
-trace is limited to 256 bytecode bytes. It uses native double operations
+attempts one compilation. Eligible loops compare a numeric local to another
+local or a short numeric constant with an ordered comparison and use straight-line
+numeric assignments with addition, subtraction or multiplication. The JIT forwards the last SSA value of a local through
+the body and writes back only the last assignment. LLVM handles physical
+register allocation. The trace is limited to 256 bytecode bytes. It uses native double operations
 without fast-math, checks local types on entry, and polls for GC after each
 iteration. The final condition runs again in the VM to preserve normal
 branch and stack behavior. Unsupported shapes and failed type guards
@@ -104,3 +107,27 @@ bytecode execution including function setup and formatting one result.
 No start-up, parsing or ahead-of-time compilation cost is included.
 Run the binaries several times in alternating order. Shared runners are
 noisy and these cases do not establish a language-wide speed ranking.
+
+## End-to-end log normalization
+
+The benchmark creates 16,384 synthetic service events, starts a new CLI
+process, lowercases the ASCII log, normalizes line endings and rewrites a
+service label. Each implementation reads and writes real files. A Python
+driver checks every output byte against an independent reference after
+each execution. Timing includes process startup, file I/O, Raven source
+compilation and shutdown. Fixture creation and validation are outside the
+timer. It reports six timed runs per implementation after a warmup. The
+filesystem cache is not flushed.
+
+```sh
+cmake --build build/base --target rvm
+g++ -std=c++20 -O3 tests/benchmark/logs/normalize.cpp -o build/base/cpp-logs
+rustc -O tests/benchmark/logs/normalize.rs -o build/base/rust-logs
+python3 tests/benchmark/logs/compare.py build/base/rvm build/base/cpp-logs build/base/rust-logs
+```
+
+Use Linux for these measurements. Omit the Rust argument if unavailable.
+The shared Raven builtins use SSE2 on supported targets for case conversion
+of long strings only when the current locale maps all 256 bytes as expected.
+Other inputs use the scalar implementation. Replacement scans the original
+input from left to right without revisiting inserted text.

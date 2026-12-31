@@ -557,13 +557,27 @@ void Compiler::visit(const BlockStmt& stmt) {
     scope_depth_--;
 }
 
+// A branch that returns on every path cannot reach the following jump.
+static bool always_returns(const Stmt& statement) {
+    if (dynamic_cast<const ReturnStmt*>(&statement)) return true;
+    if (auto* block = dynamic_cast<const BlockStmt*>(&statement)) {
+        return !block->statements.empty() && block->statements.back()
+            && always_returns(*block->statements.back());
+    }
+    if (auto* branch = dynamic_cast<const IfStmt*>(&statement)) {
+        return branch->else_branch && always_returns(*branch->then_branch)
+            && always_returns(*branch->else_branch);
+    }
+    return false;
+}
+
 void Compiler::visit(const IfStmt& stmt) {
     stmt.condition->accept(*this);
     int then_jump = emit_jump(OpCode::JumpIfFalse);
     emit_op(OpCode::Pop);
 
     stmt.then_branch->accept(*this);
-    int else_jump = emit_jump(OpCode::Jump);
+    const int else_jump = always_returns(*stmt.then_branch) ? -1 : emit_jump(OpCode::Jump);
 
     patch_jump(then_jump);
     emit_op(OpCode::Pop);
@@ -571,7 +585,7 @@ void Compiler::visit(const IfStmt& stmt) {
     if (stmt.else_branch) {
         stmt.else_branch->accept(*this);
     }
-    patch_jump(else_jump);
+    if (else_jump >= 0) patch_jump(else_jump);
 }
 
 void Compiler::visit(const WhileStmt& stmt) {

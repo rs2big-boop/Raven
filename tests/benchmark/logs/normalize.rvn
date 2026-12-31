@@ -1,0 +1,4 @@
+// Normalize a batch of service logs for a case-insensitive index.
+let raw = read_file("events.log");
+let lines = replace(to_lower(raw), "\r\n", "\n");
+write_file("normalized.log", replace(lines, "service=api-gateway", "service=edge"));

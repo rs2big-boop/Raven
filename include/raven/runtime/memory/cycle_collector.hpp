@@ -136,6 +136,11 @@ public:
             }
         }
 
+        // Full collections must trace across ages. No write barrier is
+        // required because a minor pass never breaks cycles or follows edges.
+        promote(young_arrays_, tracked_arrays_);
+        promote(young_maps_, tracked_maps_);
+
         // Step 3 & 4: find candidates not in reachable set and break them.
         size_t broken = 0;
 
@@ -201,23 +206,21 @@ public:
     // Track a newly allocated array so the GC can inspect it for cycles.
     void track_array(const ArrayPtr& arr) {
         std::lock_guard<std::mutex> lk(mutex_);
-        if (tracked_arrays_.size() >= array_threshold_) prune(tracked_arrays_, array_threshold_);
-        tracked_arrays_.emplace_back(arr);
+        track(arr, young_arrays_, tracked_arrays_, array_threshold_);
     }
 
     // Track a newly allocated map.
     void track_map(const MapPtr& map) {
         std::lock_guard<std::mutex> lk(mutex_);
-        if (tracked_maps_.size() >= map_threshold_) prune(tracked_maps_, map_threshold_);
-        tracked_maps_.emplace_back(map);
+        track(map, young_maps_, tracked_maps_, map_threshold_);
     }
 
     // Return a copy of the current GC stats (thread-safe).
     GCStats stats() const {
         std::lock_guard<std::mutex> lk(mutex_);
         auto result = stats_;
-        result.tracked_arrays = tracked_arrays_.size();
-        result.tracked_maps = tracked_maps_.size();
+        result.tracked_arrays = tracked_arrays_.size() + young_arrays_.size();
+        result.tracked_maps = tracked_maps_.size() + young_maps_.size();
         return result;
     }
 
@@ -230,7 +233,7 @@ public:
 private:
     // Expired weak references retain their control blocks until removed.
     // Prune only metadata here, never trace or mutate a live container.
-    // Geometric growth keeps scans amortized linear when most objects survive.
+    // The mature scan budget counts allocations even if no young objects survive.
     static constexpr size_t min_batch = 1024;
     size_t array_threshold_ = min_batch;
     size_t map_threshold_ = min_batch;
@@ -238,10 +241,30 @@ private:
     template<class T>
     static void prune(std::vector<std::weak_ptr<T>>& entries, size_t& threshold) {
         std::erase_if(entries, [](const auto& entry) { return entry.expired(); });
-        threshold = entries.size() + std::max(min_batch, entries.size());
+        threshold = std::max(8 * min_batch, entries.size());
     }
 
     GCRegistry() = default;
+
+    template<class T>
+    static void promote(std::vector<std::weak_ptr<T>>& young,
+                        std::vector<std::weak_ptr<T>>& mature) {
+        for (auto& entry : young) {
+            if (!entry.expired()) mature.push_back(std::move(entry));
+        }
+        young.clear();
+    }
+
+    template<class T>
+    static void track(const std::shared_ptr<T>& object, std::vector<std::weak_ptr<T>>& young,
+                      std::vector<std::weak_ptr<T>>& mature, size_t& threshold) {
+        if (young.size() >= min_batch) {
+            promote(young, mature);
+            if (threshold <= min_batch) prune(mature, threshold);
+            else threshold -= min_batch;
+        }
+        young.emplace_back(object);
+    }
 
     // Checks if a Value contains an internal reference back to a target container (cycle detection)
     static bool contains_target(const Value& val, const void* target, std::unordered_set<const void*>& visited) {
@@ -291,6 +314,8 @@ private:
     std::unordered_map<const void*, RootScanner> root_scanners_;
     std::vector<std::weak_ptr<std::vector<Value>>>                          tracked_arrays_;
     std::vector<std::weak_ptr<std::unordered_map<std::string, Value>>>      tracked_maps_;
+    decltype(tracked_arrays_) young_arrays_;
+    decltype(tracked_maps_) young_maps_;
     GCStats stats_;
 };
 

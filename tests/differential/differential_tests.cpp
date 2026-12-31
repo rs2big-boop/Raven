@@ -627,3 +627,62 @@ TEST(DifferentialTest, ModularReductionsPreserveRoundingAndDirection) {
         print(i);
     )");
 }
+
+TEST(DifferentialTest, CaseConversionAndReplacement) {
+    assert_differential_match(R"(
+        print(replace("aaaaa", "aa", "b"));
+        print(replace("aaa", "a", "aa"));
+        print(replace("abc", "", "-"));
+        print(replace("a,b,c", ",", ""));
+        print(to_upper("aBc-123"));
+    )");
+    const std::string block(4097, 'A');
+    EXPECT_EQ(run_with_vm("print(to_lower(\"" + block + "\"));"), std::string(block.size(), 'a'));
+}
+
+TEST(DifferentialTest, NestedReturningBranchesAndFallthrough) {
+    assert_differential_match(R"(
+        fn choose(a, b) {
+            if (a) {
+                if (b) { return 1; } else { return 2; }
+            } else { print(3); }
+            return 4;
+        }
+        print(choose(true, true));
+        print(choose(true, false));
+        print(choose(false, true));
+    )");
+}
+
+TEST(DifferentialTest, MatureRootProtectsYoungCycle) {
+    auto& gc = raven::gc::GCRegistry::instance();
+    Value root(std::make_shared<std::vector<Value>>());
+    raven::gc::ScopedRoot guard(root);
+    for (int i = 0; i < 2048; ++i) {
+        Value tmp(std::make_shared<std::vector<Value>>());
+    }
+    Value child(std::make_shared<std::unordered_map<std::string, Value>>());
+    root.as_array()->push_back(child);
+    (*child.as_map())["self"] = child;
+    gc.collect();
+    EXPECT_EQ(child.as_map()->size(), 1u);
+    root.as_array()->clear();
+    gc.collect();
+    EXPECT_EQ(child.as_map()->size(), 0u);
+}
+
+TEST(DifferentialTest, LoopLocalBoundAndMultipleWrites) {
+    assert_differential_match(R"(
+        fn process(limit) {
+            let x = 1;
+            let i = 0;
+            while (i < limit) {
+                x = x + 1;
+                x = x * 0.5;
+                i = i + 1;
+            }
+            return x + i;
+        }
+        print(process(6000));
+    )");
+}

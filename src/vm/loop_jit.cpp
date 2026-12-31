@@ -48,7 +48,7 @@ struct LoopJit::Trace {
         start = begin;
         end = stop;
         auto op = [&](size_t i) { return static_cast<OpCode>(code[i]); };
-        if (op(begin) != OpCode::GetLocal || op(begin+2) != OpCode::Constant ||
+        if (op(begin) != OpCode::GetLocal || (op(begin+2) != OpCode::Constant && op(begin+2) != OpCode::GetLocal) ||
             op(begin+5) != OpCode::JumpIfFalse || op(begin+8) != OpCode::Pop)
             return false;
         const char* predicate = nullptr;
@@ -60,7 +60,8 @@ struct LoopJit::Trace {
             default: return false;
         }
         const auto limit = code[begin+3];
-        if (limit >= chunk.constants.size() || !chunk.constants[limit].is_number()) return false;
+        if (op(begin+2) == OpCode::Constant &&
+            (limit >= chunk.constants.size() || !chunk.constants[limit].is_number())) return false;
         std::string ir = "define i32 @step(ptr %slots) {\n";
         int next = 0;
         auto emit = [&](const std::string& expr) {
@@ -68,15 +69,25 @@ struct LoopJit::Trace {
             ir += name + " = " + expr + "\n";
             return name;
         };
-        std::array<bool, 256> used{};
-        auto address = [&](uint8_t slot) {
-            if (!used[slot]) locals.push_back(slot);
-            used[slot] = true;
-            return emit("getelementptr double, ptr %slots, i32 " + std::to_string(slot));
+        // Keep the latest SSA value for each local. LLVM allocates registers
+        // for the live ranges. Materialize only the final writes at the exit.
+        std::array<std::string, 256> addresses, current;
+        std::array<bool, 256> dirty{};
+        auto address = [&](uint8_t slot) -> const std::string& {
+            if (addresses[slot].empty()) {
+                locals.push_back(slot);
+                addresses[slot] = emit("getelementptr double, ptr %slots, i32 " + std::to_string(slot));
+            }
+            return addresses[slot];
         };
-        auto counter = emit("load double, ptr " + address(code[begin+1]));
-        auto test = emit(std::string("fcmp ") + predicate + " double " + counter + ", " +
-                         literal(chunk.constants[limit].as_number()));
+        auto read = [&](uint8_t slot) {
+            if (current[slot].empty()) current[slot] = emit("load double, ptr " + address(slot));
+            return current[slot];
+        };
+        auto counter = read(code[begin+1]);
+        auto bound = op(begin+2) == OpCode::GetLocal ? read(limit)
+            : literal(chunk.constants[limit].as_number());
+        auto test = emit(std::string("fcmp ") + predicate + " double " + counter + ", " + bound);
         ir += "br i1 " + test + ", label %body, label %exit\nexit:\nret i32 0\nbody:\n";
         std::vector<std::string> operands;
         for (size_t i = begin + 9; i < stop;) {
@@ -85,7 +96,7 @@ struct LoopJit::Trace {
                 if (i == stop) return false;
                 auto index = code[i++];
                 if (instruction == OpCode::GetLocal) {
-                    operands.push_back(emit("load double, ptr " + address(index)));
+                    operands.push_back(read(index));
                 } else {
                     if (index >= chunk.constants.size() || !chunk.constants[index].is_number())
                         return false;
@@ -94,9 +105,11 @@ struct LoopJit::Trace {
             } else if (instruction == OpCode::SetLocal) {
                 if (stop - i < 2 || op(i+1) != OpCode::Pop || operands.size() != 1)
                     return false;
-                auto dest = address(code[i]);
+                const auto slot = code[i];
                 i += 2;
-                ir += "store double " + operands.back() + ", ptr " + dest + "\n";
+                address(slot);
+                current[slot] = operands.back();
+                dirty[slot] = true;
                 operands.clear();
             } else {
                 if (operands.size() < 2) return false;
@@ -113,6 +126,9 @@ struct LoopJit::Trace {
             }
         }
         if (!operands.empty()) return false;
+        for (auto slot : locals) {
+            if (dirty[slot]) ir += "store double " + current[slot] + ", ptr " + addresses[slot] + "\n";
+        }
         ir += "ret i32 1\n}\n";
         static const bool ready = initialize_backend();
         if (!ready) return false;
