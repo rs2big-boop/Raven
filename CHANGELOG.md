@@ -5,6 +5,7 @@ All notable changes to the Raven programming language are documented in this fil
 ## [Unreleased]
 
 ### Added
+- Headless 2D/3D/4D AABB and hypersphere collision queries, continuous swept-box contact and restitution response, with fixed-step graphics demos.
 - Built-in ASCII bitmap text, fixed-cell text measurement, and keyboard/mouse snapshot press/release edges, with labeled UI and dashboard demos.
 - P6 image loading, clipped opacity sprite blits, perspective-correct textured triangles, and flat Lambert directional lighting with a procedural textured cube demo.
 - Depth-tested 3D software triangles and lines, look-at cameras and frustum clipping, plus 4D plane rotations and perspective tesseract projection.

@@ -1,0 +1,32 @@
+#pragma once
+
+#include <array>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace raven::physics {
+
+using Vector = std::span<const double>;
+struct Box {
+    Vector min, max;
+};
+
+struct SweepHit {
+    double time = 0;                  // fraction of requested displacement
+    std::array<double,4> normal{};    // outward contact normal, first N entries
+    double penetration = 0;           // movement needed to resolve an initial overlap
+    bool started_overlapping = false;
+};
+
+// All vectors must have the same dimension (2, 3 or 4), finite components
+// in +/-1e9, and each box must have positive extent on every axis.
+bool aabb_overlap(Box a, Box b);      // strict interior overlap
+bool sphere_overlap(Vector a, double radius_a, Vector b, double radius_b); // inclusive contact
+// Move a by delta against static b. A pure grazing contact is not blocking.
+// Starting interior overlap reports t=0 with a minimum translation axis.
+std::optional<SweepHit> sweep_aabb(Box a, Vector delta, Box b);
+// Remove/reflect inward velocity along the contact normal; no friction.
+std::vector<double> bounce(Vector velocity, Vector normal, double restitution);
+
+}

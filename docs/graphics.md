@@ -4,7 +4,7 @@ Raven Graphics provides an in-process software RGBA framebuffer, drawing
 primitives and optional SDL2 window presentation. It is useful for early 2D
 games, immediate-mode UI experiments, headless images and rendering tests.
 It is not yet a complete game engine: sound, retained UI layout,
-animation/physics, GPU rendering, and editor tooling are future milestones.
+animation, full rigid-body physics, GPU rendering, and editor tooling are future milestones.
 
 ## Run
 
@@ -177,3 +177,5 @@ raven --vm examples/graphics/button.rvn
 raven --vm examples/graphics/dashboard.rvn
 # outputs raven-dashboard.ppm
 ```
+
+For continuous 2D/3D/4D collision and restitution response, see [Raven Physics](physics.md).

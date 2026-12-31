@@ -48,6 +48,7 @@
 #include "raven/runtime/safepoint_manager.hpp"
 #include "raven/platform/system_info.hpp"
 #include "raven/graphics/engine.hpp"
+#include "raven/physics/collision.hpp"
 
 #include "raven/lexer.hpp"
 #include "raven/parser.hpp"
@@ -840,6 +841,54 @@ void Interpreter::register_builtins() {
     def("gfx_line4", 7, [gfx_handle,gfx_vec4,gfx_number,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::line4(gfx_handle(a[0]),gfx_vec4(a[1]),gfx_vec4(a[2]),gfx_number(a[3]),gfx_color(a,4));
         return Value();
+    });
+
+    // Dimension-independent collision primitives are headless and do not
+    // require the graphics engine or an SDL2 window.
+    const auto phys_vector = [](const Value& value) -> std::vector<double> {
+        if (!value.is_array() || value.as_array()->size()<2 || value.as_array()->size()>4)
+            throw std::runtime_error("Physics expects a numeric array of length 2, 3 or 4.");
+        std::vector<double> result;
+        for (const auto& entry:*value.as_array()) {
+            if(!entry.is_number())throw std::runtime_error("Physics expects numeric vector components.");
+            result.push_back(entry.as_number());
+        }
+        return result;
+    };
+    const auto phys_scalar = [](const Value& value) {
+        if(!value.is_number())throw std::runtime_error("Physics expects a number.");
+        return value.as_number();
+    };
+    const auto phys_value = [](std::span<const double> vec) {
+        auto result=std::make_shared<std::vector<Value>>();
+        result->reserve(vec.size());
+        for(double component:vec)result->emplace_back(component);
+        return Value(result);
+    };
+    def("phys_aabb_overlap", 4, [phys_vector](Interpreter&, const std::vector<Value>& a) -> Value {
+        auto amin=phys_vector(a[0]),amax=phys_vector(a[1]),bmin=phys_vector(a[2]),bmax=phys_vector(a[3]);
+        return Value(physics::aabb_overlap({amin,amax},{bmin,bmax}));
+    });
+    def("phys_sphere_overlap", 4, [phys_vector,phys_scalar](Interpreter&, const std::vector<Value>& a) -> Value {
+        auto ac=phys_vector(a[0]),bc=phys_vector(a[2]);
+        return Value(physics::sphere_overlap(ac,phys_scalar(a[1]),bc,phys_scalar(a[3])));
+    });
+    def("phys_sweep_aabb", 5, [phys_vector,phys_value](Interpreter&, const std::vector<Value>& a) -> Value {
+        auto amin=phys_vector(a[0]),amax=phys_vector(a[1]),delta=phys_vector(a[2]);
+        auto bmin=phys_vector(a[3]),bmax=phys_vector(a[4]);
+        auto hit=physics::sweep_aabb({amin,amax},delta,{bmin,bmax});
+        if(!hit)return Value();
+        auto result=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*result)["time"]=Value(hit->time);
+        (*result)["normal"]=phys_value(std::span<const double>(hit->normal.data(),amin.size()));
+        (*result)["penetration"]=Value(hit->penetration);
+        (*result)["started_overlapping"]=Value(hit->started_overlapping);
+        return Value(result);
+    });
+    def("phys_bounce", 3, [phys_vector,phys_scalar,phys_value](Interpreter&, const std::vector<Value>& a) -> Value {
+        auto velocity=phys_vector(a[0]),normal=phys_vector(a[1]);
+        auto result=physics::bounce(velocity,normal,phys_scalar(a[2]));
+        return phys_value(result);
     });
 
     def("len", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {

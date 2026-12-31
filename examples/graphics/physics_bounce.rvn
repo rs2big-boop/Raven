@@ -1,0 +1,42 @@
+// Fixed-step 2D collision demo: a moving box bounces against a platform.
+// A swept AABB reports contact even when a fast box would skip the platform.
+let frame=gfx_canvas(720,440);
+gfx_clear(frame,13,21,34);
+gfx_text(frame,20,16,"RAVEN / Physics",3,83,200,212);
+gfx_text(frame,20,48,"Continuous box collision and restitution",2,180,199,224);
+gfx_rect(frame,24,360,672,18,43,77,119);
+gfx_line(frame,24,360,696,360,83,200,212);
+let x=52; let y=100; let vx=7; let vy=-2;
+let size=20; let contacts=0; let step=0;
+let floor_min=[24,360]; let floor_max=[696,378];
+while (step < 84) {
+    vy=vy+0.85;
+    let previous_x=x; let previous_y=y;
+    let hit=phys_sweep_aabb([x,y],[x+size,y+size],[vx,vy],floor_min,floor_max);
+    if (hit != nil) {
+        x=x+vx*hit.time+hit.normal[0]*hit.penetration;
+        y=y+vy*hit.time+hit.normal[1]*hit.penetration;
+        let velocity=phys_bounce([vx,vy],hit.normal,0.82);
+        vx=velocity[0];vy=velocity[1];
+        x=x+vx*(1-hit.time);y=y+vy*(1-hit.time);
+        contacts=contacts+1;
+        gfx_rect(frame,floor(x),340,size,size,253,168,74);
+    } else {
+        x=x+vx;y=y+vy;
+    }
+    gfx_line(frame,floor(previous_x+10),floor(previous_y+10),floor(x+10),floor(y+10),62,132,170);
+    if (step%5==0) {
+        gfx_rect(frame,floor(x),floor(y),size,size,47,116,144);
+        gfx_line(frame,floor(x),floor(y),floor(x)+size-1,floor(y),104,202,220);
+    }
+    step=step+1;
+}
+gfx_rect(frame,floor(x),floor(y),size,size,83,200,212);
+gfx_text(frame,24,393,"AABB sweep in 2D | 3D | 4D",2,160,180,206);
+gfx_text(frame,520,393,"Bounces: "+str(contacts),2,253,168,74);
+println(contacts);
+let hit4 = phys_sweep_aabb([0,0,0,0],[1,1,1,1],[0,0,0,4],[0,0,0,3],[1,1,1,4]);
+println(hit4.time);
+println(hit4.normal);
+println(gfx_save_ppm(frame,"raven-physics-bounce.ppm"));
+gfx_close(frame);

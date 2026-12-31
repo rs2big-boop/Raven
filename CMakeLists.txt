@@ -117,6 +117,7 @@ add_library(raven_core
 
     # Platform Subsystem (Sockets, HTTP Client, Crypto, Filesystem, System Info)
     src/graphics/engine.cpp
+    src/physics/collision.cpp
     src/platform/crypto.cpp
     src/platform/sockets.cpp
     src/platform/http_client.cpp
@@ -230,6 +231,10 @@ if(RAVEN_BUILD_TESTS)
     add_executable(graphics_tests tests/graphics/graphics_tests.cpp)
     target_link_libraries(graphics_tests PRIVATE raven_core GTest::gtest_main)
     gtest_discover_tests(graphics_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+    add_executable(physics_tests tests/physics/physics_tests.cpp)
+    target_link_libraries(physics_tests PRIVATE raven_core GTest::gtest_main)
+    gtest_discover_tests(physics_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
     add_executable(lexer_tests tests/lexer_tests.cpp)
     target_link_libraries(lexer_tests PRIVATE raven_core GTest::gtest_main)
