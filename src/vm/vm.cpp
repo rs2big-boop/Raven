@@ -1,4 +1,5 @@
 #include "raven/vm.hpp"
+#include "raven/bytecode_verifier.hpp"
 #include "numeric_loop.hpp"
 #ifdef RAVEN_LLVM_JIT
 #include "raven/vm/loop_jit.hpp"
@@ -73,6 +74,11 @@ Value VM::peek(int distance) const {
 }
 
 InterpretResult VM::run(const Chunk& chunk) {
+    const auto verification = BytecodeVerifier::verify(chunk);
+    if (!verification.is_valid) {
+        out_ << "Bytecode Verification Error: " << verification.error_message << "\n";
+        return InterpretResult::RuntimeError;
+    }
     for (const auto& c : chunk.constants) {
         if (c.is_callable()) {
             if (auto* fn = dynamic_cast<BytecodeFunction*>(c.as_callable().get())) {
@@ -160,6 +166,48 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
 
     auto read_constant_long = [&]() -> const Value& {
         return chunk.constants[read_long_index()];
+    };
+
+    auto check_type = [&](uint32_t const_idx) {
+        std::string type_name = chunk.constants[const_idx].as_string();
+        for (char& c : type_name) c = std::tolower(static_cast<unsigned char>(c));
+
+        Value val = pop();
+        bool match = false;
+        if (type_name == "number" || type_name == "num") match = val.is_number();
+        else if (type_name == "string" || type_name == "str") match = val.is_string();
+        else if (type_name == "bool" || type_name == "boolean") match = val.is_bool();
+        else if (type_name == "array" || type_name == "list") match = val.is_array();
+        else if (type_name == "map" || type_name == "dict") match = val.is_map();
+        else if (type_name == "nil" || type_name == "null") match = val.is_nil();
+        else if (type_name == "function" || type_name == "fn" || type_name == "callable") match = val.is_callable();
+        else if (val.is_map()) {
+            auto m = val.as_map();
+            auto it = m->find("__type__");
+            if (it != m->end() && it->second.to_string() == type_name) match = true;
+        }
+        push(Value(match));
+    };
+
+    auto build_array = [&](uint32_t count) {
+        if (count > stack_.size()) throw std::runtime_error("stack underflow in array literal");
+        auto list = std::make_shared<std::vector<Value>>(count);
+        for (size_t i = count; i != 0; --i) (*list)[i - 1] = pop();
+        push(Value(list));
+    };
+
+    auto build_map = [&](uint32_t count) {
+        if (count > stack_.size() / 2) throw std::runtime_error("stack underflow in map literal");
+        auto map = std::make_shared<std::unordered_map<std::string, Value>>();
+        map->reserve(count);
+        // Operands are popped in reverse source order. Keep the first seen
+        // (last written) value to match the interpreter for duplicate keys.
+        for (uint32_t i = 0; i < count; ++i) {
+            Value val = pop();
+            Value key = pop();
+            map->try_emplace(key.to_string(), std::move(val));
+        }
+        push(Value(map));
     };
 
     // Cache slots, never values. The VM only inserts or overwrites entries,
@@ -431,6 +479,9 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         &&op_CheckType,      // 48
         &&op_Call,           // 49
         &&op_Return,         // 50
+        &&op_CheckTypeLong,  // 51
+        &&op_BuildArrayLong, // 52
+        &&op_BuildMapLong,   // 53
     };
 
 #define DISPATCH()                                      \
@@ -573,7 +624,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         
                         uint8_t slot = read_byte();
                         size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                        load(stack_[base + slot]);
+                        load(stack_.at(base + slot));
         }
         DISPATCH();
     }
@@ -623,34 +674,21 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         loop_back();
         DISPATCH();
 
-    op_BuildArray: {
-        {
-        
-                        uint8_t count = read_byte();
-                        auto list = std::make_shared<std::vector<Value>>();
-                        list->resize(count);
-                        for (int i = count - 1; i >= 0; --i) {
-                            (*list)[i] = pop();
-                        }
-                        push(Value(list));
-        }
+    op_BuildArray:
+        build_array(read_byte());
         DISPATCH();
-    }
 
-    op_BuildMap: {
-        {
-        
-                        uint8_t count = read_byte();
-                        auto map = std::make_shared<std::unordered_map<std::string, Value>>();
-                        for (int i = 0; i < count; ++i) {
-                            Value val = pop();
-                            Value key = pop();
-                            (*map)[key.to_string()] = val;
-                        }
-                        push(Value(map));
-        }
+    op_BuildArrayLong:
+        build_array(read_long_index());
         DISPATCH();
-    }
+
+    op_BuildMap:
+        build_map(read_byte());
+        DISPATCH();
+
+    op_BuildMapLong:
+        build_map(read_long_index());
+        DISPATCH();
 
     op_IndexGet:
         binary(index_get);
@@ -871,31 +909,13 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         DISPATCH();
     }
 
-    op_CheckType: {
-        {
-        
-                        uint8_t const_idx = read_byte();
-                        std::string type_name = chunk.constants[const_idx].to_string();
-                        for (char& c : type_name) c = std::tolower(static_cast<unsigned char>(c));
-        
-                        Value val = pop();
-                        bool match = false;
-                        if (type_name == "number" || type_name == "num") match = val.is_number();
-                        else if (type_name == "string" || type_name == "str") match = val.is_string();
-                        else if (type_name == "bool" || type_name == "boolean") match = val.is_bool();
-                        else if (type_name == "array" || type_name == "list") match = val.is_array();
-                        else if (type_name == "map" || type_name == "dict") match = val.is_map();
-                        else if (type_name == "nil" || type_name == "null") match = val.is_nil();
-                        else if (type_name == "function" || type_name == "fn" || type_name == "callable") match = val.is_callable();
-                        else if (val.is_map()) {
-                            auto m = val.as_map();
-                            auto it = m->find("__type__");
-                            if (it != m->end() && it->second.to_string() == type_name) match = true;
-                        }
-                        push(Value(match));
-        }
+    op_CheckType:
+        check_type(read_byte());
         DISPATCH();
-    }
+
+    op_CheckTypeLong:
+        check_type(read_long_index());
+        DISPATCH();
 
     op_Call: {
         {
@@ -1068,7 +1088,7 @@ vm_exit_ok:;
             case OpCode::GetLocal: {
                 uint8_t slot = read_byte();
                 size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                load(stack_[base + slot]);
+                load(stack_.at(base + slot));
                 break;
             }
             case OpCode::SetLocal: {
@@ -1099,27 +1119,18 @@ vm_exit_ok:;
             case OpCode::Loop:
                 loop_back();
                 break;
-            case OpCode::BuildArray: {
-                uint8_t count = read_byte();
-                auto list = std::make_shared<std::vector<Value>>();
-                list->resize(count);
-                for (int i = count - 1; i >= 0; --i) {
-                    (*list)[i] = pop();
-                }
-                push(Value(list));
+            case OpCode::BuildArray:
+                build_array(read_byte());
                 break;
-            }
-            case OpCode::BuildMap: {
-                uint8_t count = read_byte();
-                auto map = std::make_shared<std::unordered_map<std::string, Value>>();
-                for (int i = 0; i < count; ++i) {
-                    Value val = pop();
-                    Value key = pop();
-                    (*map)[key.to_string()] = val;
-                }
-                push(Value(map));
+            case OpCode::BuildArrayLong:
+                build_array(read_long_index());
                 break;
-            }
+            case OpCode::BuildMap:
+                build_map(read_byte());
+                break;
+            case OpCode::BuildMapLong:
+                build_map(read_long_index());
+                break;
             case OpCode::IndexGet:
                 binary(index_get);
                 break;
@@ -1290,28 +1301,12 @@ vm_exit_ok:;
                 }
                 break;
             }
-            case OpCode::CheckType: {
-                uint8_t const_idx = read_byte();
-                std::string type_name = chunk.constants[const_idx].to_string();
-                for (char& c : type_name) c = std::tolower(static_cast<unsigned char>(c));
-
-                Value val = pop();
-                bool match = false;
-                if (type_name == "number" || type_name == "num") match = val.is_number();
-                else if (type_name == "string" || type_name == "str") match = val.is_string();
-                else if (type_name == "bool" || type_name == "boolean") match = val.is_bool();
-                else if (type_name == "array" || type_name == "list") match = val.is_array();
-                else if (type_name == "map" || type_name == "dict") match = val.is_map();
-                else if (type_name == "nil" || type_name == "null") match = val.is_nil();
-                else if (type_name == "function" || type_name == "fn" || type_name == "callable") match = val.is_callable();
-                else if (val.is_map()) {
-                    auto m = val.as_map();
-                    auto it = m->find("__type__");
-                    if (it != m->end() && it->second.to_string() == type_name) match = true;
-                }
-                push(Value(match));
+            case OpCode::CheckType:
+                check_type(read_byte());
                 break;
-            }
+            case OpCode::CheckTypeLong:
+                check_type(read_long_index());
+                break;
             case OpCode::Call: {
                 SafepointManager::instance().poll_safepoint();
                 uint8_t arg_count = read_byte();

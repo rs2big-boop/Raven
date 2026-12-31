@@ -47,13 +47,16 @@ static bool check_and_run_embedded_native(int argc, char* argv[]) {
 
     uint64_t payload_size = 0;
     file.read(reinterpret_cast<char*>(&payload_size), sizeof(payload_size));
-    if (payload_size == 0 || static_cast<std::streamsize>(payload_size) + 24 > file_size) {
+    if (payload_size == 0 || payload_size > static_cast<uint64_t>(file_size - 24)) {
         return false;
     }
 
     file.seekg(file_size - 24 - payload_size);
     std::string payload(payload_size, '\0');
-    file.read(&payload[0], payload_size);
+    if (!file.read(payload.data(), static_cast<std::streamsize>(payload_size))) {
+        std::cerr << "Fatal error: Embedded payload is truncated.\n";
+        std::exit(1);
+    }
 
     if (is_src) {
         Lexer lexer(payload);
@@ -172,19 +175,19 @@ int main(int argc, char* argv[]) {
 
         Compiler compiler(chunk);
         if (!compiler.compile(statements)) {
-            std::cerr << "Compilation failed.\n";
+            std::cerr << compiler.error_message() << "\n";
             return 1;
         }
-    }
-
-    if (disasm) {
-        chunk.disassemble(std::cout, file_path);
     }
 
     auto verify_res = BytecodeVerifier::verify(chunk);
     if (!verify_res.is_valid) {
         std::cerr << "Bytecode Verification Error: " << verify_res.error_message << "\n";
         return 70;
+    }
+
+    if (disasm) {
+        chunk.disassemble(std::cout, file_path);
     }
 
     VM vm(std::cout);

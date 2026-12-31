@@ -13,6 +13,7 @@ public:
     explicit Compiler(Chunk& chunk);
 
     bool compile(const std::vector<std::shared_ptr<Stmt>>& statements);
+    const std::string& error_message() const { return error_message_; }
 
     // ExprVisitor
     void visit(const BinaryExpr& expr) override;
@@ -81,8 +82,11 @@ private:
     uint32_t make_constant(Value value);
 
     int resolve_local(const Token& name);
+    void add_local(const Token& name);
+    [[noreturn]] void fail(const std::string& message) const;
 
     Chunk& chunk_;
+    std::string error_message_;
     int current_line_ = 1;
     std::vector<Local> locals_;
     std::vector<LoopContext> loop_stack_;

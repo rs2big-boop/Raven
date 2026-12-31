@@ -2,6 +2,18 @@
 
 All notable changes to the Raven programming language are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Corvus now uses 24-bit operands when `is` type checks refer to constants beyond index 255.
+- Array and map literals with more than 255 entries use wide collection instructions. Duplicate map keys follow source order (last value wins), matching the interpreter.
+- Explicit bytecode compilation rejects unsupported constructs and operand overflows instead of silently truncating or dropping code. Standalone packaging falls back to the AST runtime when a valid program cannot be lowered.
+- The canonical bytecode verifier checks instruction boundaries, function entries and arity, string operands and source-line tables. VM execution rejects malformed chunks, and disassembly occurs after verification. Deserialization rejects unknown tags and truncated payloads without allocating their claimed full lengths.
+
+### Testing
+- Add regression tests for wide operands, invalid bytecode, compiler limits and standalone interpreter fallback.
+- Run non-publishing pull-request CI on Windows and macOS as well as Linux. Existing Linux benchmark output checks now include an equivalent Go program alongside Rust and C++.
+
 ## [1.4.0] — 2026-11-10
 
 ### Added

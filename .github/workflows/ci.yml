@@ -24,8 +24,8 @@ jobs:
     - name: Build Raven Toolchain (raven, ravenc, rvm)
       run: cmake --build build --config Release
 
-    - name: Run Full Test Suite (272 Tests)
-      run: ctest --test-dir build --output-on-failure
+    - name: Run Full Test Suite
+      run: ctest --test-dir build --output-on-failure --no-tests=error
 
     - name: Test Native AOT Compiler (ravenc --native / raven build)
       run: |
@@ -88,4 +88,51 @@ jobs:
           rustc -O tests/benchmark/logs/normalize.rs -o build/rust-logs
           extra+=(build/rust-logs)
         fi
+        if command -v go >/dev/null; then
+          go version
+          go build -o build/go-logs tests/benchmark/logs/normalize.go
+          extra+=(build/go-logs)
+        fi
         python3 tests/benchmark/logs/compare.py build/rvm build/cpp-logs "${extra[@]}"
+
+  platform-tests:
+    name: Build and test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Windows dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          vcpkg install openssl:x64-windows gtest:x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          brew install googletest openssl@3
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+
+      - name: Build all tools and tests
+        run: cmake --build build --config Release --parallel 2
+
+      - name: Run tests on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Standalone binaries still need the runtime's shared dependencies.
+          $env:PATH = "$pwd/build/Release;$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin;$env:PATH"
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
+          exit $LASTEXITCODE
+
+      - name: Run tests on macOS
+        if: runner.os == 'macOS'
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error

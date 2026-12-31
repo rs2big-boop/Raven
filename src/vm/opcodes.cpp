@@ -37,10 +37,13 @@ std::string opcode_name(OpCode op) {
         case OpCode::Loop:          return "LOOP";
         case OpCode::BuildArray:    return "BUILD_ARRAY";
         case OpCode::BuildMap:      return "BUILD_MAP";
+        case OpCode::BuildArrayLong: return "BUILD_ARRAY_LONG";
+        case OpCode::BuildMapLong: return "BUILD_MAP_LONG";
         case OpCode::IndexGet:      return "INDEX_GET";
         case OpCode::IndexSet:      return "INDEX_SET";
         case OpCode::Length:        return "LENGTH";
         case OpCode::CheckType:     return "CHECK_TYPE";
+        case OpCode::CheckTypeLong: return "CHECK_TYPE_LONG";
         case OpCode::Call:          return "CALL";
         case OpCode::Return:        return "RETURN";
         default:                    return "UNKNOWN";
@@ -60,6 +63,15 @@ int opcode_operand_count(OpCode op) {
         case OpCode::CheckType:
         case OpCode::Call:
             return 1;
+
+        case OpCode::ConstantLong:
+        case OpCode::DefineGlobalLong:
+        case OpCode::GetGlobalLong:
+        case OpCode::SetGlobalLong:
+        case OpCode::CheckTypeLong:
+        case OpCode::BuildArrayLong:
+        case OpCode::BuildMapLong:
+            return 3;
 
         case OpCode::JumpIfFalse:
         case OpCode::JumpIfNotNil:

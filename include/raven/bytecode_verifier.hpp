@@ -2,6 +2,7 @@
 
 #include <string>
 #include <vector>
+#include <utility>
 #include "raven/bytecode.hpp"
 
 namespace raven {
@@ -16,11 +17,18 @@ public:
     static VerificationResult verify(const Chunk& chunk) {
         const auto& code = chunk.code;
         const auto& constants = chunk.constants;
+        if (chunk.lines.size() != code.size()) {
+            return {false, "Source line table does not match code size"};
+        }
+        // Validate branch and function targets only after decoding all instruction boundaries.
+        std::vector<bool> boundaries(code.size() + 1, false);
+        std::vector<std::pair<size_t, size_t>> targets;
         size_t offset = 0;
 
         while (offset < code.size()) {
+            boundaries[offset] = true;
             uint8_t raw_op = code[offset];
-            if (raw_op > static_cast<uint8_t>(OpCode::Return)) {
+            if (raw_op > static_cast<uint8_t>(OpCode::BuildMapLong)) {
                 return {false, "Invalid opcode byte " + std::to_string(static_cast<int>(raw_op)) + " at offset " + std::to_string(offset)};
             }
 
@@ -38,13 +46,17 @@ public:
                     if (const_idx >= constants.size()) {
                         return {false, "Constant index " + std::to_string(const_idx) + " out of bounds (pool size: " + std::to_string(constants.size()) + ") at offset " + std::to_string(offset)};
                     }
+                    if (op != OpCode::Constant && !constants[const_idx].is_string()) {
+                        return {false, "Expected string constant at offset " + std::to_string(offset)};
+                    }
                     offset += 2;
                     break;
                 }
                 case OpCode::ConstantLong:
                 case OpCode::DefineGlobalLong:
                 case OpCode::GetGlobalLong:
-                case OpCode::SetGlobalLong: {
+                case OpCode::SetGlobalLong:
+                case OpCode::CheckTypeLong: {
                     if (offset + 3 >= code.size()) {
                         return {false, "Truncated long constant operand at offset " + std::to_string(offset)};
                     }
@@ -53,6 +65,17 @@ public:
                                        |  static_cast<uint32_t>(code[offset + 3]);
                     if (const_idx >= constants.size()) {
                         return {false, "Long constant index " + std::to_string(const_idx) + " out of bounds (pool size: " + std::to_string(constants.size()) + ") at offset " + std::to_string(offset)};
+                    }
+                    if (op != OpCode::ConstantLong && !constants[const_idx].is_string()) {
+                        return {false, "Expected string constant at offset " + std::to_string(offset)};
+                    }
+                    offset += 4;
+                    break;
+                }
+                case OpCode::BuildArrayLong:
+                case OpCode::BuildMapLong: {
+                    if (offset + 3 >= code.size()) {
+                        return {false, "Truncated long collection operand at offset " + std::to_string(offset)};
                     }
                     offset += 4;
                     break;
@@ -79,6 +102,7 @@ public:
                     if (target > code.size()) {
                         return {false, "Jump target " + std::to_string(target) + " exceeds code bounds at offset " + std::to_string(offset)};
                     }
+                    targets.emplace_back(offset, target);
                     offset += 3;
                     break;
                 }
@@ -90,6 +114,7 @@ public:
                     if (offset + 3 < jump) {
                         return {false, "Loop underflow target at offset " + std::to_string(offset)};
                     }
+                    targets.emplace_back(offset, offset + 3 - jump);
                     offset += 3;
                     break;
                 }
@@ -100,6 +125,24 @@ public:
             }
         }
 
+        boundaries[code.size()] = true;
+        for (const auto& [source, target] : targets) {
+            if (!boundaries[target]) {
+                return {false, "Branch at offset " + std::to_string(source) +
+                    " targets the middle of an instruction"};
+            }
+        }
+        for (const auto& constant : constants) {
+            if (!constant.is_callable()) continue;
+            auto* fn = dynamic_cast<BytecodeFunction*>(constant.as_callable().get());
+            if (!fn) continue;
+            if (fn->entry_ip() >= code.size() || !boundaries[fn->entry_ip()]) {
+                return {false, "Invalid function entry for " + fn->name()};
+            }
+            if (fn->arity() < 0 || fn->arity() > 255) {
+                return {false, "Invalid function arity for " + fn->name()};
+            }
+        }
         return {true, ""};
     }
 };

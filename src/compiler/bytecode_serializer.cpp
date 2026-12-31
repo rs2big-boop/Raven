@@ -1,9 +1,28 @@
 #include "raven/bytecode_serializer.hpp"
 
+#include <array>
+#include <algorithm>
+#include <limits>
 #include <cstring>
 #include <fstream>
 
 namespace raven {
+
+namespace {
+// Read incrementally; a truncated file with a forged length must not
+// allocate gigabytes before proving those bytes exist.
+template <typename Container>
+bool read_bytes(std::istream& in, Container& dest, uint32_t count) {
+    std::array<char, 8192> buffer{};
+    while (count != 0) {
+        auto amount = std::min<size_t>(count, buffer.size());
+        if (!in.read(buffer.data(), static_cast<std::streamsize>(amount))) return false;
+        dest.insert(dest.end(), buffer.data(), buffer.data() + amount);
+        count -= static_cast<uint32_t>(amount);
+    }
+    return true;
+}
+} // namespace
 
 enum class SerializedType : uint8_t {
     Nil = 0,
@@ -89,9 +108,8 @@ bool BytecodeSerializer::serialize(const Chunk& chunk, std::ostream& out) {
 }
 
 bool BytecodeSerializer::deserialize(std::istream& in, Chunk& chunk) {
-    chunk.code.clear();
-    chunk.constants.clear();
-    chunk.lines.clear();
+    // Commit only after the entire payload is parsed successfully.
+    Chunk decoded;
 
     // 1. Magic & Version
     uint32_t magic = 0;
@@ -106,7 +124,7 @@ bool BytecodeSerializer::deserialize(std::istream& in, Chunk& chunk) {
 
     // 2. Constant pool
     uint32_t const_count = 0;
-    if (!read_raw(in, const_count)) return false;
+    if (!read_raw(in, const_count) || const_count > (1u << 24)) return false;
 
     for (uint32_t i = 0; i < const_count; ++i) {
         SerializedType type;
@@ -114,65 +132,61 @@ bool BytecodeSerializer::deserialize(std::istream& in, Chunk& chunk) {
 
         switch (type) {
             case SerializedType::Nil:
-                chunk.constants.push_back(Value());
+                decoded.constants.push_back(Value());
                 break;
             case SerializedType::Bool: {
                 uint8_t b = 0;
-                if (!read_raw(in, b)) return false;
-                chunk.constants.push_back(Value(b != 0));
+                if (!read_raw(in, b) || b > 1) return false;
+                decoded.constants.push_back(Value(b != 0));
                 break;
             }
             case SerializedType::Number: {
                 double num = 0.0;
                 if (!read_raw(in, num)) return false;
-                chunk.constants.push_back(Value(num));
+                decoded.constants.push_back(Value(num));
                 break;
             }
             case SerializedType::String: {
                 uint32_t len = 0;
                 if (!read_raw(in, len)) return false;
-                std::string str(len, '\0');
-                in.read(&str[0], len);
-                if (!in.good()) return false;
-                chunk.constants.push_back(Value(std::move(str)));
+                std::string str;
+                if (!read_bytes(in, str, len)) return false;
+                decoded.constants.push_back(Value(std::move(str)));
                 break;
             }
             case SerializedType::BytecodeFunction: {
                 uint32_t len = 0;
                 if (!read_raw(in, len)) return false;
-                std::string fn_name(len, '\0');
-                in.read(&fn_name[0], len);
-                if (!in.good()) return false;
+                std::string fn_name;
+                if (!read_bytes(in, fn_name, len)) return false;
                 int32_t arity = 0;
-                if (!read_raw(in, arity)) return false;
+                if (!read_raw(in, arity) || arity < 0 || arity > 255) return false;
                 uint64_t entry_ip = 0;
-                if (!read_raw(in, entry_ip)) return false;
+                if (!read_raw(in, entry_ip) || entry_ip > std::numeric_limits<size_t>::max()) return false;
                 auto fn = std::make_shared<BytecodeFunction>(std::move(fn_name), arity, static_cast<size_t>(entry_ip));
-                chunk.constants.push_back(Value(fn));
+                decoded.constants.push_back(Value(fn));
                 break;
             }
+            default:
+                return false;
         }
     }
 
     // 3. Bytecode instructions
     uint32_t code_size = 0;
     if (!read_raw(in, code_size)) return false;
-    chunk.code.resize(code_size);
-    if (code_size > 0) {
-        in.read(reinterpret_cast<char*>(chunk.code.data()), code_size);
-        if (!in.good()) return false;
-    }
+    if (!read_bytes(in, decoded.code, code_size)) return false;
 
     // 4. Source lines
     uint32_t lines_size = 0;
-    if (!read_raw(in, lines_size)) return false;
-    chunk.lines.resize(lines_size);
+    if (!read_raw(in, lines_size) || lines_size != code_size) return false;
     for (uint32_t i = 0; i < lines_size; ++i) {
         int32_t line = 0;
         if (!read_raw(in, line)) return false;
-        chunk.lines[i] = line;
+        decoded.lines.push_back(line);
     }
 
+    chunk = std::move(decoded);
     return true;
 }
 

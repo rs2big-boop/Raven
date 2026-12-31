@@ -236,18 +236,20 @@ int main(int argc, char* argv[]) {
             Chunk chunk;
             Compiler compiler(chunk);
             if (!compiler.compile(statements)) {
-                std::cerr << "Compilation failed.\n";
-                return 1;
+                // The AST runtime can execute valid language features that the
+                // bytecode compiler cannot yet lower faithfully.
+                std::cerr << compiler.error_message() << "; packaging source instead.\n";
+                payload = ss.str();
+                magic = RAVEN_NATIVE_SRC_MAGIC;
+            } else {
+                if (disasm) chunk.disassemble(std::cout, input_path);
+                std::ostringstream payload_stream(std::ios::binary);
+                if (!BytecodeSerializer::serialize(chunk, payload_stream)) {
+                    std::cerr << "Error: Failed to serialize bytecode payload.\n";
+                    return 1;
+                }
+                payload = payload_stream.str();
             }
-            if (disasm) {
-                chunk.disassemble(std::cout, input_path);
-            }
-            std::ostringstream payload_stream(std::ios::binary);
-            if (!BytecodeSerializer::serialize(chunk, payload_stream)) {
-                std::cerr << "Error: Failed to serialize bytecode payload.\n";
-                return 1;
-            }
-            payload = payload_stream.str();
         }
 
         uint64_t payload_size = static_cast<uint64_t>(payload.size());
@@ -299,7 +301,7 @@ int main(int argc, char* argv[]) {
     Chunk chunk;
     Compiler compiler(chunk);
     if (!compiler.compile(statements)) {
-        std::cerr << "Compilation failed.\n";
+        std::cerr << compiler.error_message() << "\n";
         return 1;
     }
 

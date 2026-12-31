@@ -1825,3 +1825,178 @@ TEST(InterpreterTest, MoveInsideUsingSuppressesRAIICleanup) {
 
 
 
+
+// A large constant pool used to silently truncate the type-name index to 8 bits.
+TEST(InterpreterTest, BytecodeTypeChecksBeyond256Constants) {
+    std::string source;
+    for (int i = 0; i < 300; ++i)
+        source += "let unique_" + std::to_string(i) + " = " + std::to_string(i) + ";\n";
+    source += "println(42 is Number);\nprintln(\"x\" is Number);\nprintln(\"x\" is String);\n";
+    EXPECT_EQ(run_code(source), "true\nfalse\ntrue\n");
+    EXPECT_EQ(run_vm_code(source), "true\nfalse\ntrue\n");
+
+    Lexer lexer(source);
+    Parser parser(lexer.tokenize());
+    Chunk original;
+    Compiler compiler(original);
+    ASSERT_TRUE(compiler.compile(parser.parse()));
+    ASSERT_TRUE(BytecodeVerifier::verify(original).is_valid);
+    std::stringstream bytes(std::ios::in | std::ios::out | std::ios::binary);
+    ASSERT_TRUE(BytecodeSerializer::serialize(original, bytes));
+    Chunk loaded;
+    ASSERT_TRUE(BytecodeSerializer::deserialize(bytes, loaded));
+    ASSERT_TRUE(BytecodeVerifier::verify(loaded).is_valid);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(loaded), InterpretResult::Ok);
+    EXPECT_EQ(out.str(), "true\nfalse\ntrue\n");
+}
+
+TEST(InterpreterTest, BytecodeVerifierRejectsBranchIntoOperand) {
+    Chunk chunk;
+    chunk.add_constant(Value(1.0));
+    chunk.write_op(OpCode::Jump, 1);
+    chunk.write(0, 1);
+    chunk.write(1, 1);
+    chunk.write_op(OpCode::Constant, 1);
+    chunk.write(0, 1);
+    chunk.write_op(OpCode::Return, 1);
+    EXPECT_FALSE(BytecodeVerifier::verify(chunk).is_valid);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(chunk), InterpretResult::RuntimeError);
+}
+
+TEST(InterpreterTest, BytecodeVerifierRejectsLoopIntoOperand) {
+    Chunk chunk;
+    chunk.add_constant(Value(1.0));
+    chunk.write_op(OpCode::Constant, 1);
+    chunk.write(0, 1);
+    chunk.write_op(OpCode::Loop, 1);
+    chunk.write(0, 1);
+    chunk.write(4, 1);
+    EXPECT_FALSE(BytecodeVerifier::verify(chunk).is_valid);
+}
+
+TEST(InterpreterTest, BytecodeVerifierRejectsInvalidFunctionEntryAndArity) {
+    Chunk chunk;
+    chunk.write_op(OpCode::Return, 1);
+    chunk.add_constant(Value(std::make_shared<BytecodeFunction>("bad", 0, 1)));
+    EXPECT_FALSE(BytecodeVerifier::verify(chunk).is_valid);
+    chunk.constants.clear();
+    chunk.add_constant(Value(std::make_shared<BytecodeFunction>("bad", 256, 0)));
+    EXPECT_FALSE(BytecodeVerifier::verify(chunk).is_valid);
+}
+
+TEST(InterpreterTest, BytecodeVerifierRejectsInvalidLineTableAndGlobalName) {
+    Chunk chunk;
+    chunk.code.push_back(static_cast<uint8_t>(OpCode::Return));
+    EXPECT_FALSE(BytecodeVerifier::verify(chunk).is_valid);
+    chunk.code.clear();
+    chunk.add_constant(Value(123.0));
+    chunk.write_op(OpCode::GetGlobal, 1);
+    chunk.write(0, 1);
+    EXPECT_FALSE(BytecodeVerifier::verify(chunk).is_valid);
+}
+
+TEST(InterpreterTest, BytecodeVMRejectsInvalidLocalSlot) {
+    Chunk chunk;
+    chunk.write_op(OpCode::GetLocal, 1);
+    chunk.write(255, 1);
+    chunk.write_op(OpCode::Return, 1);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(chunk), InterpretResult::RuntimeError);
+}
+
+TEST(InterpreterTest, BytecodeDeserializerRejectsMalformedLengthsAndTypes) {
+    const auto reject = [](std::string suffix, uint32_t count) {
+        std::stringstream bytes(std::ios::in | std::ios::out | std::ios::binary);
+        const uint32_t magic = BytecodeSerializer::MAGIC;
+        const uint32_t version = BytecodeSerializer::VERSION;
+        bytes.write(reinterpret_cast<const char*>(&magic), sizeof(magic));
+        bytes.write(reinterpret_cast<const char*>(&version), sizeof(version));
+        bytes.write(reinterpret_cast<const char*>(&count), sizeof(count));
+        bytes << suffix;
+        Chunk existing;
+        existing.write_op(OpCode::Return, 9);
+        EXPECT_FALSE(BytecodeSerializer::deserialize(bytes, existing));
+        ASSERT_EQ(existing.code.size(), 1u);
+        EXPECT_EQ(existing.lines[0], 9);
+    };
+    reject(std::string(1, static_cast<char>(255)), 1);
+    reject(std::string("\x01\x02", 2), 1);
+    const uint32_t huge = 0xffffffffu;
+    const std::string length(reinterpret_cast<const char*>(&huge), sizeof(huge));
+    reject(std::string(1, '\x03') + length, 1); // truncated string
+    reject(length, 0); // truncated bytecode
+    reject("", huge); // out-of-range constant count
+}
+
+TEST(InterpreterTest, BytecodeLargeCollectionLiteralsAndDuplicateMapKeys) {
+    std::string source = "let values = [";
+    for (int i = 0; i < 300; ++i) {
+        if (i != 0) source += ",";
+        source += std::to_string(i);
+    }
+    source += "];\nlet mapping = {";
+    for (int i = 0; i < 300; ++i) {
+        if (i != 0) source += ",";
+        source += "\"key" + std::to_string(i) + "\":" + std::to_string(i);
+    }
+    source += ", \"key0\": 999};\n";
+    source += "println(len(values));\nprintln(values[299]);\nprintln(len(mapping));\n"
+              "println(mapping[\"key299\"]);\nprintln(mapping[\"key0\"]);\n"
+              "println({\"k\": 1, \"k\": 2}[\"k\"]);\n";
+    const std::string expected = "300\n299\n300\n299\n999\n2\n";
+    EXPECT_EQ(run_code(source), expected);
+    EXPECT_EQ(run_vm_code(source), expected);
+}
+
+TEST(InterpreterTest, BytecodeRejectsTruncatedOrOversizedCollectionOperand) {
+    Chunk chunk;
+    chunk.write_op(OpCode::BuildArrayLong, 1);
+    chunk.write(255, 1);
+    EXPECT_FALSE(BytecodeVerifier::verify(chunk).is_valid);
+    chunk.write(255, 1);
+    chunk.write(255, 1);
+    chunk.write_op(OpCode::Return, 1);
+    ASSERT_TRUE(BytecodeVerifier::verify(chunk).is_valid);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(chunk), InterpretResult::RuntimeError);
+}
+
+TEST(InterpreterTest, BytecodeCompilerRejectsUnsupportedFeaturesWithoutPartialOutput) {
+    const std::vector<std::string> sources = {
+        "fn greet(name = \"world\") { return name; }\nprintln(greet());",
+        "let arr = [1, ...[2, 3]];\nprintln(len(arr));",
+        "try { throw \"oops\"; } catch (err) { println(err); }",
+    };
+    for (const auto& source : sources) {
+        Lexer lexer(source);
+        Parser parser(lexer.tokenize());
+        auto statements = parser.parse();
+        ASSERT_FALSE(parser.has_error()) << source;
+        Chunk chunk;
+        Compiler compiler(chunk);
+        EXPECT_FALSE(compiler.compile(statements)) << source;
+        EXPECT_NE(compiler.error_message().find("interpreter"), std::string::npos);
+        EXPECT_TRUE(chunk.code.empty());
+    }
+}
+
+TEST(InterpreterTest, BytecodeCompilerRejectsOversizedJumpInsteadOfTruncating) {
+    std::string source = "if (true) {\n";
+    for (int i = 0; i < 17000; ++i) source += "println(1);\n";
+    source += "}\n";
+    Lexer lexer(source);
+    Parser parser(lexer.tokenize());
+    auto statements = parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    Chunk chunk;
+    Compiler compiler(chunk);
+    EXPECT_FALSE(compiler.compile(statements));
+    EXPECT_NE(compiler.error_message().find("branch"), std::string::npos);
+    EXPECT_TRUE(chunk.code.empty());
+}

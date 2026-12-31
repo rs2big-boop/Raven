@@ -75,5 +75,20 @@ This document outlines the development trajectory of the Raven programming langu
 
 ---
 
+## Engineering gates for competing with established languages
+
+Raven's goal is to be excellent across the complete developer experience, not to claim universal superiority from one microbenchmark. New work should be evaluated against these concrete gates:
+
+| Area | Release gate |
+|---|---|
+| Language semantics | Interpreter, Corvus and AOT agree on supported programs; explicitly report backend limitations instead of silently compiling incorrect code. Add differential regressions for each semantic change. |
+| Reliability | Verify bytecode before execution/disassembly; test malformed input, ownership invariants, cancellation and resource cleanup; run sanitizers and stress tests. Bytecode validation is not a sandbox. |
+| Performance | Reproducible, output-checked comparisons against Rust, Go and C++ for startup, compute, I/O, memory, and concurrent workloads. Record tool versions and distinguish compilation time from execution time. |
+| Portability | Build, test and smoke-check the CLI on Linux, Windows and macOS before distribution. Keep release publishing separate from PR validation. |
+| Toolchain | Test initialization, formatting, analysis, debugging, packages and installed CLI paths end to end; verify versioned installation assets. |
+| Ecosystem | Prioritize stable APIs, deterministic dependency resolution, interoperability and real-world workloads over syntax proliferation. |
+
+These gates are ongoing work. A passing benchmark or successful build does not establish production readiness or superiority over every workload.
+
 ## Contributing to the Roadmap
 Proposals for new features or shifts in milestone priorities should be submitted as an Issue on GitHub: https://github.com/rs2big-boop/Raven

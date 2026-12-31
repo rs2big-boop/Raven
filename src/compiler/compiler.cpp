@@ -1,17 +1,36 @@
 #include "raven/compiler.hpp"
+#include <algorithm>
+#include <stdexcept>
 
 namespace raven {
 
 Compiler::Compiler(Chunk& chunk) : chunk_(chunk) {}
 
 bool Compiler::compile(const std::vector<std::shared_ptr<Stmt>>& statements) {
-    for (const auto& stmt : statements) {
-        if (stmt) {
-            stmt->accept(*this);
+    error_message_.clear();
+    try {
+        for (const auto& stmt : statements) {
+            if (stmt) stmt->accept(*this);
         }
+        emit_op(OpCode::Return);
+        return true;
+    } catch (const std::runtime_error& error) {
+        error_message_ = error.what();
+        chunk_ = Chunk{};
+        locals_.clear();
+        loop_stack_.clear();
+        scope_depth_ = 0;
+        return false;
     }
-    emit_op(OpCode::Return);
-    return true;
+}
+
+[[noreturn]] void Compiler::fail(const std::string& message) const {
+    throw std::runtime_error("Bytecode compilation: " + message);
+}
+
+void Compiler::add_local(const Token& name) {
+    if (locals_.size() >= 256) fail("too many local variables (maximum 256)");
+    locals_.push_back(Local{name, scope_depth_});
 }
 
 void Compiler::emit_byte(uint8_t byte, int line) {
@@ -31,6 +50,7 @@ int Compiler::emit_jump(OpCode op, int line) {
 
 void Compiler::patch_jump(int offset) {
     int jump = static_cast<int>(chunk_.code.size()) - offset - 2;
+    if (jump < 0 || jump > 65535) fail("branch exceeds 65535 byte limit");
     chunk_.code[offset] = static_cast<uint8_t>((jump >> 8) & 0xff);
     chunk_.code[offset + 1] = static_cast<uint8_t>(jump & 0xff);
 }
@@ -39,6 +59,7 @@ void Compiler::emit_loop(int loop_start, int line) {
     uint32_t safepoint_offset = static_cast<uint32_t>(chunk_.code.size());
     emit_op(OpCode::Loop, line);
     int jump = static_cast<int>(chunk_.code.size()) - loop_start + 2;
+    if (jump < 0 || jump > 65535) fail("loop exceeds 65535 byte limit");
     emit_byte(static_cast<uint8_t>((jump >> 8) & 0xff), line);
     emit_byte(static_cast<uint8_t>(jump & 0xff), line);
 
@@ -50,6 +71,7 @@ void Compiler::emit_loop(int loop_start, int line) {
 }
 
 uint32_t Compiler::make_constant(Value value) {
+    if (chunk_.constants.size() >= (1u << 24)) fail("constant pool exceeds 24-bit limit");
     int constant = chunk_.add_constant(std::move(value));
     return static_cast<uint32_t>(constant);
 }
@@ -124,9 +146,16 @@ void Compiler::visit(const BinaryExpr& expr) {
         } else {
             type_name = "unknown";
         }
-        uint8_t const_idx = make_constant(Value(type_name));
-        emit_op(OpCode::CheckType);
-        emit_byte(const_idx);
+        uint32_t const_idx = make_constant(Value(type_name));
+        if (const_idx < 256) {
+            emit_op(OpCode::CheckType);
+            emit_byte(static_cast<uint8_t>(const_idx));
+        } else {
+            emit_op(OpCode::CheckTypeLong);
+            emit_byte(static_cast<uint8_t>(const_idx >> 16));
+            emit_byte(static_cast<uint8_t>(const_idx >> 8));
+            emit_byte(static_cast<uint8_t>(const_idx));
+        }
         return;
     }
 
@@ -165,6 +194,7 @@ void Compiler::visit(const LiteralExpr& expr) {
 }
 
 void Compiler::visit(const UnaryExpr& expr) {
+    if (expr.op.type == TokenType::DotDotDot) fail("spread requires the interpreter");
     if (expr.op.type == TokenType::Move) {
         const auto* var_expr = dynamic_cast<const VariableExpr*>(expr.right.get());
         if (var_expr) {
@@ -248,6 +278,7 @@ void Compiler::visit(const LogicalExpr& expr) {
 }
 
 void Compiler::visit(const CallExpr& expr) {
+    if (expr.arguments.size() > 255) fail("too many call arguments (maximum 255)");
     if (auto* var = dynamic_cast<const VariableExpr*>(expr.callee.get())) {
         const std::string& name = var->name.lexeme;
         int arity = static_cast<int>(expr.arguments.size());
@@ -322,14 +353,23 @@ void Compiler::visit(const CallExpr& expr) {
 }
 
 void Compiler::visit(const ArrayExpr& expr) {
+    if (expr.elements.size() >= (1u << 24)) fail("array literal exceeds 24-bit limit");
     for (const auto& elem : expr.elements) {
         elem->accept(*this);
     }
     // BuildArray allocates a heap object; record a StackMap so the GC can
     // enumerate live roots if a safepoint is taken inside the allocator.
     uint32_t safepoint_offset = static_cast<uint32_t>(chunk_.code.size());
-    emit_op(OpCode::BuildArray);
-    emit_byte(static_cast<uint8_t>(expr.elements.size()));
+    const auto count = expr.elements.size();
+    if (count < 256) {
+        emit_op(OpCode::BuildArray);
+        emit_byte(static_cast<uint8_t>(count));
+    } else {
+        emit_op(OpCode::BuildArrayLong);
+        emit_byte(static_cast<uint8_t>(count >> 16));
+        emit_byte(static_cast<uint8_t>(count >> 8));
+        emit_byte(static_cast<uint8_t>(count));
+    }
 
     StackMap sm;
     sm.bytecode_offset = safepoint_offset;
@@ -339,14 +379,24 @@ void Compiler::visit(const ArrayExpr& expr) {
 }
 
 void Compiler::visit(const MapExpr& expr) {
+    if (expr.entries.size() >= (1u << 24)) fail("map literal exceeds 24-bit limit");
     for (const auto& entry : expr.entries) {
         entry.first->accept(*this);
-        entry.second->accept(*this);
+        if (entry.second) entry.second->accept(*this);
+        else emit_op(OpCode::Nil);
     }
     // BuildMap allocates a heap object; record a StackMap for the same reason.
     uint32_t safepoint_offset = static_cast<uint32_t>(chunk_.code.size());
-    emit_op(OpCode::BuildMap);
-    emit_byte(static_cast<uint8_t>(expr.entries.size()));
+    const auto count = expr.entries.size();
+    if (count < 256) {
+        emit_op(OpCode::BuildMap);
+        emit_byte(static_cast<uint8_t>(count));
+    } else {
+        emit_op(OpCode::BuildMapLong);
+        emit_byte(static_cast<uint8_t>(count >> 16));
+        emit_byte(static_cast<uint8_t>(count >> 8));
+        emit_byte(static_cast<uint8_t>(count));
+    }
 
     StackMap sm;
     sm.bytecode_offset = safepoint_offset;
@@ -391,12 +441,17 @@ void Compiler::visit(const PropertyAssignExpr& expr) {
 }
 
 void Compiler::visit(const LambdaExpr& expr) {
+    if (expr.params.size() > 255) fail("too many parameters (maximum 255)");
+    if (expr.is_variadic || std::any_of(expr.param_defaults.begin(), expr.param_defaults.end(),
+        [](const auto& value) { return static_cast<bool>(value); })) {
+        fail("default or variadic parameters require the interpreter");
+    }
     int jump_over = emit_jump(OpCode::Jump);
     size_t entry_ip = chunk_.code.size();
 
     scope_depth_++;
     for (const auto& param : expr.params) {
-        locals_.push_back(Local{param, scope_depth_});
+        add_local(param);
     }
 
     for (const auto& s : expr.body) {
@@ -435,7 +490,7 @@ void Compiler::visit(const MatchExpr& expr) {
     expr.value->accept(*this);
     std::string temp_name = "__match_val_" + std::to_string(chunk_.code.size());
     Token temp_token{TokenType::Identifier, temp_name, 0, 0};
-    locals_.push_back(Local{temp_token, scope_depth_});
+    add_local(temp_token);
     uint8_t temp_slot = static_cast<uint8_t>(locals_.size() - 1);
 
     std::vector<int> end_jumps;
@@ -502,7 +557,7 @@ void Compiler::visit(const VarDeclStmt& stmt) {
         emit_op(OpCode::Nil);
     }
     if (scope_depth_ > 0) {
-        locals_.push_back(Local{stmt.name, scope_depth_});
+        add_local(stmt.name);
     } else {
         uint32_t name = make_constant(Value(stmt.name.lexeme));
         emit_define_global(name, stmt.name.line);
@@ -510,21 +565,8 @@ void Compiler::visit(const VarDeclStmt& stmt) {
 }
 
 void Compiler::visit(const DestructureStmt& stmt) {
-    if (stmt.initializer) {
-        stmt.initializer->accept(*this);
-    } else {
-        emit_op(OpCode::Nil);
-    }
-    emit_op(OpCode::Pop);
-    for (const auto& name : stmt.names) {
-        emit_op(OpCode::Nil, name.line);
-        if (scope_depth_ > 0) {
-            locals_.push_back(Local{name, scope_depth_});
-        } else {
-            uint32_t name_const = make_constant(Value(name.lexeme));
-            emit_define_global(name_const, name.line);
-        }
-    }
+    (void)stmt;
+    fail("destructuring requires the interpreter");
 }
 
 void Compiler::visit(const UsingStmt& stmt) {
@@ -534,7 +576,7 @@ void Compiler::visit(const UsingStmt& stmt) {
     } else {
         emit_op(OpCode::Nil);
     }
-    locals_.push_back(Local{stmt.name, scope_depth_});
+    add_local(stmt.name);
     for (const auto& s : stmt.body) {
         if (s) s->accept(*this);
     }
@@ -615,13 +657,13 @@ void Compiler::visit(const ForInStmt& stmt) {
     stmt.iterable->accept(*this);
     std::string iter_name = "__for_iter_" + std::to_string(chunk_.code.size());
     Token iter_token{TokenType::Identifier, iter_name, stmt.variable.line, 0};
-    locals_.push_back(Local{iter_token, scope_depth_});
+    add_local(iter_token);
     uint8_t iter_slot = static_cast<uint8_t>(locals_.size() - 1);
 
     emit_constant(Value(0.0));
     std::string idx_name = "__for_idx_" + std::to_string(chunk_.code.size());
     Token idx_token{TokenType::Identifier, idx_name, stmt.variable.line, 0};
-    locals_.push_back(Local{idx_token, scope_depth_});
+    add_local(idx_token);
     uint8_t idx_slot = static_cast<uint8_t>(locals_.size() - 1);
 
     emit_op(OpCode::GetLocal);
@@ -629,11 +671,11 @@ void Compiler::visit(const ForInStmt& stmt) {
     emit_op(OpCode::Length);
     std::string len_name = "__for_len_" + std::to_string(chunk_.code.size());
     Token len_token{TokenType::Identifier, len_name, stmt.variable.line, 0};
-    locals_.push_back(Local{len_token, scope_depth_});
+    add_local(len_token);
     uint8_t len_slot = static_cast<uint8_t>(locals_.size() - 1);
 
     emit_op(OpCode::Nil);
-    locals_.push_back(Local{stmt.variable, scope_depth_});
+    add_local(stmt.variable);
     uint8_t var_slot = static_cast<uint8_t>(locals_.size() - 1);
 
     int loop_start = static_cast<int>(chunk_.code.size());
@@ -683,11 +725,11 @@ void Compiler::visit(const ForInStmt& stmt) {
     }
     scope_depth_--;
 }
-void Compiler::visit(const TryCatchStmt& /*stmt*/) {}
-void Compiler::visit(const ThrowStmt& /*stmt*/) {}
-void Compiler::visit(const ImportStmt& /*stmt*/) {}
-void Compiler::visit(const StructStmt& /*stmt*/) {}
-void Compiler::visit(const ClassStmt& /*stmt*/) {}
+void Compiler::visit(const TryCatchStmt& /*stmt*/) { fail("try/catch require the interpreter"); }
+void Compiler::visit(const ThrowStmt& /*stmt*/) { fail("throw require the interpreter"); }
+void Compiler::visit(const ImportStmt& /*stmt*/) { fail("imports require the interpreter"); }
+void Compiler::visit(const StructStmt& /*stmt*/) { fail("structs require the interpreter"); }
+void Compiler::visit(const ClassStmt& /*stmt*/) { fail("classes require the interpreter"); }
 void Compiler::visit(const BreakStmt& /*stmt*/) {
     if (loop_stack_.empty()) return;
     int pop_count = 0;
@@ -710,12 +752,17 @@ void Compiler::visit(const ContinueStmt& /*stmt*/) {
     emit_loop(loop_stack_.back().start_ip);
 }
 void Compiler::visit(const FunctionStmt& stmt) {
+    if (stmt.params.size() > 255) fail("too many parameters (maximum 255)");
+    if (stmt.is_variadic || std::any_of(stmt.param_defaults.begin(), stmt.param_defaults.end(),
+        [](const auto& value) { return static_cast<bool>(value); })) {
+        fail("default or variadic parameters require the interpreter");
+    }
     int jump_over = emit_jump(OpCode::Jump);
     size_t entry_ip = chunk_.code.size();
 
     scope_depth_++;
     for (const auto& param : stmt.params) {
-        locals_.push_back(Local{param, scope_depth_});
+        add_local(param);
     }
 
     for (const auto& s : stmt.body) {
