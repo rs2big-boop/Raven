@@ -294,3 +294,50 @@ TEST(DifferentialTest, CorvusBinaryErrors) {
     EXPECT_EQ(vm.run(chunk), InterpretResult::RuntimeError);
     EXPECT_EQ(out.str(), "Runtime error: stack underflow\n");
 }
+
+TEST(DifferentialTest, NumericLoadWithConstant) {
+    assert_differential_match(R"(
+        fn check(n) {
+            print(n + 2); print(n - 2); print(n * 2); print(n / 2); print(n % 2);
+            print(n == 2); print(n != 2); print(n < 2); print(n <= 2);
+            print(n > 2); print(n >= 2);
+        }
+        check(2); check(-3.5);
+        let x = 7;
+        print(x + 2 * x);
+        print(x + "!");
+        x = "hello";
+        print(x + 2);
+    )");
+}
+
+TEST(DifferentialTest, NumericLoadZeroDivisor) {
+    EXPECT_EQ(run_with_vm("let x = 5; print(x / 0);"), "Runtime error: division by zero.\n");
+    EXPECT_EQ(run_with_vm("let x = 5; print(x % 0);"), "Runtime error: modulo by zero.\n");
+}
+
+TEST(DifferentialTest, LocalLoadAtEndOfChunk) {
+    Chunk chunk;
+    chunk.write_op(OpCode::Constant, 1);
+    chunk.write(chunk.add_constant(Value(42)), 1);
+    chunk.write_op(OpCode::GetLocal, 1);
+    chunk.write(0, 1);
+    VM vm;
+    EXPECT_EQ(vm.run(chunk), InterpretResult::Ok);
+    EXPECT_EQ(vm.pop().as_number(), 42);
+    EXPECT_EQ(vm.pop().as_number(), 42);
+}
+
+TEST(DifferentialTest, AssignmentResultAndDiscard) {
+    assert_differential_match(R"(
+        let label = "first";
+        label = "a string longer than the small string buffer";
+        print(label);
+        fn update(n) {
+            let copy = n;
+            copy = copy + 3;
+            return copy = copy * 2;
+        }
+        print(update(5));
+    )");
+}

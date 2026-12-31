@@ -189,6 +189,60 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         return std::fmod(a.as_number(), b.as_number());
     };
 
+    // Fuse load + short constant + numeric operation without rewriting bytecode.
+    // Only consume the next instructions after all guards have succeeded.
+    auto load = [&](const Value& value) {
+        const auto& code = chunk.code;
+        if (ip >= code.size() || code.size() - ip < 3
+            || code[ip] != static_cast<uint8_t>(OpCode::Constant)
+            || !value.is_number() || code[ip + 1] >= chunk.constants.size()) {
+            stack_.push_back(value);
+            return;
+        }
+        const auto& constant = chunk.constants[code[ip + 1]];
+        if (!constant.is_number()) {
+            stack_.push_back(value);
+            return;
+        }
+        const double a = value.as_number();
+        const double b = constant.as_number();
+        const auto op = static_cast<OpCode>(code[ip + 2]);
+        switch (op) {
+            case OpCode::Add:          stack_.emplace_back(a + b); break;
+            case OpCode::Subtract:     stack_.emplace_back(a - b); break;
+            case OpCode::Multiply:     stack_.emplace_back(a * b); break;
+            case OpCode::Greater:      stack_.emplace_back(a > b); break;
+            case OpCode::GreaterEqual: stack_.emplace_back(a >= b); break;
+            case OpCode::Less:         stack_.emplace_back(a < b); break;
+            case OpCode::LessEqual:    stack_.emplace_back(a <= b); break;
+            case OpCode::Equal:        stack_.emplace_back(a == b); break;
+            case OpCode::NotEqual:     stack_.emplace_back(a != b); break;
+            case OpCode::Modulo:
+                if (b == 0.0) { stack_.push_back(value); return; }
+                stack_.emplace_back(std::fmod(a, b));
+                break;
+            case OpCode::Divide:
+                if (b == 0.0) { stack_.push_back(value); return; }
+                stack_.emplace_back(a / b);
+                break;
+            default: stack_.push_back(value); return;
+        }
+        ip += 3;
+    };
+
+    // Assignment expressions retain their value. A following Pop means the
+    // result is unused, so transfer ownership directly to the destination.
+    auto store = [&](Value& destination) {
+        if (ip < chunk.code.size() && chunk.code[ip] == static_cast<uint8_t>(OpCode::Pop)
+            && !stack_.empty() && &destination != &stack_.back()) {
+            destination = std::move(stack_.back());
+            stack_.pop_back();
+            ++ip;
+        } else {
+            destination = top();
+        }
+    };
+
     // ─── Computed Goto (Direct Threaded Code) ───────────────────────────
     // On GCC/Clang, replace the switch dispatch with a jump table of label
     // addresses.  Each opcode handler ends with DISPATCH() which reads the
@@ -385,7 +439,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
                             out_ << "Runtime error: undefined variable '" << name << "'.\n";
                             return InterpretResult::RuntimeError;
                         }
-                        stack_.push_back(it->second);
+                        load(it->second);
         }
         DISPATCH();
     }
@@ -399,7 +453,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
                             out_ << "Runtime error: undefined variable '" << name << "'.\n";
                             return InterpretResult::RuntimeError;
                         }
-                        stack_.push_back(it->second);
+                        load(it->second);
         }
         DISPATCH();
     }
@@ -413,7 +467,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
                             out_ << "Runtime error: undefined variable '" << name << "'.\n";
                             return InterpretResult::RuntimeError;
                         }
-                        it->second = top();
+                        store(it->second);
         }
         DISPATCH();
     }
@@ -427,7 +481,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
                             out_ << "Runtime error: undefined variable '" << name << "'.\n";
                             return InterpretResult::RuntimeError;
                         }
-                        it->second = top();
+                        store(it->second);
         }
         DISPATCH();
     }
@@ -437,7 +491,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         
                         uint8_t slot = read_byte();
                         size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                        stack_.push_back(stack_[base + slot]);
+                        load(stack_[base + slot]);
         }
         DISPATCH();
     }
@@ -447,7 +501,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         
                         uint8_t slot = read_byte();
                         size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                        stack_[base + slot] = top();
+                        store(stack_.at(base + slot));
         }
         DISPATCH();
     }
@@ -981,7 +1035,7 @@ vm_exit_ok:;
                     out_ << "Runtime error: undefined variable '" << name << "'.\n";
                     return InterpretResult::RuntimeError;
                 }
-                stack_.push_back(it->second);
+                load(it->second);
                 break;
             }
             case OpCode::GetGlobalLong: {
@@ -991,7 +1045,7 @@ vm_exit_ok:;
                     out_ << "Runtime error: undefined variable '" << name << "'.\n";
                     return InterpretResult::RuntimeError;
                 }
-                stack_.push_back(it->second);
+                load(it->second);
                 break;
             }
             case OpCode::SetGlobal: {
@@ -1001,7 +1055,7 @@ vm_exit_ok:;
                     out_ << "Runtime error: undefined variable '" << name << "'.\n";
                     return InterpretResult::RuntimeError;
                 }
-                it->second = top();
+                store(it->second);
                 break;
             }
             case OpCode::SetGlobalLong: {
@@ -1011,19 +1065,19 @@ vm_exit_ok:;
                     out_ << "Runtime error: undefined variable '" << name << "'.\n";
                     return InterpretResult::RuntimeError;
                 }
-                it->second = top();
+                store(it->second);
                 break;
             }
             case OpCode::GetLocal: {
                 uint8_t slot = read_byte();
                 size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                stack_.push_back(stack_[base + slot]);
+                load(stack_[base + slot]);
                 break;
             }
             case OpCode::SetLocal: {
                 uint8_t slot = read_byte();
                 size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                stack_[base + slot] = top();
+                store(stack_.at(base + slot));
                 break;
             }
             case OpCode::JumpIfFalse: {
