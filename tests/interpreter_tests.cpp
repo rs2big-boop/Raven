@@ -6,6 +6,7 @@
 #include <chrono>
 #include <future>
 #include <limits>
+#include <random>
 #include <thread>
 #include "raven/platform/filesystem.hpp"
 
@@ -2220,4 +2221,105 @@ TEST(InterpreterTest, V1LayoutCannotBeInferredFromValidInstructions) {
     std::istringstream input(bytes, std::ios::binary);
     Chunk loaded;
     EXPECT_FALSE(BytecodeSerializer::deserialize(input, loaded));
+}
+
+
+TEST(InterpreterTest, MutatedBytecodePreservesDecoderAndVerifierInvariants) {
+    // Fixed, reproducible seeds cover all supported format/layout modes.
+    Chunk old;
+    old.add_constant(Value("legacy"));
+    for (uint8_t byte : {0, 0, 18, 49}) old.write(byte, 1);
+
+    Lexer lexer("fn twice(x) { return x * 2; } let values = [1, 2]; "
+                "println(twice(values[0])); println({\"ok\": true}[\"ok\"]);");
+    Parser parser(lexer.tokenize());
+    auto statements = parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    Chunk modern;
+    Compiler compiler(modern);
+    ASSERT_TRUE(compiler.compile(statements));
+    const std::string seeds[] = {
+        legacy_fixture(1, old),
+        legacy_fixture(1, modern),
+        legacy_fixture(BytecodeSerializer::VERSION, modern)
+    };
+    const LegacyBytecodeDialect modes[] = {
+        LegacyBytecodeDialect::Release120,
+        LegacyBytecodeDialect::Development,
+        LegacyBytecodeDialect::Reject
+    };
+
+    std::mt19937_64 random(0x524156454eULL);
+    for (size_t mode = 0; mode < 3; ++mode) {
+        size_t accepted = 0;
+        size_t rejected = 0;
+        for (size_t sample = 0; sample < 3000; ++sample) {
+            auto payload = seeds[mode];
+            if (sample == 0) {
+                // Preserve one valid control case for every mode.
+            } else if (sample <= payload.size()) {
+                payload.resize(sample - 1);
+            } else {
+                switch (random() % 4) {
+                    case 0:
+                        for (unsigned n = 1 + random() % 8; n > 0; --n) {
+                            payload[random() % payload.size()] = static_cast<char>(random());
+                        }
+                        break;
+                    case 1:
+                        payload.erase(random() % payload.size(), 1 + random() % 16);
+                        break;
+                    case 2:
+                        payload.insert(random() % (payload.size() + 1),
+                                       1 + random() % 16, static_cast<char>(random()));
+                        break;
+                    case 3:
+                        payload.resize(random() % 512);
+                        for (char& byte : payload) byte = static_cast<char>(random());
+                        if (payload.size() >= 8 && (random() & 1)) {
+                            payload.replace(0, 8, seeds[mode], 0, 8);
+                        }
+                        break;
+                }
+            }
+
+            SCOPED_TRACE(::testing::Message() << "layout=" << mode << " sample=" << sample);
+            Chunk decoded;
+            decoded.add_constant(Value("sentinel"));
+            decoded.write_op(OpCode::Return, 77);
+            std::istringstream in(payload, std::ios::binary);
+            std::string error;
+            if (!BytecodeSerializer::deserialize(in, decoded, modes[mode], &error)) {
+                ++rejected;
+                ASSERT_EQ(decoded.code.size(), 1u);
+                ASSERT_EQ(decoded.lines.size(), 1u);
+                ASSERT_EQ(decoded.constants.size(), 1u);
+                EXPECT_EQ(decoded.code[0], static_cast<uint8_t>(OpCode::Return));
+                EXPECT_EQ(decoded.lines[0], 77);
+                EXPECT_EQ(decoded.constants[0].as_string(), "sentinel");
+                EXPECT_FALSE(error.empty());
+                continue;
+            }
+            ++accepted;
+            EXPECT_TRUE(error.empty());
+            EXPECT_EQ(decoded.code.size(), decoded.lines.size());
+            const auto verified = BytecodeVerifier::verify(decoded);
+            if (mode != 2) ASSERT_TRUE(verified.is_valid);
+            if (!verified.is_valid) continue;
+
+            // Structural verification is not a sandbox. Never execute mutated
+            // programs here; only check the lossless decode/encode round trip.
+            std::ostringstream out(std::ios::binary);
+            ASSERT_TRUE(BytecodeSerializer::serialize(decoded, out));
+            std::istringstream encoded(out.str(), std::ios::binary);
+            Chunk roundtrip;
+            ASSERT_TRUE(BytecodeSerializer::deserialize(encoded, roundtrip));
+            EXPECT_TRUE(BytecodeVerifier::verify(roundtrip).is_valid);
+            EXPECT_EQ(decoded.code, roundtrip.code);
+            EXPECT_EQ(decoded.lines, roundtrip.lines);
+            EXPECT_EQ(decoded.constants.size(), roundtrip.constants.size());
+        }
+        EXPECT_GT(accepted, 0u);
+        EXPECT_GT(rejected, 0u);
+    }
 }
