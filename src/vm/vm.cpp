@@ -315,6 +315,26 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         }
     };
 
+    // Return into the caller's function slot. Keep the result in the
+    // stack vector rather than moving it out and pushing it again.
+    auto return_to_caller = [&]() {
+        if (frames_.empty()) {
+            if (!stack_.empty()) stack_.pop_back();
+            return false;
+        }
+        const CallFrame frame = frames_.back();
+        frames_.pop_back();
+        const size_t target = frame.slots ? frame.slots - 1 : 0;
+        if (stack_.empty()) {
+            stack_.emplace_back();
+        } else if (target < stack_.size() - 1) {
+            stack_[target] = std::move(stack_.back());
+            while (stack_.size() > target + 1) stack_.pop_back();
+        }
+        ip = frame.return_ip;
+        return true;
+    };
+
     // ─── Computed Goto (Direct Threaded Code) ───────────────────────────
     // On GCC/Clang, replace the switch dispatch with a jump table of label
     // addresses.  Each opcode handler ends with DISPATCH() which reads the
@@ -914,25 +934,9 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         DISPATCH();
     }
 
-    op_Return: {
-        {
-        
-                        Value result = stack_.empty() ? Value() : pop();
-                        if (frames_.empty()) {
-                            return InterpretResult::Ok;
-                        }
-                        CallFrame frame = frames_.back();
-                        frames_.pop_back();
-        
-                        size_t target_size = frame.slots > 0 ? frame.slots - 1 : 0;
-                        while (stack_.size() > target_size) {
-                            stack_.pop_back();
-                        }
-                        push(std::move(result));
-                        ip = frame.return_ip;
-        }
+    op_Return:
+        if (!return_to_caller()) return InterpretResult::Ok;
         DISPATCH();
-    }
 
 vm_exit_ok:;
     } catch (const std::exception& e) {
@@ -1344,22 +1348,9 @@ vm_exit_ok:;
                 }
                 break;
             }
-            case OpCode::Return: {
-                Value result = stack_.empty() ? Value() : pop();
-                if (frames_.empty()) {
-                    return InterpretResult::Ok;
-                }
-                CallFrame frame = frames_.back();
-                frames_.pop_back();
-
-                size_t target_size = frame.slots > 0 ? frame.slots - 1 : 0;
-                while (stack_.size() > target_size) {
-                    stack_.pop_back();
-                }
-                push(std::move(result));
-                ip = frame.return_ip;
+            case OpCode::Return:
+                if (!return_to_caller()) return InterpretResult::Ok;
                 break;
-            }
         }
     }
     } catch (const std::exception& e) {

@@ -431,3 +431,21 @@ TEST(DifferentialTest, NumericConditionAndLocalDestinations) {
         print(count(0));
     )");
 }
+
+TEST(DifferentialTest, ReturnValuesOutliveLocalSlots) {
+    assert_differential_match(R"(
+        fn make(n) {
+            let items = [n, "a longer string retained after the call"];
+            return items;
+        }
+        fn nested(n) {
+            let a = make(n);
+            let b = make(n + 1);
+            return [a, b];
+        }
+        let result = nested(12);
+        print(result[0][1]);
+        print(result[1][0]);
+        print(make(99)[0]);
+    )");
+}
