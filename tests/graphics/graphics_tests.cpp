@@ -8,6 +8,8 @@
 #include <sstream>
 
 #include "raven/graphics/engine.hpp"
+#include "raven/graphics/input_state.hpp"
+#include <array>
 #include "raven/platform/filesystem.hpp"
 #include "raven/interpreter.hpp"
 #include "raven/compiler.hpp"
@@ -288,5 +290,80 @@ TEST(GraphicsTest, TexturedGeometryAndSpriteBuiltinsMatchEngines) {
     Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
     std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[100, 50, 25]\n[100, 50, 25]\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}
+
+TEST(GraphicsTest, BitmapFontMetricsClippingAndFallback) {
+    const auto size=gfx::text_size("AB\nC\tD",2);
+    EXPECT_EQ(size.width,60);EXPECT_EQ(size.height,32);
+    EXPECT_EQ(gfx::text_size("",1).height,0);
+    EXPECT_EQ(gfx::text_size("a\r\nb",1).height,16);
+    EXPECT_EQ(gfx::text_size("a\r\nb",1).width,6);
+    // Unsupported valid Unicode scalar is one glyph, never a byte count.
+    EXPECT_EQ(gfx::text_size("A\xf0\x9f\x98\x80" "B",1).width,18);
+    EXPECT_EQ(gfx::text_size("\xc0" "A",1).width,12);
+    EXPECT_THROW(gfx::text_size("hi",0),std::runtime_error);
+    EXPECT_THROW(gfx::text_size(std::string(65537,'a'),1),std::runtime_error);
+    auto h=gfx::canvas(28,24);
+    constexpr gfx::Color white{255,255,255},black{0,0,0};
+    gfx::text(h,0,0,"A\na",2,white);
+    EXPECT_EQ(gfx::get_pixel(h,0,0),black);
+    EXPECT_EQ(gfx::get_pixel(h,2,0),white);
+    EXPECT_EQ(gfx::get_pixel(h,7,1),white);
+    EXPECT_EQ(gfx::get_pixel(h,8,0),black);
+    EXPECT_EQ(gfx::get_pixel(h,2,16),black);
+    EXPECT_EQ(gfx::get_pixel(h,2,20),white);
+    gfx::clear(h,black);
+    gfx::text(h,-2,-2,"A",2,white);
+    EXPECT_EQ(gfx::get_pixel(h,6,0),white);
+    gfx::text(h,std::numeric_limits<int>::max(),0,"A",64,white);
+    gfx::text(h,std::numeric_limits<int>::min(),0,"A",64,white);
+    gfx::close(h);
+}
+
+TEST(GraphicsTest, PollSnapshotsGenerateStableEdges) {
+    gfx::detail::InputTracker tracker;
+    std::array<std::uint8_t,512> keys{};
+    keys[0]=1;keys[4]=1;keys[511]=1;
+    tracker.advance(keys.data(),static_cast<int>(keys.size()),3);
+    EXPECT_FALSE(tracker.down(0));EXPECT_FALSE(tracker.pressed(512));
+    EXPECT_TRUE(tracker.down(4));EXPECT_TRUE(tracker.pressed(4));
+    EXPECT_TRUE(tracker.pressed(4));EXPECT_TRUE(tracker.pressed(511));
+    EXPECT_EQ(tracker.mouse_pressed(),3u);EXPECT_EQ(tracker.mouse_released(),0u);
+    tracker.advance(keys.data(),static_cast<int>(keys.size()),1);
+    EXPECT_TRUE(tracker.down(4));EXPECT_FALSE(tracker.pressed(4));
+    EXPECT_EQ(tracker.mouse_pressed(),0u);EXPECT_EQ(tracker.mouse_released(),2u);
+    keys[4]=0;tracker.advance(keys.data(),5,4);
+    EXPECT_TRUE(tracker.released(4));EXPECT_TRUE(tracker.released(511));
+    EXPECT_EQ(tracker.mouse_pressed(),4u);EXPECT_EQ(tracker.mouse_released(),1u);
+    tracker.advance(nullptr,0,0);
+    EXPECT_FALSE(tracker.released(4));EXPECT_EQ(tracker.mouse_released(),4u);
+    auto id=gfx::canvas(2,2);
+    auto poll=gfx::poll(id);
+    EXPECT_EQ(poll.mouse_pressed,0u);EXPECT_EQ(poll.mouse_released,0u);
+    EXPECT_FALSE(gfx::key_pressed(id,"A"));EXPECT_FALSE(gfx::key_released(id,"A"));
+    gfx::close(id);
+}
+
+TEST(GraphicsTest, TextAndInputBuiltinsMatchEngines) {
+    const std::string source=R"(
+        let frame=gfx_canvas(32,32);
+        gfx_text(frame,0,0,"Hi",2,255,200,20);
+        println(gfx_text_size("Hi",2));
+        println(gfx_get_pixel(frame,0,0));
+        println(gfx_get_pixel(frame,2,0));
+        let input=gfx_poll(frame);
+        println(input.mouse_pressed);
+        println(input.mouse_released);
+        println(gfx_key_pressed(frame,"A"));
+        println(gfx_key_released(frame,"A"));
+        gfx_close(frame);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[24, 16]\n[255, 200, 20]\n[0, 0, 0]\n0\n0\nfalse\nfalse\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }

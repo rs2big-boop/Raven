@@ -1,7 +1,6 @@
-// Minimal immediate-mode graphical app: click the colored rectangle.
+// Minimal immediate-mode graphical app with labels and input edges.
 let window = gfx_open("Raven Button", 400, 240);
 let toggled = false;
-let previous = false;
 let running = true;
 while (running) {
     let input = gfx_poll(window);
@@ -9,17 +8,22 @@ while (running) {
         running = false;
         continue;
     }
-    let pressed = input.mouse_buttons % 2 == 1;
     let hover = input.mouse_x >= 100 && input.mouse_x < 300 && input.mouse_y >= 85 && input.mouse_y < 155;
-    if (pressed && !previous && hover) {
+    if ((input.mouse_pressed % 2 == 1 && hover) || gfx_key_pressed(window,"Space")) {
         toggled = !toggled;
         println(toggled);
     }
-    previous = pressed;
     gfx_clear(window, 26, 30, 40);
-    if (toggled) { gfx_rect(window,100,85,200,70,52,190,115); }
-    else { gfx_rect(window,100,85,200,70,70,120,220); }
+    gfx_text(window,24,24,"Raven UI",3,240,248,255);
+    if (toggled) {
+        gfx_rect(window,100,85,200,70,52,190,115);
+        gfx_text(window,182,112,"ON",3,16,30,40);
+    } else {
+        gfx_rect(window,100,85,200,70,70,120,220);
+        gfx_text(window,173,112,"OFF",3,240,248,255);
+    }
     if (hover) { gfx_line(window,100,85,299,85,240,240,240); }
+    gfx_text(window,70,188,"Click or press Space",2,175,190,210);
     gfx_present(window);
     sleep(1);
 }

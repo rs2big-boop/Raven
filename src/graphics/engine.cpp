@@ -1,4 +1,6 @@
 #include "raven/graphics/engine.hpp"
+#include "raven/graphics/input_state.hpp"
+#include "font5x7.hpp"
 
 #include <algorithm>
 #include <array>
@@ -228,6 +230,7 @@ struct Canvas {
     SDL_Renderer* renderer = nullptr;
     SDL_Texture* texture = nullptr;
     bool quit = false;
+    detail::InputTracker input;
     Canvas(int w, int h) : width(w), height(h),
         pixels(static_cast<std::size_t>(w) * h, Color{0,0,0,255}) {}
     void require_owner() const {
@@ -485,13 +488,88 @@ Input poll(Handle id) {
     c.quit=c.quit||e.sdl.has_event(SDL_QUIT_EVENT)!=0;
     e.sdl.flush_events(0,0xffff);
     result.quit=c.quit; result.mouse_buttons=e.sdl.mouse(&result.mouse_x,&result.mouse_y);
+    int count=0;const auto* keys=e.sdl.keyboard(&count);
+    c.input.advance(keys,count,result.mouse_buttons);
+    result.mouse_pressed=c.input.mouse_pressed();result.mouse_released=c.input.mouse_released();
     return result;
 }
-bool key_down(Handle id,const std::string& name) {
-    auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);
+namespace {
+bool key_query(Handle id,const std::string& name,bool (detail::InputTracker::*query)(int) const) {
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(!c.window)return false;
-    int count=0; const auto* keys=e.sdl.keyboard(&count); const int code=e.sdl.scancode_from_name(name.c_str());
-    return keys && code>0&&code<count&&keys[code]!=0;
+    const int code=e.sdl.scancode_from_name(name.c_str());
+    return (c.input.*query)(code);
+}
+// Decode one UTF-8 scalar. Non-ASCII scalars map to '?' because the
+// built-in bitmap font is intentionally ASCII-only; malformed bytes
+// consume one byte so invalid sequences cannot swallow ASCII text.
+char glyph_at(std::string_view text,std::size_t& pos) {
+    const auto first=static_cast<unsigned char>(text[pos++]);
+    if(first<128)return static_cast<char>(first);
+    int extra=0;std::uint32_t cp=0,min=0;
+    if(first>=0xc2&&first<=0xdf){extra=1;cp=first&0x1f;min=0x80;}
+    else if(first>=0xe0&&first<=0xef){extra=2;cp=first&0x0f;min=0x800;}
+    else if(first>=0xf0&&first<=0xf4){extra=3;cp=first&0x07;min=0x10000;}
+    else return '?';
+    if(text.size()-pos<static_cast<std::size_t>(extra))return '?';
+    for(int i=0;i<extra;++i){
+        const auto c=static_cast<unsigned char>(text[pos+i]);
+        if((c&0xc0)!=0x80)return '?';
+        cp=(cp<<6)|(c&0x3f);
+    }
+    if(cp<min||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff))return '?';
+    pos+=extra;return '?';
+}
+template<class Draw>
+TextSize layout_text(std::string_view str,int scale,Draw draw) {
+    if(scale<1||scale>64)throw std::runtime_error("Text scale must be 1..64.");
+    if(str.size()>65536)throw std::runtime_error("Text exceeds 65536 bytes.");
+    if(str.empty())return {0,0};
+    int col=0,row=0,width=0;
+    for(std::size_t pos=0;pos<str.size();){
+        char ch=glyph_at(str,pos);
+        if(ch=='\r'||ch=='\n'){
+            if(ch=='\r'&&pos<str.size()&&str[pos]=='\n')++pos;
+            width=std::max(width,col);col=0;++row;continue;
+        }
+        if(ch=='\t'){col=(col/4+1)*4;continue;}
+        if(ch<' '||ch>'~')ch='?';
+        draw(ch,col*6*scale,row*8*scale);
+        ++col;
+    }
+    return {std::max(width,col)*6*scale,(row+1)*8*scale};
+}
+}
+bool key_down(Handle id,const std::string& name) {
+    return key_query(id,name,&detail::InputTracker::down);
+}
+bool key_pressed(Handle id,const std::string& name) {
+    return key_query(id,name,&detail::InputTracker::pressed);
+}
+bool key_released(Handle id,const std::string& name) {
+    return key_query(id,name,&detail::InputTracker::released);
+}
+TextSize text_size(std::string_view str,int scale) {
+    return layout_text(str,scale,[](char,int,int){});
+}
+void text(Handle id,int x,int y,std::string_view str,int scale,Color color) {
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    layout_text(str,scale,[&](char ch,int dx,int dy){
+        const std::int64_t gx=static_cast<std::int64_t>(x)+dx,gy=static_cast<std::int64_t>(y)+dy;
+        if(gx>=c.width||gy>=c.height||gx+5*scale<=0||gy+7*scale<=0)return;
+        const auto& rows=detail::font5x7[static_cast<unsigned char>(ch)-32];
+        for(int r=0;r<7;++r)for(int q=0;q<5;++q){
+            if(!(rows[r]&(1<<(4-q))))continue;
+            const auto ax=gx+q*scale,ay=gy+r*scale;
+            const auto x0=std::max<std::int64_t>(0,ax),y0=std::max<std::int64_t>(0,ay);
+            const auto x1=std::min<std::int64_t>(c.width,ax+scale),y1=std::min<std::int64_t>(c.height,ay+scale);
+            if(x0>=x1||y0>=y1)continue;
+            for(auto yy=y0;yy<y1;++yy){
+                auto first=c.pixels.begin()+static_cast<std::size_t>(yy)*c.width+x0;
+                std::fill(first,first+(x1-x0),color);
+            }
+        }
+    });
 }
 bool save_ppm(Handle id,const std::string& path) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);

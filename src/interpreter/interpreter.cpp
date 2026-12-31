@@ -729,11 +729,32 @@ void Interpreter::register_builtins() {
         (*result)["mouse_x"]=Value(static_cast<double>(input.mouse_x));
         (*result)["mouse_y"]=Value(static_cast<double>(input.mouse_y));
         (*result)["mouse_buttons"]=Value(static_cast<double>(input.mouse_buttons));
+        (*result)["mouse_pressed"]=Value(static_cast<double>(input.mouse_pressed));
+        (*result)["mouse_released"]=Value(static_cast<double>(input.mouse_released));
         return Value(result);
     });
     def("gfx_key", 2, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
         if (!a[1].is_string()) throw std::runtime_error("gfx_key expects a key name.");
         return Value(graphics::key_down(gfx_handle(a[0]),a[1].as_string()));
+    });
+    def("gfx_key_pressed", 2, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
+        if (!a[1].is_string()) throw std::runtime_error("gfx_key_pressed expects a key name.");
+        return Value(graphics::key_pressed(gfx_handle(a[0]),a[1].as_string()));
+    });
+    def("gfx_key_released", 2, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
+        if (!a[1].is_string()) throw std::runtime_error("gfx_key_released expects a key name.");
+        return Value(graphics::key_released(gfx_handle(a[0]),a[1].as_string()));
+    });
+    def("gfx_text", 8, [gfx_handle,gfx_coord,gfx_int,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
+        if (!a[3].is_string()) throw std::runtime_error("gfx_text expects a string.");
+        graphics::text(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]),a[3].as_string(),
+                       gfx_int(a[4],"text scale",1,64),gfx_color(a,5));return Value();
+    });
+    def("gfx_text_size", 2, [gfx_int](Interpreter&, const std::vector<Value>& a) -> Value {
+        if (!a[0].is_string()) throw std::runtime_error("gfx_text_size expects a string.");
+        auto size=graphics::text_size(a[0].as_string(),gfx_int(a[1],"text scale",1,64));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
+            Value(static_cast<double>(size.width)),Value(static_cast<double>(size.height))}));
     });
     def("gfx_save_ppm", 2, [gfx_handle](Interpreter& interp, const std::vector<Value>& a) -> Value {
         if (interp.sandbox().enabled && !interp.sandbox().allow_fs_write)

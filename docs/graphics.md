@@ -3,7 +3,7 @@
 Raven Graphics provides an in-process software RGBA framebuffer, drawing
 primitives and optional SDL2 window presentation. It is useful for early 2D
 games, immediate-mode UI experiments, headless images and rendering tests.
-It is not yet a complete game engine: fonts, sound, layout,
+It is not yet a complete game engine: sound, retained UI layout,
 animation/physics, GPU rendering, and editor tooling are future milestones.
 
 ## Run
@@ -50,7 +50,7 @@ supports one fixed-size window per process and multiple headless canvases.
 | `gfx_rect(handle,x,y,width,height,r,g,b)` | Draw solid clipped rectangle |
 | `gfx_line(handle,x0,y0,x1,y1,r,g,b)` | Draw clipped integer line |
 | `gfx_present(handle)` | Present current frame (headless no-op) |
-| `gfx_poll(handle)` | Pump events and return `{quit,mouse_x,mouse_y,mouse_buttons}` |
+| `gfx_poll(handle)` | Pump events and return `{quit,mouse_x,mouse_y,mouse_buttons,mouse_pressed,mouse_released}` |
 | `gfx_key(handle,name)` | Is specified SDL2 key held? Poll first. |
 | `gfx_save_ppm(handle,path)` | Export deterministic P6 RGB image; obeys filesystem sandbox. |
 
@@ -144,4 +144,36 @@ per-pixel; no gamma correction, shadow maps, or physically based materials.
 ```sh
 raven --vm examples/graphics/textured_cube.rvn
 # outputs raven-textured-cube.ppm
+```
+
+## Bitmap text and immediate-mode UI
+
+| Function | Meaning |
+| --- | --- |
+| `gfx_text(handle,x,y,string,scale,r,g,b)` | Draw clipped bitmap text |
+| `gfx_text_size(string,scale)` | Return [width,height] in layout pixels |
+| `gfx_key_pressed(handle,name)` | Key became held since the previous poll |
+| `gfx_key_released(handle,name)` | Key stopped being held since the previous poll |
+
+The original built-in font has all 95 printable ASCII glyphs (5×7, with
+6×8 pixel cells), integer scale 1–64, a 65,536-byte input limit,
+four-column tab stops, and LF/CRLF/CR line breaks. Empty text measures
+[0,0]. Unsupported Unicode scalars draw a question mark; this is not a
+Unicode shaping/font engine. Measurement includes the cell spacing.
+Text is clipped and drawn as a 2D overlay, ignoring depth.
+
+Call `gfx_poll` once per frame to advance input snapshots. Read
+`mouse_pressed` and `mouse_released` bitmasks (left button = bit 0) for
+transitions. `gfx_key`, `gfx_key_pressed`, and `gfx_key_released` query
+the same snapshot and do not consume edges. This is state sampling, not
+an event queue: presses and releases between polls can be missed.
+Headless canvases always report no input. For a tiny immediate-mode
+button, see the helper in `stdlib/graphics.rvn` and the button example.
+The helper can be imported in interpreter mode; Corvus currently requires
+using the low-level builtins directly (imports are interpreter-only).
+
+```sh
+raven --vm examples/graphics/button.rvn
+raven --vm examples/graphics/dashboard.rvn
+# outputs raven-dashboard.ppm
 ```

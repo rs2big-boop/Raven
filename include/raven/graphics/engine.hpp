@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <optional>
 
 namespace raven::graphics {
@@ -17,6 +18,7 @@ struct Input {
     bool quit = false;
     int mouse_x = 0, mouse_y = 0;
     std::uint32_t mouse_buttons = 0;
+    std::uint32_t mouse_pressed = 0, mouse_released = 0;
 };
 
 struct Vec2 { double x, y; };
@@ -46,6 +48,12 @@ void line(Handle, int x0, int y0, int x1, int y1, Color);
 void present(Handle);
 Input poll(Handle);
 bool key_down(Handle, const std::string& name);
+bool key_pressed(Handle, const std::string& name);
+bool key_released(Handle, const std::string& name);
+struct TextSize { int width, height; };
+TextSize text_size(std::string_view text, int scale);
+void text(Handle, int x, int y, std::string_view text, int scale, Color);
+
 bool save_ppm(Handle, const std::string& path);
 // P6 RGB images are ordinary headless canvases and share canvas limits.
 Handle load_ppm(const std::string& path);
