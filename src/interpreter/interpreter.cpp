@@ -742,10 +742,24 @@ void Interpreter::register_builtins() {
         return Value(graphics::save_ppm(gfx_handle(a[0]),a[1].as_string()));
     });
 
+    def("gfx_load_ppm", 1, [](Interpreter&, const std::vector<Value>& a) -> Value {
+        if (!a[0].is_string()) throw std::runtime_error("gfx_load_ppm expects a path string.");
+        return Value(static_cast<double>(graphics::load_ppm(a[0].as_string())));
+    });
+    def("gfx_blit", 5, [gfx_handle,gfx_coord,gfx_int](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::blit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_coord(a[2]),gfx_coord(a[3]),
+                       static_cast<uint8_t>(gfx_int(a[4],"opacity",0,255))); return Value();
+    });
     const auto gfx_number = [](const Value& value) -> double {
         if (!value.is_number() || !std::isfinite(value.as_number()))
             throw std::runtime_error("Graphics geometry expects finite numbers.");
         return value.as_number();
+    };
+    const auto gfx_vec2 = [gfx_number](const Value& value) -> graphics::Vec2 {
+        if (!value.is_array() || value.as_array()->size() != 2)
+            throw std::runtime_error("Texture coordinates expect a two-element numeric array.");
+        const auto& a = *value.as_array();
+        return {gfx_number(a[0]),gfx_number(a[1])};
     };
     const auto gfx_vec3 = [gfx_number](const Value& value) -> graphics::Vec3 {
         if (!value.is_array() || value.as_array()->size() != 3)
@@ -777,6 +791,17 @@ void Interpreter::register_builtins() {
     });
     def("gfx_triangle3", 7, [gfx_handle,gfx_vec3,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::triangle3(gfx_handle(a[0]),gfx_vec3(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_color(a,4)); return Value();
+    });
+    def("gfx_triangle_tex", 11, [gfx_handle,gfx_vec3,gfx_vec2,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
+        graphics::textured_triangle3(gfx_handle(a[0]),gfx_handle(a[1]),
+            gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]),
+            gfx_vec2(a[5]),gfx_vec2(a[6]),gfx_vec2(a[7]),gfx_color(a,8)); return Value();
+    });
+    def("gfx_light3", 8, [gfx_vec3,gfx_number,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
+        const auto c=graphics::light3(gfx_vec3(a[0]),gfx_vec3(a[1]),gfx_vec3(a[2]),
+                                     gfx_vec3(a[3]),gfx_number(a[4]),gfx_color(a,5));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
+            Value(static_cast<double>(c.r)),Value(static_cast<double>(c.g)),Value(static_cast<double>(c.b))}));
     });
     def("gfx_rotate3", 3, [gfx_vec3,gfx_int,gfx_number,gfx_value3](Interpreter&, const std::vector<Value>& a) -> Value {
         return gfx_value3(graphics::rotate3(gfx_vec3(a[0]),gfx_int(a[1],"rotation axis",0,2),gfx_number(a[2])));

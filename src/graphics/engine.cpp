@@ -4,6 +4,7 @@
 #include <array>
 #include <numbers>
 #include <cmath>
+#include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <limits>
@@ -195,16 +196,21 @@ bool clip3(const View& v,double aspect,Vec3& a,Vec3& b) {
     }
     return true;
 }
-std::vector<Vec3> clip_triangle(const View& v,double aspect,Vec3 a,Vec3 b,Vec3 c) {
-    std::vector<Vec3> polygon{a,b,c};
+struct Vertex { Vec3 p; Vec2 uv{}; };
+std::vector<Vertex> clip_triangle(const View& v,double aspect,Vertex a,Vertex b,Vertex c) {
+    std::vector<Vertex> polygon{a,b,c};
     for(int p=0;p<6&&!polygon.empty();++p){
-        std::vector<Vec3> next;
+        std::vector<Vertex> next;
         next.reserve(polygon.size()+1);
-        Vec3 prev=polygon.back();
-        double dp=plane_distance(v,aspect,prev,p);
+        Vertex prev=polygon.back();
+        double dp=plane_distance(v,aspect,prev.p,p);
         for(const auto cur:polygon){
-            const double dc=plane_distance(v,aspect,cur,p);
-            if((dp<0)!=(dc<0))next.push_back(intersect(prev,cur,dp,dc));
+            const double dc=plane_distance(v,aspect,cur.p,p);
+            if((dp<0)!=(dc<0)){
+                const double t=dp/(dp-dc);
+                next.push_back({intersect(prev.p,cur.p,dp,dc),
+                    {prev.uv.x+(cur.uv.x-prev.uv.x)*t,prev.uv.y+(cur.uv.y-prev.uv.y)*t}});
+            }
             if(dc>=0)next.push_back(cur);
             prev=cur;dp=dc;
         }
@@ -323,7 +329,12 @@ void draw_line3(Canvas& c,Vec3 a,Vec3 b,Color color) {
 double edge(Vec3 a,Vec3 b,double x,double y) {
     return (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x);
 }
-void raster_triangle(Canvas& c,Vec3 a,Vec3 b,Vec3 d,Color color) {
+Color multiply(Color a,Color b) {
+    return {static_cast<uint8_t>((a.r*b.r+127)/255),static_cast<uint8_t>((a.g*b.g+127)/255),
+            static_cast<uint8_t>((a.b*b.b+127)/255),255};
+}
+void raster_triangle(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,const Canvas* tex=nullptr) {
+    Vec3 a=va.p,b=vb.p,d=vd.p;
     if(!bounded_screen(c,a)||!bounded_screen(c,b)||!bounded_screen(c,d))return;
     const double area=edge(a,b,d.x,d.y);
     if(!std::isfinite(area)||std::abs(area)<1e-10)return;
@@ -332,14 +343,36 @@ void raster_triangle(Canvas& c,Vec3 a,Vec3 b,Vec3 d,Color color) {
     const int y0=std::max(0,static_cast<int>(std::floor(std::min({a.y,b.y,d.y}))));
     const int y1=std::min(c.height-1,static_cast<int>(std::ceil(std::max({a.y,b.y,d.y}))));
     c.ensure_depth();
+    const double ia=1/a.z,ib=1/b.z,id=1/d.z;
     for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x){
         const double wa=edge(b,d,x+0.5,y+0.5)/area;
         const double wb=edge(d,a,x+0.5,y+0.5)/area;
         const double wd=edge(a,b,x+0.5,y+0.5)/area;
-        if(wa>=-1e-10&&wb>=-1e-10&&wd>=-1e-10)
-            c.depth_pixel(x,y,wa/a.z+wb/b.z+wd/d.z,color);
+        if(wa < -1e-10 || wb < -1e-10 || wd < -1e-10)continue;
+        const double qa=wa*ia,qb=wb*ib,qd=wd*id,z=qa+qb+qd;
+        if(!std::isfinite(z)||z<=0)continue;
+        if(static_cast<float>(z)<=c.depth[static_cast<std::size_t>(y)*c.width+x])continue;
+        Color result=color;
+        if(tex){
+            // Interpolate u/z and v/z then recover u,v; clamp addressing,
+            // nearest-neighbor filtering, origin at top-left.
+            const double u=(qa*va.uv.x+qb*vb.uv.x+qd*vd.uv.x)/z;
+            const double v=(qa*va.uv.y+qb*vb.uv.y+qd*vd.uv.y)/z;
+            if(!std::isfinite(u)||!std::isfinite(v))continue;
+            const int tx=std::min(tex->width-1,static_cast<int>(std::clamp(u,0.,1.)*tex->width));
+            const int ty=std::min(tex->height-1,static_cast<int>(std::clamp(v,0.,1.)*tex->height));
+            result=multiply(tex->pixels[static_cast<std::size_t>(ty)*tex->width+tx],color);
+        }
+        c.depth_pixel(x,y,z,result);
     }
 }
+void draw_triangle(Canvas& c, Vertex a, Vertex b, Vertex d, Color color,const Canvas* tex=nullptr) {
+    a.p=view_space(c.view,a.p);b.p=view_space(c.view,b.p);d.p=view_space(c.view,d.p);
+    const auto polygon=clip_triangle(c.view,aspect(c),a,b,d);
+    for(size_t i=2;i<polygon.size();++i)
+        raster_triangle(c,polygon[0],polygon[i-1],polygon[i],color,tex);
+}
+
 double near4(double distance) {
     if(!std::isfinite(distance)||distance<0.01||distance>1e9)
         throw std::runtime_error("4D projection distance must be 0.01..1e9.");
@@ -472,6 +505,78 @@ bool save_ppm(Handle id,const std::string& path) {
     out.close();return !out.fail();
 }
 
+Handle load_ppm(const std::string& path) {
+    std::ifstream in(path,std::ios::binary);
+    if(!in)throw std::runtime_error("Cannot open PPM image.");
+    // Bounded header, comments and whitespace before each token; consume
+    // exactly one delimiter after maxval (CRLF is accepted as one newline).
+    std::size_t header=0;
+    auto get=[&](){
+        if(++header>65536)throw std::runtime_error("PPM header too large.");
+        return in.get();
+    };
+    auto space=[](int ch){return ch!=EOF&&std::isspace(static_cast<unsigned char>(ch));};
+    auto token=[&](){
+        int ch=get();
+        for(;;){
+            if(space(ch)){ch=get();continue;}
+            if(ch=='#'){while(ch!=EOF&&ch!='\n'&&ch!='\r')ch=get();ch=get();continue;}
+            break;
+        }
+        std::string value;
+        while(ch!=EOF&&!space(ch)){
+            if(value.size()>=16)throw std::runtime_error("Invalid PPM token.");
+            value.push_back(static_cast<char>(ch));ch=get();
+        }
+        if(value.empty()||ch==EOF)throw std::runtime_error("Truncated PPM header.");
+        if(ch=='\r'&&in.peek()=='\n')get();
+        return value;
+    };
+    auto dimension=[&](){
+        const auto s=token();
+        int n=0;
+        for(char ch:s){
+            if(ch<'0'||ch>'9'||n>4096)throw std::runtime_error("Invalid PPM dimension.");
+            n=n*10+ch-'0';
+        }
+        if(n<1||n>4096)throw std::runtime_error("Invalid PPM dimension.");
+        return n;
+    };
+    if(token()!="P6")throw std::runtime_error("Only binary P6 PPM is supported.");
+    const int w=dimension(),h=dimension();
+    if(token()!="255")throw std::runtime_error("PPM maxval must be 255.");
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    const auto id=e.create(w,h);
+    auto& c=e.get(id);
+    try{
+        std::vector<unsigned char> row(static_cast<std::size_t>(w)*3);
+        for(int y=0;y<h;++y){
+            if(!in.read(reinterpret_cast<char*>(row.data()),static_cast<std::streamsize>(row.size())))
+                throw std::runtime_error("Truncated PPM pixels.");
+            for(int x=0;x<w;++x){
+                const auto i=static_cast<std::size_t>(x)*3;
+                c.pixels[static_cast<std::size_t>(y)*w+x]={row[i],row[i+1],row[i+2],255};
+            }
+        }
+    }catch(...){e.total_pixels-=c.pixels.size();e.canvases.erase(id);throw;}
+    return id;
+}
+void blit(Handle dst,Handle src,int x,int y,std::uint8_t opacity) {
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& d=e.get(dst);const auto& s=e.get(src);
+    if(dst==src)throw std::runtime_error("Blit requires distinct canvases.");
+    const auto x0=std::max<std::int64_t>(0,x),y0=std::max<std::int64_t>(0,y);
+    const auto x1=std::min<std::int64_t>(d.width,static_cast<std::int64_t>(x)+s.width);
+    const auto y1=std::min<std::int64_t>(d.height,static_cast<std::int64_t>(y)+s.height);
+    for(auto yy=y0;yy<y1;++yy)for(auto xx=x0;xx<x1;++xx){
+        const auto& p=s.pixels[static_cast<std::size_t>(yy-y)*s.width+static_cast<std::size_t>(xx-x)];
+        auto& q=d.pixels[static_cast<std::size_t>(yy)*d.width+static_cast<std::size_t>(xx)];
+        const int a=(opacity*p.a+127)/255;
+        auto mix=[a](int source,int dest){return static_cast<uint8_t>((source*a+dest*(255-a)+127)/255);};
+        q={mix(p.r,q.r),mix(p.g,q.g),mix(p.b,q.b),255};
+    }
+}
+
 void set_camera(Handle id,const Camera& camera) {
     View view=make_view(camera);
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
@@ -491,8 +596,28 @@ void line3(Handle id,Vec3 a,Vec3 b,Color color) {
 void triangle3(Handle id,Vec3 a,Vec3 b,Vec3 c0,Color color) {
     validate(a);validate(b);validate(c0);
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
-    const auto polygon=clip_triangle(c.view,aspect(c),view_space(c.view,a),view_space(c.view,b),view_space(c.view,c0));
-    for(size_t i=2;i<polygon.size();++i)raster_triangle(c,polygon[0],polygon[i-1],polygon[i],color);
+    draw_triangle(c,{a},{b},{c0},color);
+}
+void textured_triangle3(Handle dst,Handle src,Vec3 a,Vec3 b,Vec3 c0,
+                        Vec2 ua,Vec2 ub,Vec2 uc,Color tint) {
+    validate(a);validate(b);validate(c0);
+    for(auto uv:{ua,ub,uc})if(!valid_component(uv.x)||!valid_component(uv.y))
+        throw std::runtime_error("Texture coordinates must be finite and within +/-1e9.");
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& c=e.get(dst);const auto& tex=e.get(src);
+    if(dst==src)throw std::runtime_error("Texture and destination must be distinct canvases.");
+    draw_triangle(c,{a,ua},{b,ub},{c0,uc},tint,&tex);
+}
+Color light3(Vec3 a,Vec3 b,Vec3 c,Vec3 direction,double ambient,Color base) {
+    validate(a);validate(b);validate(c);validate(direction);
+    if(!std::isfinite(ambient)||ambient<0||ambient>1)
+        throw std::runtime_error("Ambient light must be in 0..1.");
+    const auto l=unit(direction),normal=cross(minus(b,a),minus(c,a));
+    const double magnitude=std::hypot(normal.x,normal.y,normal.z);
+    const double diffuse=magnitude>0?std::clamp(dot({normal.x/magnitude,normal.y/magnitude,normal.z/magnitude},l),0.,1.):0.;
+    const double intensity=ambient+(1-ambient)*diffuse;
+    auto shade=[=](uint8_t channel){return static_cast<uint8_t>(std::lround(channel*intensity));};
+    return {shade(base.r),shade(base.g),shade(base.b),base.a};
 }
 Vec3 rotate3(Vec3 p,int axis,double radians) {
     validate(p);

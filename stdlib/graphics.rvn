@@ -23,3 +23,12 @@ fn graphics_line3(handle, a, b, rgb) {
 fn graphics_line4(handle, a, b, distance, rgb) {
     gfx_line4(handle,a,b,distance,rgb[0],rgb[1],rgb[2]);
 }
+
+fn graphics_load_image(path) { return gfx_load_ppm(path); }
+fn graphics_blit(handle, image, x, y, opacity) { gfx_blit(handle,image,x,y,opacity); }
+fn graphics_triangle_tex(handle, texture, a, b, c, uv_a, uv_b, uv_c, tint) {
+    gfx_triangle_tex(handle,texture,a,b,c,uv_a,uv_b,uv_c,tint[0],tint[1],tint[2]);
+}
+fn graphics_light3(a, b, c, direction, ambient, rgb) {
+    return gfx_light3(a,b,c,direction,ambient,rgb[0],rgb[1],rgb[2]);
+}

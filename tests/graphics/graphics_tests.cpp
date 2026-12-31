@@ -204,3 +204,89 @@ TEST(GraphicsTest, GeometryBuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),expected);
     EXPECT_EQ(bytecode.str(),expected);
 }
+
+TEST(GraphicsTest, PPMImportBoundedAndSpriteBlit) {
+    raven::platform::TemporaryDirectory temp;
+    ASSERT_FALSE(temp.path().empty());
+    const auto path=(std::filesystem::path(temp.path())/"asset.ppm").string();
+    const auto write=[&](const std::string& bytes){
+        std::ofstream out(path,std::ios::binary);out.write(bytes.data(),bytes.size());
+    };
+    write(std::string("P6\n# asset\n2 1\n255\n")+std::string("\x0a\x20\x23\xff\x00\x80",6));
+    auto src=gfx::load_ppm(path);
+    EXPECT_EQ(gfx::get_pixel(src,0,0),(gfx::Color{10,32,35}));
+    auto dst=gfx::canvas(4,4);
+    gfx::clear(dst,{0,100,0});
+    gfx::blit(dst,src,-1,2,128);
+    EXPECT_EQ(gfx::get_pixel(dst,0,2),(gfx::Color{128,50,64}));
+    EXPECT_EQ(gfx::get_pixel(dst,1,2),(gfx::Color{0,100,0}));
+    gfx::blit(dst,src,1,0,255);
+    EXPECT_EQ(gfx::get_pixel(dst,1,0),(gfx::Color{10,32,35}));
+    gfx::blit(dst,src,1,0,0);
+    EXPECT_EQ(gfx::get_pixel(dst,1,0),(gfx::Color{10,32,35}));
+    gfx::blit(dst,src,std::numeric_limits<int>::min(),0,255);
+    EXPECT_THROW(gfx::blit(dst,dst,0,0,255),std::runtime_error);
+    for (const std::string bytes:{"P3\n1 1\n255\n1 2 3","P6\n4097 1\n255\n",
+                                  "P6\n1 1\n65535\n","P6\n2 2\n255\nhello"}) {
+        write(bytes);
+        for(int i=0;i<70;++i) EXPECT_THROW(gfx::load_ppm(path),std::runtime_error);
+    }
+    write("P6\n#"+std::string(70000,'x')+"\n1 1\n255\n");
+    EXPECT_THROW(gfx::load_ppm(path),std::runtime_error);
+    gfx::close(dst);gfx::close(src);
+}
+
+TEST(GraphicsTest, PerspectiveCorrectTextureClippingAndDepth) {
+    auto tex=gfx::canvas(2,2),frame=gfx::canvas(64,64);
+    constexpr gfx::Color red{255,0,0},green{0,255,0},white{255,255,255},black{0,0,0};
+    gfx::clear(tex,red);gfx::rectangle(tex,1,0,1,2,green);
+    gfx::set_camera(frame,{{0,0,0},{0,0,1},{0,1,0},90,1,20});
+    gfx::textured_triangle3(frame,tex,{-2,2,2},{8,8,8},{-2,-2,2},{0,0},{1,0},{0,1},white);
+    // x=40 is past the affine midpoint, but perspective-correct u is ~0.3.
+    EXPECT_EQ(gfx::get_pixel(frame,40,10),red);
+    EXPECT_EQ(gfx::get_pixel(frame,60,1),green);
+    gfx::triangle3(frame,{-1,1,1},{1,1,1},{-1,-1,1},black);
+    EXPECT_EQ(gfx::get_pixel(frame,40,10),black);
+    gfx::clear(frame,black);
+    gfx::textured_triangle3(frame,tex,{-2,-2,2},{2,-2,2},{0,1,.5},{0,1},{1,1},{.5,0},white);
+    EXPECT_NE(gfx::get_pixel(frame,32,32),black);
+    gfx::clear(frame,black);
+    gfx::textured_triangle3(frame,tex,{-2,-2,2},{2,-2,2},{0,2,2},{2,0},{2,0},{2,0},{128,128,128});
+    EXPECT_EQ(gfx::get_pixel(frame,32,32),(gfx::Color{0,128,0}));
+    EXPECT_THROW(gfx::textured_triangle3(frame,frame,{0,0,2},{1,0,2},{0,1,2},{0,0},{0,0},{0,0},white),std::runtime_error);
+    EXPECT_THROW(gfx::textured_triangle3(frame,tex,{0,0,2},{1,0,2},{0,1,2},{NAN,0},{0,0},{0,0},white),std::runtime_error);
+    gfx::close(tex);gfx::close(frame);
+}
+
+TEST(GraphicsTest, FlatLambertLightingHasExplicitWinding) {
+    constexpr gfx::Color base{200,100,40};
+    const gfx::Vec3 a{0,0,0},b{1,0,0},c{0,1,0};
+    EXPECT_EQ(gfx::light3(a,b,c,{0,0,1},.25,base),base);
+    EXPECT_EQ(gfx::light3(a,c,b,{0,0,1},.25,base),(gfx::Color{50,25,10}));
+    EXPECT_EQ(gfx::light3(a,b,c,{1,0,0},.5,base),(gfx::Color{100,50,20}));
+    EXPECT_EQ(gfx::light3(a,a,a,{1,0,0},.5,base),(gfx::Color{100,50,20}));
+    EXPECT_THROW(gfx::light3(a,b,c,{0,0,0},.5,base),std::runtime_error);
+    EXPECT_THROW(gfx::light3(a,b,c,{0,0,1},1.1,base),std::runtime_error);
+}
+
+TEST(GraphicsTest, TexturedGeometryAndSpriteBuiltinsMatchEngines) {
+    const std::string source=R"(
+        let frame=gfx_canvas(64,64);
+        let image=gfx_canvas(2,2);
+        gfx_clear(image,200,100,50);
+        let tint=gfx_light3([0,0,0],[1,0,0],[0,1,0],[0,0,-1],0.5,255,255,255);
+        gfx_triangle_tex(frame,image,[-2,-2,0],[2,-2,0],[0,2,0],[0,1],[1,1],[0.5,0],tint[0],tint[1],tint[2]);
+        println(gfx_get_pixel(frame,32,32));
+        gfx_blit(frame,image,0,0,128);
+        println(gfx_get_pixel(frame,1,1));
+        gfx_close(image);
+        gfx_close(frame);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[100, 50, 25]\n[100, 50, 25]\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

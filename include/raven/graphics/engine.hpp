@@ -19,6 +19,7 @@ struct Input {
     std::uint32_t mouse_buttons = 0;
 };
 
+struct Vec2 { double x, y; };
 struct Vec3 { double x, y, z; };
 struct Vec4 { double x, y, z, w; };
 
@@ -46,6 +47,10 @@ void present(Handle);
 Input poll(Handle);
 bool key_down(Handle, const std::string& name);
 bool save_ppm(Handle, const std::string& path);
+// P6 RGB images are ordinary headless canvases and share canvas limits.
+Handle load_ppm(const std::string& path);
+void blit(Handle destination, Handle source, int x, int y, std::uint8_t opacity);
+
 
 // World-space geometry. Screen projection returns (x,y,view-depth), or
 // no value when the point is outside the near/far clipping planes.
@@ -53,6 +58,10 @@ void set_camera(Handle, const Camera&);
 std::optional<Vec3> project3(Handle, Vec3);
 void line3(Handle, Vec3, Vec3, Color);
 void triangle3(Handle, Vec3, Vec3, Vec3, Color);
+void textured_triangle3(Handle destination, Handle texture, Vec3 a, Vec3 b, Vec3 c,
+                        Vec2 uv_a, Vec2 uv_b, Vec2 uv_c, Color tint);
+// Lambert diffuse plus ambient. Direction points toward the light.
+Color light3(Vec3 a, Vec3 b, Vec3 c, Vec3 direction, double ambient, Color base);
 Vec3 rotate3(Vec3, int axis, double radians);
 Vec4 rotate4(Vec4, int axis_a, int axis_b, double radians);
 std::optional<Vec3> project4(Vec4, double distance);

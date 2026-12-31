@@ -1,10 +1,10 @@
-# Raven Graphics 2D (early engine foundation)
+# Raven Graphics (early engine foundation)
 
 Raven Graphics provides an in-process software RGBA framebuffer, drawing
 primitives and optional SDL2 window presentation. It is useful for early 2D
 games, immediate-mode UI experiments, headless images and rendering tests.
-It is not yet a complete game engine: sprites, fonts, sound, layout,
-animation/physics, 3D, and editor tooling are future milestones.
+It is not yet a complete game engine: fonts, sound, layout,
+animation/physics, GPU rendering, and editor tooling are future milestones.
 
 ## Run
 
@@ -57,7 +57,7 @@ supports one fixed-size window per process and multiple headless canvases.
 Coordinates start at the top-left. RGB components are integers 0–255.
 Dimensions must be 1–4096; the engine bounds aggregate framebuffer
 allocation. Draw calls clip to the framebuffer and closed handles error.
-Pixels are currently opaque; alpha blending and image assets are planned.
+Pixels are currently opaque; sprite blits support global opacity.
 The renderer tries hardware-accelerated SDL2 presentation with vsync,
 then falls back to software presentation. Drawing itself is software.
 
@@ -89,9 +89,9 @@ raven --vm examples/graphics/cube3d_window.rvn
 | `gfx_rotate3(point,axis,radians)` | Right-handed rotation about X=0, Y=1, Z=2 |
 
 The renderer is a CPU software rasterizer, not a GPU 3D pipeline. It currently
-uses flat opaque colors; cameras, perspective clipping, solid triangles and
-wireframes are available, while meshes/assets, textures, lighting and shader
-support are future milestones.
+supports solid and textured opaque triangles, flat directional lighting,
+and wireframes. Mesh formats, shaders, transparency and GPU acceleration
+remain future milestones.
 
 ## 4D geometry and projection
 
@@ -117,3 +117,31 @@ Coordinates and angles must be finite and bounded (±1e9). 4D projection
 distance must be in 0.01..1e9. The tesseract examples use 16 vertices and
 32 edges. This foundation does not yet include 4D polytope face/volume
 rasterization or four-dimensional collision physics.
+
+## Image assets, sprites and lit textures
+
+`gfx_load_ppm(path)` loads an 8-bit binary P6 RGB image (maxval 255) into
+a headless canvas; invalid/truncated images throw. Any existing canvas can
+also be used as a sprite or a procedural texture. Release it with
+`gfx_close`. Source and destination must be different handles. Reads follow
+Raven's existing filesystem-read policy.
+
+| Function | Meaning |
+| --- | --- |
+| `gfx_blit(dst,src,x,y,opacity)` | Clipped sprite overlay using opacity 0–255 |
+| `gfx_triangle_tex(dst,texture,a,b,c,uv_a,uv_b,uv_c,r,g,b)` | Opaque textured triangle tinted by RGB |
+| `gfx_light3(a,b,c,direction,ambient,r,g,b)` | Lambert-lit RGB array |
+
+Texture UVs are two-number arrays, normalized to [0,1] with (0,0) at the
+top-left. Sampling uses clamped nearest-neighbor filtering; UVs interpolate
+through frustum clipping and are perspective-correct in the rasterizer.
+Textured triangles share the depth buffer with solid primitives.
+Light direction points from the surface toward the light. The normal is
+`cross(b-a,c-a)`, so winding affects illumination; ambient is 0–1.
+Degenerate triangles get ambient only. Lighting is flat per face, not
+per-pixel; no gamma correction, shadow maps, or physically based materials.
+
+```sh
+raven --vm examples/graphics/textured_cube.rvn
+# outputs raven-textured-cube.ppm
+```
