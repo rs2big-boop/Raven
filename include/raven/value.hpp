@@ -29,15 +29,25 @@ class Value;
 using ArrayPtr = std::shared_ptr<std::vector<Value>>;
 using MapPtr = std::shared_ptr<std::unordered_map<std::string, Value>>;
 
+// Optional compact layout. Strings and move diagnostics are immutable through
+// Value's public API, so copies can safely share their backing storage.
+#ifdef RAVEN_COMPACT_VALUES
+using StringStorage = std::shared_ptr<const std::string>;
+using MovedStorage = std::shared_ptr<const Moved>;
+#else
+using StringStorage = std::string;
+using MovedStorage = Moved;
+#endif
+
 using ValueBase = std::variant<
     Nil,
     bool,
     double,
-    std::string,
+    StringStorage,
     std::shared_ptr<Callable>,
     ArrayPtr,
     MapPtr,
-    Moved
+    MovedStorage
 >;
 
 class Value {
@@ -47,8 +57,12 @@ public:
     Value(bool b) : data_(b) {}
     Value(double d) : data_(d) {}
     Value(int i) : data_(static_cast<double>(i)) {}
+#ifdef RAVEN_COMPACT_VALUES
+    Value(std::string s) : data_(std::make_shared<const std::string>(std::move(s))) {}
+#else
     Value(std::string s) : data_(std::move(s)) {}
-    Value(const char* s) : data_(std::string(s)) {}
+#endif
+    Value(const char* s) : Value(std::string(s)) {}
     Value(std::shared_ptr<Callable> c) : data_(std::move(c)) {}
     Value(ArrayPtr arr) : data_(std::move(arr)) {
         gc::track_array_auto(std::get<ArrayPtr>(data_));
@@ -59,24 +73,41 @@ public:
     // Construct a Moved-sentinel Value (used by the `move` operator)
     static Value make_moved(std::string var_name) {
         Value v;
+#ifdef RAVEN_COMPACT_VALUES
+        v.data_ = std::make_shared<const Moved>(Moved{std::move(var_name)});
+#else
         v.data_ = Moved{std::move(var_name)};
+#endif
         return v;
     }
 
     bool is_nil() const { return std::holds_alternative<Nil>(data_); }
     bool is_bool() const { return std::holds_alternative<bool>(data_); }
     bool is_number() const { return std::holds_alternative<double>(data_); }
-    bool is_string() const { return std::holds_alternative<std::string>(data_); }
+    bool is_string() const { return std::holds_alternative<StringStorage>(data_); }
     bool is_callable() const { return std::holds_alternative<std::shared_ptr<Callable>>(data_); }
     bool is_array() const { return std::holds_alternative<ArrayPtr>(data_); }
     bool is_map() const { return std::holds_alternative<MapPtr>(data_); }
-    bool is_moved() const { return std::holds_alternative<Moved>(data_); }
+    bool is_moved() const { return std::holds_alternative<MovedStorage>(data_); }
 
+#ifdef RAVEN_COMPACT_VALUES
+    const Moved& as_moved() const {
+        const auto& value = std::get<MovedStorage>(data_);
+        if (!value) throw std::bad_variant_access();
+        return *value;
+    }
+    const std::string& as_string() const {
+        const auto& value = std::get<StringStorage>(data_);
+        if (!value) throw std::bad_variant_access();
+        return *value;
+    }
+#else
     const Moved& as_moved() const { return std::get<Moved>(data_); }
+    const std::string& as_string() const { return std::get<std::string>(data_); }
+#endif
 
     bool as_bool() const { return std::get<bool>(data_); }
     double as_number() const { return std::get<double>(data_); }
-    const std::string& as_string() const { return std::get<std::string>(data_); }
     std::shared_ptr<Callable> as_callable() const { return std::get<std::shared_ptr<Callable>>(data_); }
     ArrayPtr as_array() const { return std::get<ArrayPtr>(data_); }
     MapPtr as_map() const { return std::get<MapPtr>(data_); }

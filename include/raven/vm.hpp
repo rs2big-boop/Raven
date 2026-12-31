@@ -38,7 +38,11 @@ public:
     Value pop();
     Value peek(int distance = 0) const;
 
-    std::unordered_map<std::string, Value>& globals() { return globals_; }
+    std::unordered_map<std::string, Value>& globals() {
+        // A caller can retain this reference and erase entries at any time.
+        globals_exposed_ = true;
+        return globals_;
+    }
 
 private:
     InterpretResult run_chunk(const Chunk& chunk, size_t initial_ip, size_t target_frame_depth);
@@ -50,6 +54,7 @@ private:
     // Lazily-created interpreter bridge used to execute native/builtin callables.
     // Reused across native calls within a single run() invocation.
     std::unique_ptr<Interpreter> native_interp_;
+    bool globals_exposed_ = false;
 };
 
 } // namespace raven

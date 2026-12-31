@@ -1,3 +1,4 @@
+#include "text_ops.hpp"
 #include "raven/interpreter.hpp"
 
 #include <algorithm>
@@ -950,16 +951,12 @@ void Interpreter::register_builtins() {
 
     def("to_upper", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {
         if (!args[0].is_string()) throw RuntimeError(Token{TokenType::Identifier, "to_upper", 0, 0}, "to_upper() expects a string.");
-        std::string s = args[0].as_string();
-        for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        return Value(s);
+        return Value(text::convert_case<true>(args[0].as_string()));
     });
 
     def("to_lower", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {
         if (!args[0].is_string()) throw RuntimeError(Token{TokenType::Identifier, "to_lower", 0, 0}, "to_lower() expects a string.");
-        std::string s = args[0].as_string();
-        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return Value(s);
+        return Value(text::convert_case<false>(args[0].as_string()));
     });
 
     def("trim", 1, [](Interpreter&, const std::vector<Value>& args) -> Value {
@@ -975,16 +972,7 @@ void Interpreter::register_builtins() {
         if (!args[0].is_string() || !args[1].is_string() || !args[2].is_string()) {
             throw RuntimeError(Token{TokenType::Identifier, "replace", 0, 0}, "replace() expects three strings.");
         }
-        std::string s = args[0].as_string();
-        const std::string& from = args[1].as_string();
-        const std::string& to = args[2].as_string();
-        if (from.empty()) return Value(s);
-        size_t pos = 0;
-        while ((pos = s.find(from, pos)) != std::string::npos) {
-            s.replace(pos, from.length(), to);
-            pos += to.length();
-        }
-        return Value(s);
+        return Value(text::replace_all(args[0].as_string(), args[1].as_string(), args[2].as_string()));
     });
 
     def("index_of", 2, [](Interpreter&, const std::vector<Value>& args) -> Value {
@@ -1034,7 +1022,7 @@ void Interpreter::register_builtins() {
         if (!f.is_open()) return Value();
         std::stringstream buf;
         buf << f.rdbuf();
-        return Value(buf.str());
+        return Value(std::move(buf).str());
     });
     def("write_file", 2, [](Interpreter& interp, const std::vector<Value>& args) -> Value {
         if (interp.sandbox().enabled && !interp.sandbox().allow_fs_write) {

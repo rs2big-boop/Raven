@@ -1,3 +1,7 @@
+#include "raven/runtime/memory/cycle_collector.hpp"
+#ifdef RAVEN_LLVM_JIT
+#include "raven/vm/loop_jit.hpp"
+#endif
 #include <chrono>
 #include <gtest/gtest.h>
 #include <sstream>
@@ -261,4 +265,424 @@ TEST(DifferentialTest, HigherOrderBuiltinsFilterMapReduce) {
         "let total = reduce(doubled, fn(acc, x) { return acc + x; }, 0);\n"
         "print(total);\n";
     assert_differential_match(source);
+}
+
+TEST(DifferentialTest, CorvusBinaryOperations) {
+    assert_differential_match(R"(
+        fn calc(a, b) {
+            print(a + b); print(a - b); print(a * b);
+            print(a / b); print(a % b);
+            print(a == b); print(a != b); print(a < b);
+            print(a <= b); print(a > b); print(a >= b);
+        }
+        calc(17, 4);
+        calc(-2, -2);
+        print("value=" + 42);
+        let items = [1, 2];
+        print(items + items);
+        print(items);
+    )");
+}
+
+TEST(DifferentialTest, CorvusBinaryErrors) {
+    EXPECT_EQ(run_with_vm("let n = 0; print(3 / n);"), "Runtime error: division by zero.\n");
+    EXPECT_EQ(run_with_vm("let n = 0; print(3 % n);"), "Runtime error: modulo by zero.\n");
+    EXPECT_EQ(run_with_vm("let b = true; print(b + 1);"),
+              "Runtime error: operands must be numbers or strings.\n");
+
+    Chunk chunk;
+    chunk.write_op(OpCode::True, 1);
+    chunk.write_op(OpCode::Add, 1);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(chunk), InterpretResult::RuntimeError);
+    EXPECT_EQ(out.str(), "Runtime error: stack underflow\n");
+}
+
+TEST(DifferentialTest, NumericLoadWithConstant) {
+    assert_differential_match(R"(
+        fn check(n) {
+            print(n + 2); print(n - 2); print(n * 2); print(n / 2); print(n % 2);
+            print(n == 2); print(n != 2); print(n < 2); print(n <= 2);
+            print(n > 2); print(n >= 2);
+        }
+        check(2); check(-3.5);
+        let x = 7;
+        print(x + 2 * x);
+        print(x + "!");
+        x = "hello";
+        print(x + 2);
+    )");
+}
+
+TEST(DifferentialTest, NumericLoadZeroDivisor) {
+    EXPECT_EQ(run_with_vm("let x = 5; print(x / 0);"), "Runtime error: division by zero.\n");
+    EXPECT_EQ(run_with_vm("let x = 5; print(x % 0);"), "Runtime error: modulo by zero.\n");
+}
+
+TEST(DifferentialTest, LocalLoadAtEndOfChunk) {
+    Chunk chunk;
+    chunk.write_op(OpCode::Constant, 1);
+    chunk.write(chunk.add_constant(Value(42)), 1);
+    chunk.write_op(OpCode::GetLocal, 1);
+    chunk.write(0, 1);
+    VM vm;
+    EXPECT_EQ(vm.run(chunk), InterpretResult::Ok);
+    EXPECT_EQ(vm.pop().as_number(), 42);
+    EXPECT_EQ(vm.pop().as_number(), 42);
+}
+
+TEST(DifferentialTest, AssignmentResultAndDiscard) {
+    assert_differential_match(R"(
+        let label = "first";
+        label = "a string longer than the small string buffer";
+        print(label);
+        fn update(n) {
+            let copy = n;
+            copy = copy + 3;
+            return copy = copy * 2;
+        }
+        print(update(5));
+    )");
+}
+
+TEST(DifferentialTest, GlobalCacheTracksWritesAndCollisions) {
+    Chunk chunk;
+    chunk.add_constant(Value("first"));
+    for (int i = 1; i < 320; ++i) chunk.add_constant(Value(i));
+    chunk.add_constant(Value("second"));
+    auto short_op = [&](OpCode op, uint8_t index) {
+        chunk.write_op(op, 1);
+        chunk.write(index, 1);
+    };
+    auto long_op = [&](OpCode op) {
+        chunk.write_op(op, 1);
+        chunk.write(0, 1);
+        chunk.write(1, 1);
+        chunk.write(64, 1); // index 320 shares a cache slot with 0
+    };
+    short_op(OpCode::Constant, 1);
+    short_op(OpCode::DefineGlobal, 0);
+    short_op(OpCode::Constant, 2);
+    long_op(OpCode::DefineGlobalLong);
+    short_op(OpCode::GetGlobal, 0);
+    chunk.write_op(OpCode::Print, 1);
+    long_op(OpCode::GetGlobalLong);
+    chunk.write_op(OpCode::Print, 1);
+    short_op(OpCode::Constant, 3);
+    long_op(OpCode::SetGlobalLong);
+    chunk.write_op(OpCode::Pop, 1);
+    long_op(OpCode::GetGlobalLong);
+    chunk.write_op(OpCode::Print, 1);
+    short_op(OpCode::GetGlobal, 0);
+    chunk.write_op(OpCode::Print, 1);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(chunk), InterpretResult::Ok);
+    EXPECT_EQ(out.str(), "1231");
+}
+
+TEST(DifferentialTest, MutableGlobalAccessDuringExecution) {
+    struct ErasingBuffer : std::stringbuf {
+        VM* vm = nullptr;
+        int sync() override {
+            vm->globals().erase("x");
+            return 0;
+        }
+    } buffer;
+    std::ostream out(&buffer);
+    VM vm(out);
+    buffer.vm = &vm;
+    Chunk chunk;
+    chunk.add_constant(Value("x"));
+    chunk.write_op(OpCode::True, 1);
+    chunk.write_op(OpCode::DefineGlobal, 1);
+    chunk.write(0, 1);
+    chunk.write_op(OpCode::GetGlobal, 1);
+    chunk.write(0, 1);
+    chunk.write_op(OpCode::Print, 1); // flush exposes the globals map and erases x
+    chunk.write_op(OpCode::GetGlobal, 1);
+    chunk.write(0, 1);
+    EXPECT_EQ(vm.run(chunk), InterpretResult::RuntimeError);
+    EXPECT_NE(buffer.str().find("undefined variable 'x'"), std::string::npos);
+}
+
+TEST(DifferentialTest, IndexTemporaryContainers) {
+    assert_differential_match(R"(
+        print(["a", "longer than the small string buffer"][-1]);
+        print("abc"[-2]);
+        let table = {"text": "hello", "nested": [3, 4]};
+        print(table["text"]);
+        print(table["nested"][0]);
+    )");
+}
+
+TEST(DifferentialTest, NumericConditionAndLocalDestinations) {
+    assert_differential_match(R"(
+        fn count(n) {
+            let result = 0;
+            let changed = "text";
+            changed = n + 1;
+            while (n > 0) {
+                if (n > 2 && n < 5) { result = result + 2; }
+                n = n - 1;
+            }
+            print(n > 1 && n < 5);
+            print(changed);
+            return result;
+        }
+        print(count(6));
+        print(count(0));
+    )");
+}
+
+TEST(DifferentialTest, ReturnValuesOutliveLocalSlots) {
+    assert_differential_match(R"(
+        fn make(n) {
+            let items = [n, "a longer string retained after the call"];
+            return items;
+        }
+        fn nested(n) {
+            let a = make(n);
+            let b = make(n + 1);
+            return [a, b];
+        }
+        let result = nested(12);
+        print(result[0][1]);
+        print(result[1][0]);
+        print(make(99)[0]);
+    )");
+}
+
+TEST(DifferentialTest, HotNumericLoopAndFallback) {
+    assert_differential_match(R"(
+        fn sum(n) {
+            let a = 1;
+            let b = 0;
+            while (n > 0) {
+                b = b + a * 2;
+                a = a + 1;
+                n = n - 1;
+            }
+            return b;
+        }
+        print(sum(5000));
+        print(sum(3));
+    )");
+    assert_differential_match(R"(
+        fn other(n) {
+            let total = 0;
+            while (n > 0) { total = total + n % 3; n = n - 1; }
+            return total;
+        }
+        print(other(5000));
+    )");
+}
+
+TEST(DifferentialTest, SharedStringAndMoveDiagnostics) {
+    Value text("longer than the small string representation");
+    Value copy = text;
+    text = Value(1);
+    EXPECT_EQ(copy.as_string(), "longer than the small string representation");
+    Value moved = Value::make_moved("example");
+    Value alias = moved;
+    moved = Value();
+    EXPECT_EQ(alias.as_moved().var_name, "example");
+    EXPECT_EQ(alias.to_string(), "<moved:example>");
+}
+
+TEST(DifferentialTest, ExpiredTrackingIsPrunedWithoutCollection) {
+    auto& registry = gc::GCRegistry::instance();
+    const auto before = registry.stats();
+    auto live = std::make_shared<std::vector<Value>>();
+    live->push_back(Value(42));
+    Value retained(live);
+    for (int i = 0; i < 10000; ++i) {
+        Value a(std::make_shared<std::vector<Value>>());
+        Value m(std::make_shared<std::unordered_map<std::string, Value>>());
+    }
+    const auto after = registry.stats();
+    EXPECT_EQ(before.total_collections, after.total_collections);
+    EXPECT_LT(after.tracked_arrays, before.tracked_arrays + 2048);
+    EXPECT_LT(after.tracked_maps, before.tracked_maps + 2048);
+    EXPECT_EQ(retained.as_array()->at(0).as_number(), 42);
+}
+
+#ifdef RAVEN_LLVM_JIT
+TEST(DifferentialTest, JitCompilesAndGuardsLocalTypes) {
+    Chunk chunk;
+    chunk.add_constant(Value(0));
+    chunk.add_constant(Value(1));
+    auto emit = [&](OpCode op) { chunk.write_op(op, 1); };
+    auto arg = [&](uint8_t byte) { chunk.write(byte, 1); };
+    emit(OpCode::GetLocal); arg(0);
+    emit(OpCode::Constant); arg(0);
+    emit(OpCode::Greater);
+    emit(OpCode::JumpIfFalse); arg(0); arg(12);
+    emit(OpCode::Pop);
+    emit(OpCode::GetLocal); arg(0);
+    emit(OpCode::Constant); arg(1);
+    emit(OpCode::Subtract);
+    emit(OpCode::SetLocal); arg(0);
+    emit(OpCode::Pop);
+    auto end = chunk.code.size();
+    emit(OpCode::Loop); arg(0); arg(20);
+    emit(OpCode::Pop);
+    LoopJit jit;
+    std::vector<Value> stack{Value(5)};
+    for (int i = 0; i < 4096; ++i) jit.backedge(chunk, 0, end, stack, 0);
+    EXPECT_EQ(jit.compiled(), true);
+    EXPECT_EQ(stack[0].as_number(), 0);
+    stack[0] = Value("changed");
+    jit.backedge(chunk, 0, end, stack, 0);
+    EXPECT_EQ(stack[0].as_string(), "changed");
+}
+#endif
+
+TEST(DifferentialTest, LocalPairSpecializationKeepsDynamicSemantics) {
+    assert_differential_match(R"(
+        fn combine(x, y) {
+            let saved = x + y;
+            print(saved);
+            print(x == y);
+        }
+        combine(2, 4);
+        combine("ab", 4);
+        combine([1], [2]);
+        combine(7, 7);
+    )");
+    EXPECT_EQ(run_with_vm("fn ratio(x, y) { return x / y; } print(ratio(1, 0));"),
+              "Runtime error: division by zero.\n");
+}
+
+TEST(DifferentialTest, CountedReductionsAndAliasing) {
+    assert_differential_match(R"(
+        fn sum(n, step) {
+            let x = 0;
+            while (n > 0) { x = x + n; n = n - step; }
+            print(n);
+            return x;
+        }
+        print(sum(64, 1));
+        print(sum(65, 1));
+        print(sum(130.25, 0.5));
+        let total = 0;
+        let i = 0;
+        while (i < 201) { total = total + i % 7; i = i + 1; }
+        print(total);
+        print(i);
+        let limit = 200;
+        let j = 0;
+        while (j < limit) { limit = limit + 0.5; j = j + 1; }
+        print(j);
+        print(limit);
+    )");
+}
+
+TEST(DifferentialTest, ArrayReductionCanResumeWithMixedValues) {
+    assert_differential_match(R"(
+        fn mixed(values, limit) {
+            let i = 0;
+            let total = 0;
+            while (i < limit) { total = total + values[i]; i = i + 1; }
+            return total;
+        }
+        let values = [];
+        let k = 0;
+        while (k < 80) { push(values, 2); k = k + 1; }
+        push(values, " end");
+        print(mixed(values, 81));
+        print(mixed(values, 80));
+    )");
+}
+
+TEST(DifferentialTest, StackGrowsWhileFramesAreLive) {
+    assert_differential_match(R"(
+        fn deep(n) {
+            let label = "retained local string";
+            if (n <= 0) { return 0; }
+            let value = deep(n - 1);
+            return value + 1;
+        }
+        print(deep(100));
+    )");
+}
+
+TEST(DifferentialTest, ModularReductionsPreserveRoundingAndDirection) {
+    assert_differential_match(R"(
+        fn down(n, stride, divisor) {
+            let sum = 0.25;
+            while (n > 0) { sum = sum + n % divisor; n = n - stride; }
+            print(n);
+            print(sum);
+        }
+        down(5001, 13, 7);
+        down(2001, 10, 5);
+        down(500.5, 0.25, 3.5);
+        down(500, 1, -3);
+        let total = 0;
+        let i = 1;
+        while (i < 4000) { total = total + i % 7; i = i + 13; }
+        print(total);
+        print(i);
+    )");
+}
+
+TEST(DifferentialTest, CaseConversionAndReplacement) {
+    assert_differential_match(R"(
+        print(replace("aaaaa", "aa", "b"));
+        print(replace("aaa", "a", "aa"));
+        print(replace("abc", "", "-"));
+        print(replace("a,b,c", ",", ""));
+        print(to_upper("aBc-123"));
+    )");
+    const std::string block(4097, 'A');
+    EXPECT_EQ(run_with_vm("print(to_lower(\"" + block + "\"));"), std::string(block.size(), 'a'));
+}
+
+TEST(DifferentialTest, NestedReturningBranchesAndFallthrough) {
+    assert_differential_match(R"(
+        fn choose(a, b) {
+            if (a) {
+                if (b) { return 1; } else { return 2; }
+            } else { print(3); }
+            return 4;
+        }
+        print(choose(true, true));
+        print(choose(true, false));
+        print(choose(false, true));
+    )");
+}
+
+TEST(DifferentialTest, MatureRootProtectsYoungCycle) {
+    auto& gc = raven::gc::GCRegistry::instance();
+    Value root(std::make_shared<std::vector<Value>>());
+    raven::gc::ScopedRoot guard(root);
+    for (int i = 0; i < 2048; ++i) {
+        Value tmp(std::make_shared<std::vector<Value>>());
+    }
+    Value child(std::make_shared<std::unordered_map<std::string, Value>>());
+    root.as_array()->push_back(child);
+    (*child.as_map())["self"] = child;
+    gc.collect();
+    EXPECT_EQ(child.as_map()->size(), 1u);
+    root.as_array()->clear();
+    gc.collect();
+    EXPECT_EQ(child.as_map()->size(), 0u);
+}
+
+TEST(DifferentialTest, LoopLocalBoundAndMultipleWrites) {
+    assert_differential_match(R"(
+        fn process(limit) {
+            let x = 1;
+            let i = 0;
+            while (i < limit) {
+                x = x + 1;
+                x = x * 0.5;
+                i = i + 1;
+            }
+            return x + i;
+        }
+        print(process(6000));
+    )");
 }

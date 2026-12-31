@@ -68,3 +68,24 @@ jobs:
         ./build/rvm -b examples/hello.rvc
         ./build/ravenc examples/while.rvn -o examples/while.rvc -O
         ./build/rvm -b examples/while.rvc
+
+    - name: Check numeric benchmark outputs and report timings
+      run: |
+        cmake --build build --target corvus_loops native_loops
+        ./build/corvus_loops
+        ./build/native_loops
+        if command -v rustc >/dev/null; then
+          rustc --version
+          rustc -O tests/benchmark/native_loops.rs -o build/rust_loops
+          ./build/rust_loops
+        fi
+
+    - name: Check end-to-end log normalization
+      run: |
+        g++ -std=c++20 -O3 tests/benchmark/logs/normalize.cpp -o build/cpp-logs
+        extra=()
+        if command -v rustc >/dev/null; then
+          rustc -O tests/benchmark/logs/normalize.rs -o build/rust-logs
+          extra+=(build/rust-logs)
+        fi
+        python3 tests/benchmark/logs/compare.py build/rvm build/cpp-logs "${extra[@]}"

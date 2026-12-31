@@ -1,4 +1,8 @@
 #include "raven/vm.hpp"
+#include "numeric_loop.hpp"
+#ifdef RAVEN_LLVM_JIT
+#include "raven/vm/loop_jit.hpp"
+#endif
 #include "raven/interpreter.hpp"
 #include "raven/runtime/safepoint_manager.hpp"
 #include "raven/runtime/memory/cycle_collector.hpp"
@@ -15,9 +19,9 @@ VM::VM(std::ostream& out) : out_(out) {
         globals_[name] = val;
     }
 
-    // Pre-allocate execution stack and call frames to eliminate dynamic reallocations in the VM loop
-    stack_.reserve(65536);
-    frames_.reserve(256);
+    // Frames store indices, so the vectors can grow with the program.
+    stack_.reserve(256);
+    frames_.reserve(32);
 
     // Register VM execution state as a dynamic GC root scanner
     // Ensures globals and execution stack values are fully tracked during GC passes.
@@ -125,16 +129,240 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         return (static_cast<uint16_t>(chunk.code[ip - 2]) << 8) | chunk.code[ip - 1];
     };
 
-    auto read_constant = [&]() -> Value {
+#ifdef RAVEN_LLVM_JIT
+    LoopJit jit;
+#endif
+    unsigned backedges = 0;
+    auto loop_back = [&]() {
+        const auto offset = read_short();
+        const size_t end = ip - 3;
+        ip -= offset;
+        SafepointManager::instance().poll_safepoint();
+        const size_t base = frames_.empty() ? 0 : frames_.back().slots;
+        // Sample periodically so unmatched loops pay no per-iteration decoding cost.
+        if ((++backedges & 63u) == 0)
+            vm::try_numeric_loop(chunk, ip, end, stack_, base, globals_);
+#ifdef RAVEN_LLVM_JIT
+        jit.backedge(chunk, ip, end, stack_, base);
+#endif
+    };
+
+    auto read_constant = [&]() -> const Value& {
         return chunk.constants[read_byte()];
     };
 
-    auto read_constant_long = [&]() -> Value {
+    auto read_long_index = [&]() -> uint32_t {
         uint32_t b0 = read_byte();
         uint32_t b1 = read_byte();
         uint32_t b2 = read_byte();
-        uint32_t idx = (b0 << 16) | (b1 << 8) | b2;
-        return chunk.constants[idx];
+        return (b0 << 16) | (b1 << 8) | b2;
+    };
+
+    auto read_constant_long = [&]() -> const Value& {
+        return chunk.constants[read_long_index()];
+    };
+
+    // Cache slots, never values. The VM only inserts or overwrites entries,
+    // and unordered_map rehash preserves pointers. Keep the cache chunk-local
+    // and bypass it permanently once the mutable globals map escapes.
+    struct GlobalSlot {
+        uint32_t index;
+        Value* value;
+    };
+    constexpr size_t cache_size = 64;
+    GlobalSlot slots[cache_size]{};
+    auto global = [&](uint32_t index) -> Value& {
+        auto& slot = slots[index % cache_size];
+        if (!globals_exposed_ && slot.index == index && slot.value) {
+            return *slot.value;
+        }
+        const auto& name = chunk.constants[index].as_string();
+        auto it = globals_.find(name);
+        if (it == globals_.end()) {
+            throw std::runtime_error("undefined variable '" + name + "'.");
+        }
+        slot = {index, &it->second};
+        return it->second;
+    };
+
+    auto stack_at = [&](size_t distance) -> const Value& {
+        if (distance >= stack_.size()) throw std::runtime_error("stack peek out of bounds");
+        return stack_[stack_.size() - 1 - distance];
+    };
+
+    auto discard = [&]() {
+        if (stack_.empty()) throw std::runtime_error("stack underflow");
+        stack_.pop_back();
+    };
+
+    // Both dispatch paths reduce two operands directly into the left slot.
+    // Consume operands on errors too, matching the original two pops.
+    auto binary = [&](auto operation) {
+        if (stack_.size() < 2) {
+            stack_.clear();
+            throw std::runtime_error("stack underflow");
+        }
+        auto& left = stack_[stack_.size() - 2];
+        try {
+            left = Value(operation(left, stack_.back()));
+        } catch (...) {
+            stack_.pop_back();
+            stack_.pop_back();
+            throw;
+        }
+        stack_.pop_back();
+    };
+
+    auto index_get = [](const Value& obj, const Value& idx) -> Value {
+        if (obj.is_map()) {
+            const auto& map = *obj.as_map();
+            auto it = idx.is_string() ? map.find(idx.as_string()) : map.find(idx.to_string());
+            return it == map.end() ? Value() : bind_if_method(obj, it->second);
+        }
+        if (obj.is_array()) {
+            const auto& items = *obj.as_array();
+            int i = static_cast<int>(idx.as_number());
+            if (i < 0) i += static_cast<int>(items.size());
+            if (i >= 0 && static_cast<size_t>(i) < items.size()) return items[i];
+        } else if (obj.is_string()) {
+            const auto& text = obj.as_string();
+            int i = static_cast<int>(idx.as_number());
+            if (i < 0) i += static_cast<int>(text.size());
+            if (i >= 0 && static_cast<size_t>(i) < text.size())
+                return Value(std::string(1, text[i]));
+        }
+        return Value();
+    };
+
+    auto add = [](const Value& a, const Value& b) -> Value {
+        if (a.is_number() && b.is_number()) return a.as_number() + b.as_number();
+        if (a.is_string() || b.is_string()) return a.to_string() + b.to_string();
+        if (a.is_array() && b.is_array()) {
+            const auto lhs = a.as_array();
+            const auto rhs = b.as_array();
+            auto result = std::make_shared<std::vector<Value>>();
+            result->reserve(lhs->size() + rhs->size());
+            result->insert(result->end(), lhs->begin(), lhs->end());
+            result->insert(result->end(), rhs->begin(), rhs->end());
+            return Value(std::move(result));
+        }
+        throw std::runtime_error("operands must be numbers or strings.");
+    };
+
+    auto divide = [](const Value& a, const Value& b) {
+        if (b.as_number() == 0.0) throw std::runtime_error("division by zero.");
+        return a.as_number() / b.as_number();
+    };
+    auto modulo = [](const Value& a, const Value& b) {
+        if (b.as_number() == 0.0) throw std::runtime_error("modulo by zero.");
+        return std::fmod(a.as_number(), b.as_number());
+    };
+
+    // Fuse load + short constant or local + numeric operation without rewriting bytecode.
+    // Only consume the next instructions after all guards have succeeded.
+    auto load = [&](const Value& value) {
+        const auto& code = chunk.code;
+        const Value* rhs = nullptr;
+        if (ip < code.size() && code.size() - ip >= 3 && value.is_number()) {
+            const auto operand = static_cast<OpCode>(code[ip]);
+            const auto index = code[ip + 1];
+            if (operand == OpCode::Constant && index < chunk.constants.size()) {
+                rhs = &chunk.constants[index];
+            } else if (operand == OpCode::GetLocal
+                       && code[ip + 2] >= static_cast<uint8_t>(OpCode::Add)
+                       && code[ip + 2] <= static_cast<uint8_t>(OpCode::LessEqual)) {
+                const size_t base = frames_.empty() ? 0 : frames_.back().slots;
+                if (base + index < stack_.size()) rhs = &stack_[base + index];
+            }
+        }
+        if (!rhs || !rhs->is_number()) {
+            stack_.push_back(value);
+            return;
+        }
+        const double a = value.as_number();
+        const double b = rhs->as_number();
+        const auto op = static_cast<OpCode>(code[ip + 2]);
+        // A comparison used as a condition normally consumes its true
+        // result immediately. A false result must remain for the jump target.
+        auto condition = [&](bool result) {
+            if (result && code.size() - ip >= 7
+                && code[ip + 3] == static_cast<uint8_t>(OpCode::JumpIfFalse)
+                && code[ip + 6] == static_cast<uint8_t>(OpCode::Pop)) {
+                ip += 4;
+            } else {
+                stack_.emplace_back(result);
+            }
+        };
+        // A discarded assignment can write a numeric result straight to
+        // the destination local. Evaluate the operands before overwriting it.
+        auto arithmetic = [&](double result) {
+            if (code.size() - ip >= 6
+                && code[ip + 3] == static_cast<uint8_t>(OpCode::SetLocal)
+                && code[ip + 5] == static_cast<uint8_t>(OpCode::Pop)) {
+                const size_t base = frames_.empty() ? 0 : frames_.back().slots;
+                const size_t slot = base + code[ip + 4];
+                if (slot < stack_.size() && stack_[slot].is_number()) {
+                    stack_[slot] = Value(result);
+                    ip += 3;
+                    return;
+                }
+            }
+            stack_.emplace_back(result);
+        };
+        switch (op) {
+            case OpCode::Add:          arithmetic(a + b); break;
+            case OpCode::Subtract:     arithmetic(a - b); break;
+            case OpCode::Multiply:     arithmetic(a * b); break;
+            case OpCode::Greater:      condition(a > b); break;
+            case OpCode::GreaterEqual: condition(a >= b); break;
+            case OpCode::Less:         condition(a < b); break;
+            case OpCode::LessEqual:    condition(a <= b); break;
+            case OpCode::Equal:        condition(a == b); break;
+            case OpCode::NotEqual:     condition(a != b); break;
+            case OpCode::Modulo:
+                if (b == 0.0) { stack_.push_back(value); return; }
+                arithmetic(std::fmod(a, b));
+                break;
+            case OpCode::Divide:
+                if (b == 0.0) { stack_.push_back(value); return; }
+                arithmetic(a / b);
+                break;
+            default: stack_.push_back(value); return;
+        }
+        ip += 3;
+    };
+
+    // Assignment expressions retain their value. A following Pop means the
+    // result is unused, so transfer ownership directly to the destination.
+    auto store = [&](Value& destination) {
+        if (ip < chunk.code.size() && chunk.code[ip] == static_cast<uint8_t>(OpCode::Pop)
+            && !stack_.empty() && &destination != &stack_.back()) {
+            destination = std::move(stack_.back());
+            stack_.pop_back();
+            ++ip;
+        } else {
+            destination = stack_at(0);
+        }
+    };
+
+    // Return into the caller's function slot. Keep the result in the
+    // stack vector rather than moving it out and pushing it again.
+    auto return_to_caller = [&]() {
+        if (frames_.empty()) {
+            if (!stack_.empty()) stack_.pop_back();
+            return false;
+        }
+        const CallFrame frame = frames_.back();
+        frames_.pop_back();
+        const size_t target = frame.slots ? frame.slots - 1 : 0;
+        if (stack_.empty()) {
+            stack_.emplace_back();
+        } else if (target < stack_.size() - 1) {
+            stack_[target] = std::move(stack_.back());
+            while (stack_.size() > target + 1) stack_.pop_back();
+        }
+        ip = frame.return_ip;
+        return true;
     };
 
     // ─── Computed Goto (Direct Threaded Code) ───────────────────────────
@@ -217,7 +445,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
     op_Constant: {
         {
         
-                        push(read_constant());
+                        stack_.push_back(read_constant());
         }
         DISPATCH();
     }
@@ -225,7 +453,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
     op_ConstantLong: {
         {
         
-                        push(read_constant_long());
+                        stack_.push_back(read_constant_long());
         }
         DISPATCH();
     }
@@ -236,134 +464,49 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
 
     op_False: push(Value(false)); DISPATCH();
 
-    op_Add: {
-        {
-        
-                        Value b = pop();
-                        Value a = pop();
-                        if (a.is_number() && b.is_number()) {
-                            push(Value(a.as_number() + b.as_number()));
-                        } else if (a.is_string() || b.is_string()) {
-                            push(Value(a.to_string() + b.to_string()));
-                        } else if (a.is_array() && b.is_array()) {
-                            auto res = std::make_shared<std::vector<Value>>(*a.as_array());
-                            res->insert(res->end(), b.as_array()->begin(), b.as_array()->end());
-                            push(Value(res));
-                        } else {
-                            out_ << "Runtime error: operands must be numbers or strings.\n";
-                            return InterpretResult::RuntimeError;
-                        }
-        }
+    op_Add:
+        binary(add);
         DISPATCH();
-    }
 
-    op_Subtract: {
-        {
-        
-                        Value b = pop();
-                        Value a = pop();
-                        push(Value(a.as_number() - b.as_number()));
-        }
+    op_Subtract:
+        binary([](const Value& a, const Value& b) { return a.as_number() - b.as_number(); });
         DISPATCH();
-    }
 
-    op_Multiply: {
-        {
-        
-                        Value b = pop();
-                        Value a = pop();
-                        push(Value(a.as_number() * b.as_number()));
-        }
+    op_Multiply:
+        binary([](const Value& a, const Value& b) { return a.as_number() * b.as_number(); });
         DISPATCH();
-    }
 
-    op_Divide: {
-        {
-        
-                        Value b = pop();
-                        Value a = pop();
-                        if (b.as_number() == 0.0) {
-                            out_ << "Runtime error: division by zero.\n";
-                            return InterpretResult::RuntimeError;
-                        }
-                        push(Value(a.as_number() / b.as_number()));
-        }
+    op_Divide:
+        binary(divide);
         DISPATCH();
-    }
 
-    op_Modulo: {
-        {
-        
-                        Value b = pop();
-                        Value a = pop();
-                        if (b.as_number() == 0.0) {
-                            out_ << "Runtime error: modulo by zero.\n";
-                            return InterpretResult::RuntimeError;
-                        }
-                        push(Value(std::fmod(a.as_number(), b.as_number())));
-        }
+    op_Modulo:
+        binary(modulo);
         DISPATCH();
-    }
 
-    op_Equal: {
-        {
-        
-                        Value b = pop();
-                        Value a = pop();
-                        push(Value(a == b));
-        }
+    op_Equal:
+        binary([](const Value& a, const Value& b) { return a == b; });
         DISPATCH();
-    }
 
-    op_NotEqual: {
-        {
-        
-                        Value b = pop();
-                        Value a = pop();
-                        push(Value(a != b));
-        }
+    op_NotEqual:
+        binary([](const Value& a, const Value& b) { return a != b; });
         DISPATCH();
-    }
 
-    op_Greater: {
-        {
-        
-                        Value b = pop();
-                        Value a = pop();
-                        push(Value(a.as_number() > b.as_number()));
-        }
+    op_Greater:
+        binary([](const Value& a, const Value& b) { return a.as_number() > b.as_number(); });
         DISPATCH();
-    }
 
-    op_GreaterEqual: {
-        {
-        
-                        Value b = pop();
-                        Value a = pop();
-                        push(Value(a.as_number() >= b.as_number()));
-        }
+    op_GreaterEqual:
+        binary([](const Value& a, const Value& b) { return a.as_number() >= b.as_number(); });
         DISPATCH();
-    }
 
-    op_Less: {
-        {
-        
-                        Value b = pop();
-                        Value a = pop();
-                        push(Value(a.as_number() < b.as_number()));
-        }
+    op_Less:
+        binary([](const Value& a, const Value& b) { return a.as_number() < b.as_number(); });
         DISPATCH();
-    }
 
-    op_LessEqual: {
-        {
-        
-                        Value b = pop();
-                        Value a = pop();
-                        push(Value(a.as_number() <= b.as_number()));
-        }
+    op_LessEqual:
+        binary([](const Value& a, const Value& b) { return a.as_number() <= b.as_number(); });
         DISPATCH();
-    }
 
     op_Not: push(Value(!pop().is_truthy())); DISPATCH();
 
@@ -389,12 +532,12 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         DISPATCH();
     }
 
-    op_Pop: pop(); DISPATCH();
+    op_Pop: discard(); DISPATCH();
 
     op_DefineGlobal: {
         {
         
-                        std::string name = read_constant().as_string();
+                        const auto& name = read_constant().as_string();
                         globals_[name] = pop();
         }
         DISPATCH();
@@ -403,74 +546,34 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
     op_DefineGlobalLong: {
         {
         
-                        std::string name = read_constant_long().as_string();
+                        const auto& name = read_constant_long().as_string();
                         globals_[name] = pop();
         }
         DISPATCH();
     }
 
-    op_GetGlobal: {
-        {
-        
-                        std::string name = read_constant().as_string();
-                        auto it = globals_.find(name);
-                        if (it == globals_.end()) {
-                            out_ << "Runtime error: undefined variable '" << name << "'.\n";
-                            return InterpretResult::RuntimeError;
-                        }
-                        push(it->second);
-        }
+    op_GetGlobal:
+        load(global(read_byte()));
         DISPATCH();
-    }
 
-    op_GetGlobalLong: {
-        {
-        
-                        std::string name = read_constant_long().as_string();
-                        auto it = globals_.find(name);
-                        if (it == globals_.end()) {
-                            out_ << "Runtime error: undefined variable '" << name << "'.\n";
-                            return InterpretResult::RuntimeError;
-                        }
-                        push(it->second);
-        }
+    op_GetGlobalLong:
+        load(global(read_long_index()));
         DISPATCH();
-    }
 
-    op_SetGlobal: {
-        {
-        
-                        std::string name = read_constant().as_string();
-                        auto it = globals_.find(name);
-                        if (it == globals_.end()) {
-                            out_ << "Runtime error: undefined variable '" << name << "'.\n";
-                            return InterpretResult::RuntimeError;
-                        }
-                        it->second = peek(0);
-        }
+    op_SetGlobal:
+        store(global(read_byte()));
         DISPATCH();
-    }
 
-    op_SetGlobalLong: {
-        {
-        
-                        std::string name = read_constant_long().as_string();
-                        auto it = globals_.find(name);
-                        if (it == globals_.end()) {
-                            out_ << "Runtime error: undefined variable '" << name << "'.\n";
-                            return InterpretResult::RuntimeError;
-                        }
-                        it->second = peek(0);
-        }
+    op_SetGlobalLong:
+        store(global(read_long_index()));
         DISPATCH();
-    }
 
     op_GetLocal: {
         {
         
                         uint8_t slot = read_byte();
                         size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                        push(stack_[base + slot]);
+                        load(stack_[base + slot]);
         }
         DISPATCH();
     }
@@ -480,7 +583,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         
                         uint8_t slot = read_byte();
                         size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                        stack_[base + slot] = peek(0);
+                        store(stack_.at(base + slot));
         }
         DISPATCH();
     }
@@ -489,7 +592,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         {
         
                         uint16_t offset = read_short();
-                        if (!peek(0).is_truthy()) {
+                        if (!stack_at(0).is_truthy()) {
                             ip += offset;
                         }
         }
@@ -500,7 +603,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         {
         
                         uint16_t offset = read_short();
-                        if (!peek(0).is_nil()) {
+                        if (!stack_at(0).is_nil()) {
                             ip += offset;
                         }
         }
@@ -516,15 +619,9 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         DISPATCH();
     }
 
-    op_Loop: {
-        {
-        
-                        uint16_t offset = read_short();
-                        ip -= offset;
-                        SafepointManager::instance().poll_safepoint();
-        }
+    op_Loop:
+        loop_back();
         DISPATCH();
-    }
 
     op_BuildArray: {
         {
@@ -555,44 +652,9 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         DISPATCH();
     }
 
-    op_IndexGet: {
-        {
-        
-                        Value idx = pop();
-                        Value obj = pop();
-                        if (obj.is_array()) {
-                            int i = static_cast<int>(idx.as_number());
-                            const auto& arr = *obj.as_array();
-                            if (i < 0) i += static_cast<int>(arr.size());
-                            if (i >= 0 && i < static_cast<int>(arr.size())) {
-                                push(arr[i]);
-                            } else {
-                                push(Value());
-                            }
-                        } else if (obj.is_map()) {
-                            const auto& map = *obj.as_map();
-                            std::string key = idx.to_string();
-                            auto it = map.find(key);
-                            if (it != map.end()) {
-                                push(bind_if_method(obj, it->second));
-                            } else {
-                                push(Value());
-                            }
-                        } else if (obj.is_string()) {
-                            int i = static_cast<int>(idx.as_number());
-                            const auto& str = obj.as_string();
-                            if (i < 0) i += static_cast<int>(str.size());
-                            if (i >= 0 && i < static_cast<int>(str.size())) {
-                                push(Value(std::string(1, str[i])));
-                            } else {
-                                push(Value());
-                            }
-                        } else {
-                            push(Value());
-                        }
-        }
+    op_IndexGet:
+        binary(index_get);
         DISPATCH();
-    }
 
     op_IndexSet: {
         {
@@ -840,7 +902,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         
                         SafepointManager::instance().poll_safepoint();
                         uint8_t arg_count = read_byte();
-                        Value callee = peek(arg_count);
+                        const auto& callee = stack_at(arg_count);
                         if (!callee.is_callable()) {
                             out_ << "Runtime error: can only call functions.\n";
                             return InterpretResult::RuntimeError;
@@ -873,7 +935,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
                             for (int i = arg_count - 1; i >= 0; --i) {
                                 args[i] = pop();
                             }
-                            pop(); // pop the callable itself
+                            discard(); // callable is retained by the local shared_ptr
         
                             if (!native_interp_) {
                                 native_interp_ = std::make_unique<Interpreter>(out_);
@@ -885,7 +947,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
                                 SafepointManager::instance().enter_native();
                                 Value result = callable->call(*native_interp_, args);
                                 SafepointManager::instance().exit_native();
-                                push(result);
+                                push(std::move(result));
                             } catch (const std::exception& e) {
                                 SafepointManager::instance().exit_native();
                                 out_ << "Runtime error: " << e.what() << "\n";
@@ -896,25 +958,9 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         DISPATCH();
     }
 
-    op_Return: {
-        {
-        
-                        Value result = stack_.empty() ? Value() : pop();
-                        if (frames_.empty()) {
-                            return InterpretResult::Ok;
-                        }
-                        CallFrame frame = frames_.back();
-                        frames_.pop_back();
-        
-                        size_t target_size = frame.slots > 0 ? frame.slots - 1 : 0;
-                        while (stack_.size() > target_size) {
-                            stack_.pop_back();
-                        }
-                        push(result);
-                        ip = frame.return_ip;
-        }
+    op_Return:
+        if (!return_to_caller()) return InterpretResult::Ok;
         DISPATCH();
-    }
 
 vm_exit_ok:;
     } catch (const std::exception& e) {
@@ -932,102 +978,50 @@ vm_exit_ok:;
 
             switch (instruction) {
             case OpCode::Constant: {
-                push(read_constant());
+                stack_.push_back(read_constant());
                 break;
             }
             case OpCode::ConstantLong: {
-                push(read_constant_long());
+                stack_.push_back(read_constant_long());
                 break;
             }
             case OpCode::Nil: push(Value()); break;
             case OpCode::True: push(Value(true)); break;
             case OpCode::False: push(Value(false)); break;
 
-            case OpCode::Add: {
-                Value b = pop();
-                Value a = pop();
-                if (a.is_number() && b.is_number()) {
-                    push(Value(a.as_number() + b.as_number()));
-                } else if (a.is_string() || b.is_string()) {
-                    push(Value(a.to_string() + b.to_string()));
-                } else if (a.is_array() && b.is_array()) {
-                    auto res = std::make_shared<std::vector<Value>>(*a.as_array());
-                    res->insert(res->end(), b.as_array()->begin(), b.as_array()->end());
-                    push(Value(res));
-                } else {
-                    out_ << "Runtime error: operands must be numbers or strings.\n";
-                    return InterpretResult::RuntimeError;
-                }
+            case OpCode::Add:
+                binary(add);
                 break;
-            }
-            case OpCode::Subtract: {
-                Value b = pop();
-                Value a = pop();
-                push(Value(a.as_number() - b.as_number()));
+            case OpCode::Subtract:
+                binary([](const Value& a, const Value& b) { return a.as_number() - b.as_number(); });
                 break;
-            }
-            case OpCode::Multiply: {
-                Value b = pop();
-                Value a = pop();
-                push(Value(a.as_number() * b.as_number()));
+            case OpCode::Multiply:
+                binary([](const Value& a, const Value& b) { return a.as_number() * b.as_number(); });
                 break;
-            }
-            case OpCode::Divide: {
-                Value b = pop();
-                Value a = pop();
-                if (b.as_number() == 0.0) {
-                    out_ << "Runtime error: division by zero.\n";
-                    return InterpretResult::RuntimeError;
-                }
-                push(Value(a.as_number() / b.as_number()));
+            case OpCode::Divide:
+                binary(divide);
                 break;
-            }
-            case OpCode::Modulo: {
-                Value b = pop();
-                Value a = pop();
-                if (b.as_number() == 0.0) {
-                    out_ << "Runtime error: modulo by zero.\n";
-                    return InterpretResult::RuntimeError;
-                }
-                push(Value(std::fmod(a.as_number(), b.as_number())));
+            case OpCode::Modulo:
+                binary(modulo);
                 break;
-            }
-            case OpCode::Equal: {
-                Value b = pop();
-                Value a = pop();
-                push(Value(a == b));
+            case OpCode::Equal:
+                binary([](const Value& a, const Value& b) { return a == b; });
                 break;
-            }
-            case OpCode::NotEqual: {
-                Value b = pop();
-                Value a = pop();
-                push(Value(a != b));
+            case OpCode::NotEqual:
+                binary([](const Value& a, const Value& b) { return a != b; });
                 break;
-            }
-            case OpCode::Greater: {
-                Value b = pop();
-                Value a = pop();
-                push(Value(a.as_number() > b.as_number()));
+            case OpCode::Greater:
+                binary([](const Value& a, const Value& b) { return a.as_number() > b.as_number(); });
                 break;
-            }
-            case OpCode::GreaterEqual: {
-                Value b = pop();
-                Value a = pop();
-                push(Value(a.as_number() >= b.as_number()));
+            case OpCode::GreaterEqual:
+                binary([](const Value& a, const Value& b) { return a.as_number() >= b.as_number(); });
                 break;
-            }
-            case OpCode::Less: {
-                Value b = pop();
-                Value a = pop();
-                push(Value(a.as_number() < b.as_number()));
+            case OpCode::Less:
+                binary([](const Value& a, const Value& b) { return a.as_number() < b.as_number(); });
                 break;
-            }
-            case OpCode::LessEqual: {
-                Value b = pop();
-                Value a = pop();
-                push(Value(a.as_number() <= b.as_number()));
+            case OpCode::LessEqual:
+                binary([](const Value& a, const Value& b) { return a.as_number() <= b.as_number(); });
                 break;
-            }
             case OpCode::Not:
                 push(Value(!pop().is_truthy()));
                 break;
@@ -1047,80 +1041,52 @@ vm_exit_ok:;
                 break;
             }
             case OpCode::Pop:
-                pop();
+                discard();
                 break;
             case OpCode::DefineGlobal: {
-                std::string name = read_constant().as_string();
+                const auto& name = read_constant().as_string();
                 globals_[name] = pop();
                 break;
             }
             case OpCode::DefineGlobalLong: {
-                std::string name = read_constant_long().as_string();
+                const auto& name = read_constant_long().as_string();
                 globals_[name] = pop();
                 break;
             }
-            case OpCode::GetGlobal: {
-                std::string name = read_constant().as_string();
-                auto it = globals_.find(name);
-                if (it == globals_.end()) {
-                    out_ << "Runtime error: undefined variable '" << name << "'.\n";
-                    return InterpretResult::RuntimeError;
-                }
-                push(it->second);
+            case OpCode::GetGlobal:
+                load(global(read_byte()));
                 break;
-            }
-            case OpCode::GetGlobalLong: {
-                std::string name = read_constant_long().as_string();
-                auto it = globals_.find(name);
-                if (it == globals_.end()) {
-                    out_ << "Runtime error: undefined variable '" << name << "'.\n";
-                    return InterpretResult::RuntimeError;
-                }
-                push(it->second);
+            case OpCode::GetGlobalLong:
+                load(global(read_long_index()));
                 break;
-            }
-            case OpCode::SetGlobal: {
-                std::string name = read_constant().as_string();
-                auto it = globals_.find(name);
-                if (it == globals_.end()) {
-                    out_ << "Runtime error: undefined variable '" << name << "'.\n";
-                    return InterpretResult::RuntimeError;
-                }
-                it->second = peek(0);
+            case OpCode::SetGlobal:
+                store(global(read_byte()));
                 break;
-            }
-            case OpCode::SetGlobalLong: {
-                std::string name = read_constant_long().as_string();
-                auto it = globals_.find(name);
-                if (it == globals_.end()) {
-                    out_ << "Runtime error: undefined variable '" << name << "'.\n";
-                    return InterpretResult::RuntimeError;
-                }
-                it->second = peek(0);
+            case OpCode::SetGlobalLong:
+                store(global(read_long_index()));
                 break;
-            }
             case OpCode::GetLocal: {
                 uint8_t slot = read_byte();
                 size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                push(stack_[base + slot]);
+                load(stack_[base + slot]);
                 break;
             }
             case OpCode::SetLocal: {
                 uint8_t slot = read_byte();
                 size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                stack_[base + slot] = peek(0);
+                store(stack_.at(base + slot));
                 break;
             }
             case OpCode::JumpIfFalse: {
                 uint16_t offset = read_short();
-                if (!peek(0).is_truthy()) {
+                if (!stack_at(0).is_truthy()) {
                     ip += offset;
                 }
                 break;
             }
             case OpCode::JumpIfNotNil: {
                 uint16_t offset = read_short();
-                if (!peek(0).is_nil()) {
+                if (!stack_at(0).is_nil()) {
                     ip += offset;
                 }
                 break;
@@ -1130,12 +1096,9 @@ vm_exit_ok:;
                 ip += offset;
                 break;
             }
-            case OpCode::Loop: {
-                uint16_t offset = read_short();
-                ip -= offset;
-                SafepointManager::instance().poll_safepoint();
+            case OpCode::Loop:
+                loop_back();
                 break;
-            }
             case OpCode::BuildArray: {
                 uint8_t count = read_byte();
                 auto list = std::make_shared<std::vector<Value>>();
@@ -1157,41 +1120,9 @@ vm_exit_ok:;
                 push(Value(map));
                 break;
             }
-            case OpCode::IndexGet: {
-                Value idx = pop();
-                Value obj = pop();
-                if (obj.is_array()) {
-                    int i = static_cast<int>(idx.as_number());
-                    const auto& arr = *obj.as_array();
-                    if (i < 0) i += static_cast<int>(arr.size());
-                    if (i >= 0 && i < static_cast<int>(arr.size())) {
-                        push(arr[i]);
-                    } else {
-                        push(Value());
-                    }
-                } else if (obj.is_map()) {
-                    const auto& map = *obj.as_map();
-                    std::string key = idx.to_string();
-                    auto it = map.find(key);
-                    if (it != map.end()) {
-                        push(bind_if_method(obj, it->second));
-                    } else {
-                        push(Value());
-                    }
-                } else if (obj.is_string()) {
-                    int i = static_cast<int>(idx.as_number());
-                    const auto& str = obj.as_string();
-                    if (i < 0) i += static_cast<int>(str.size());
-                    if (i >= 0 && i < static_cast<int>(str.size())) {
-                        push(Value(std::string(1, str[i])));
-                    } else {
-                        push(Value());
-                    }
-                } else {
-                    push(Value());
-                }
+            case OpCode::IndexGet:
+                binary(index_get);
                 break;
-            }
             case OpCode::IndexSet: {
                 Value val = pop();
                 Value idx = pop();
@@ -1384,7 +1315,7 @@ vm_exit_ok:;
             case OpCode::Call: {
                 SafepointManager::instance().poll_safepoint();
                 uint8_t arg_count = read_byte();
-                Value callee = peek(arg_count);
+                const auto& callee = stack_at(arg_count);
                 if (!callee.is_callable()) {
                     out_ << "Runtime error: can only call functions.\n";
                     return InterpretResult::RuntimeError;
@@ -1417,7 +1348,7 @@ vm_exit_ok:;
                     for (int i = arg_count - 1; i >= 0; --i) {
                         args[i] = pop();
                     }
-                    pop(); // pop the callable itself
+                    discard(); // callable is retained by the local shared_ptr
 
                     if (!native_interp_) {
                         native_interp_ = std::make_unique<Interpreter>(out_);
@@ -1429,7 +1360,7 @@ vm_exit_ok:;
                         SafepointManager::instance().enter_native();
                         Value result = callable->call(*native_interp_, args);
                         SafepointManager::instance().exit_native();
-                        push(result);
+                        push(std::move(result));
                     } catch (const std::exception& e) {
                         SafepointManager::instance().exit_native();
                         out_ << "Runtime error: " << e.what() << "\n";
@@ -1438,22 +1369,9 @@ vm_exit_ok:;
                 }
                 break;
             }
-            case OpCode::Return: {
-                Value result = stack_.empty() ? Value() : pop();
-                if (frames_.empty()) {
-                    return InterpretResult::Ok;
-                }
-                CallFrame frame = frames_.back();
-                frames_.pop_back();
-
-                size_t target_size = frame.slots > 0 ? frame.slots - 1 : 0;
-                while (stack_.size() > target_size) {
-                    stack_.pop_back();
-                }
-                push(result);
-                ip = frame.return_ip;
+            case OpCode::Return:
+                if (!return_to_caller()) return InterpretResult::Ok;
                 break;
-            }
         }
     }
     } catch (const std::exception& e) {
