@@ -735,7 +735,12 @@ void Interpreter::register_builtins() {
         }
         auto res = std::make_shared<std::vector<Value>>();
         auto fn = args[1].as_callable();
-        for (const auto& item : *args[0].as_array()) {
+        if (fn->min_arity() > 1 || (fn->arity() >= 0 && fn->arity() < 1)) {
+            throw RuntimeError(Token{TokenType::Identifier, "map", 0, 0}, "map() callback cannot accept 1 argument.");
+        }
+        // Callbacks may mutate the original array. Iterate its initial contents.
+        const auto items = *args[0].as_array();
+        for (const auto& item : items) {
             res->push_back(fn->call(interp, {item}));
         }
         return Value(res);
@@ -747,7 +752,12 @@ void Interpreter::register_builtins() {
         }
         auto res = std::make_shared<std::vector<Value>>();
         auto fn = args[1].as_callable();
-        for (const auto& item : *args[0].as_array()) {
+        if (fn->min_arity() > 1 || (fn->arity() >= 0 && fn->arity() < 1)) {
+            throw RuntimeError(Token{TokenType::Identifier, "filter", 0, 0}, "filter() callback cannot accept 1 argument.");
+        }
+        // Callbacks may mutate the original array. Iterate its initial contents.
+        const auto items = *args[0].as_array();
+        for (const auto& item : items) {
             if (fn->call(interp, {item}).is_truthy()) {
                 res->push_back(item);
             }
@@ -760,8 +770,13 @@ void Interpreter::register_builtins() {
             throw RuntimeError(Token{TokenType::Identifier, "reduce", 0, 0}, "reduce() expects array, function, and initial value.");
         }
         auto fn = args[1].as_callable();
+        if (fn->min_arity() > 2 || (fn->arity() >= 0 && fn->arity() < 2)) {
+            throw RuntimeError(Token{TokenType::Identifier, "reduce", 0, 0}, "reduce() callback cannot accept 2 arguments.");
+        }
+        // Callbacks may mutate the original array. Iterate its initial contents.
+        const auto items = *args[0].as_array();
         Value acc = args[2];
-        for (const auto& item : *args[0].as_array()) {
+        for (const auto& item : items) {
             acc = fn->call(interp, {acc, item});
         }
         return acc;

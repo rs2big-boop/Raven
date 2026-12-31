@@ -907,3 +907,81 @@ TEST(DifferentialTest, NumericIndexConversionsAreBoundedForRandomDoubleBits) {
         }
     }
 }
+
+TEST(DifferentialTest, HigherOrderCallbackErrorsStopExecution) {
+    for (const std::string& source : {
+        std::string("fn bad(x) { return 1 / (x - 1); } println(map([1, 2], bad));"),
+        std::string("fn bad(x) { return 1 / (x - 1); } println(filter([1, 2], bad));"),
+        std::string("fn bad(a, x) { return 1 / (x - 1); } println(reduce([1, 2], bad, 0));"),
+        std::string("fn bad(x) { return 1 / (x - 1); } fn outer(x) { return map([x], bad); } println(map([1, 2], outer));")
+    }) {
+        const std::string script = source + "\nprintln(\"unreachable\");";
+        EXPECT_THROW(run_with_interpreter(script), RuntimeError);
+        Lexer lexer(script);
+        Parser parser(lexer.tokenize());
+        auto stmts = parser.parse();
+        ASSERT_FALSE(parser.has_error()) << script;
+        Chunk chunk;
+        Compiler compiler(chunk);
+        ASSERT_TRUE(compiler.compile(stmts)) << compiler.error_message();
+        std::ostringstream out;
+        VM vm(out);
+        EXPECT_EQ(vm.run(chunk), InterpretResult::RuntimeError) << script;
+        EXPECT_EQ(out.str(), "Runtime error: division by zero.\n") << script;
+
+        // The same VM can execute a new chunk without stale callback frames.
+        Chunk next;
+        next.write_op(OpCode::Constant, 1);
+        next.write(next.add_constant(Value(42)), 1);
+        next.write_op(OpCode::Println, 1);
+        next.write_op(OpCode::Return, 1);
+        out.str("");
+        out.clear();
+        EXPECT_EQ(vm.run(next), InterpretResult::Ok);
+        EXPECT_EQ(out.str(), "42\n");
+    }
+}
+
+TEST(DifferentialTest, NestedHigherOrderCallbacksPreserveCallerFrames) {
+    assert_differential_match(R"(
+        fn double_it(x) { return x * 2; }
+        fn outer(x) {
+            let result = map([x, x + 1], double_it);
+            return result[0] + result[1] + x;
+        }
+        fn caller(x) {
+            let result = map([x, x + 1], outer);
+            return result[0] + result[1] + x;
+        }
+        println(caller(10));
+    )");
+}
+
+TEST(DifferentialTest, HigherOrderCallbacksValidateArityAndSnapshotArrays) {
+    for (const auto* script : {
+        "fn f(x, y) { return x; } println(map([1], f));",
+        "println(filter([1], push));",
+        "fn f(x) { return x; } println(reduce([], f, 0));"
+    }) {
+        EXPECT_THROW(run_with_interpreter(script), RuntimeError);
+        EXPECT_NE(run_with_vm(script).find("callback cannot accept"), std::string::npos);
+    }
+    const std::string source = R"(
+        let items = [1, 2, 3];
+        fn grow(x) { push(items, 9); return x * 2; }
+        println(map(items, grow));
+        println(len(items));
+        items = [1, 2, 3];
+        fn shrink(x) { pop(items); return x > 1; }
+        println(filter(items, shrink));
+        println(len(items));
+        items = [1, 2, 3];
+        fn sum(a, x) { push(items, 9); return a + x; }
+        println(reduce(items, sum, 0));
+        println(len(items));
+    )";
+    const std::string expected = run_with_interpreter(source);
+    EXPECT_EQ(run_with_vm(source), expected);
+    EXPECT_NE(expected.find("[2, 4, 6]"), std::string::npos);
+    EXPECT_NE(expected.find("[2, 3]"), std::string::npos);
+}

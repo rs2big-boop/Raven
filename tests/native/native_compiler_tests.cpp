@@ -231,3 +231,20 @@ TEST(NativeCompilerTest, CollectionAccessBoundsAndOptionalParity) {
     EXPECT_EQ(run_with_native_compiler("println([1,2][nil:]);"),
               "ERROR: process exited with code 70");
 }
+
+TEST(NativeCompilerTest, HigherOrderCallbacksSnapshotAndArity) {
+    assert_native_match(R"(
+        let items = [1, 2, 3];
+        println(map(items, fn(x) { push(items, 9); return x * 2; }));
+        println(len(items));
+        items = [1, 2, 3];
+        println(filter(items, fn(x) { pop(items); return x > 1; }));
+        println(len(items));
+        items = [1, 2, 3];
+        println(reduce(items, fn(a, x) { push(items, 9); return a + x; }, 0));
+        println(len(items));
+    )");
+    const std::string invalid = "println(map([], fn(x, y) { return x; }));";
+    EXPECT_THROW(run_with_interpreter(invalid), RuntimeError);
+    EXPECT_NE(run_with_native_compiler(invalid).find("ERROR: process exited with code"), std::string::npos);
+}
