@@ -1115,7 +1115,7 @@ TEST(InterpreterTest, MemoryManagerModularSubsystem) {
 }
 
 TEST(InterpreterTest, ConcurrencyModularSubsystem) {
-    auto& cm = concurrency::ChannelManager::instance();
+    auto& cm = ::raven::concurrency::ChannelManager::instance();
     int64_t ch_id = cm.create_channel(2);
     auto ch = cm.get_channel(ch_id);
     EXPECT_NE(ch, nullptr);
@@ -1123,7 +1123,7 @@ TEST(InterpreterTest, ConcurrencyModularSubsystem) {
     EXPECT_TRUE(cm.close_channel(ch_id));
     EXPECT_TRUE(ch->closed);
 
-    auto& wgm = concurrency::WaitGroupManager::instance();
+    auto& wgm = ::raven::concurrency::WaitGroupManager::instance();
     int64_t wg_id = wgm.create();
     EXPECT_TRUE(wgm.add(wg_id, 1));
     EXPECT_TRUE(wgm.done(wg_id));
@@ -1131,7 +1131,7 @@ TEST(InterpreterTest, ConcurrencyModularSubsystem) {
     // Calling done() when counter is already 0 must throw negative counter exception
     EXPECT_THROW(wgm.done(wg_id), std::runtime_error);
 
-    auto& mm = concurrency::MutexManager::instance();
+    auto& mm = ::raven::concurrency::MutexManager::instance();
     int64_t m_id = mm.create();
     EXPECT_TRUE(mm.lock(m_id));
     EXPECT_TRUE(mm.unlock(m_id));
