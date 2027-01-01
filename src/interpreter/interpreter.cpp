@@ -814,6 +814,9 @@ void Interpreter::register_builtins() {
         }
         return Value(graphics::ui::edit(ui_handle(a[0]),events));
     });
+    def("gfx_ui_pointer_caret",2,[ui_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::ui::pointer_caret(ui_handle(a[0]),ui_bool(a[1]));return Value();
+    });
     def("gfx_ui_font",2,[ui_handle,gfx_int,require_font_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
         const auto font=static_cast<graphics::font::Handle>(gfx_int(a[1],"font handle",0,std::numeric_limits<int>::max()));
         if(font)require_font_permission(interp,"gfx_ui_font");
@@ -1008,6 +1011,13 @@ void Interpreter::register_builtins() {
         if(!a[1].is_string())throw std::runtime_error("gfx_font_caret expects text.");
         return Value(static_cast<double>(graphics::font::caret(font_handle(a[0]),a[1].as_string(),
             static_cast<std::size_t>(gfx_int(a[2],"UTF-8 byte offset",0,4096)))));
+    });
+    def("gfx_font_hit_caret",3,[font_handle,gfx_coord,require_font_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        require_font_permission(interp,"gfx_font_hit_caret");
+        if(!a[1].is_string())throw std::runtime_error("gfx_font_hit_caret expects text.");
+        auto p=graphics::font::hit_visual(font_handle(a[0]),a[1].as_string(),gfx_coord(a[2]));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
+            Value(static_cast<double>(p.byte)),Value(static_cast<double>(p.x)),Value(p.trailing)}));
     });
     def("gfx_font_close",1,[font_handle](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::font::close(font_handle(a[0]));return Value();

@@ -113,3 +113,6 @@ fn graphics_font_load_shaped(path,pixels) { return gfx_font_load_shaped(path,pix
 fn graphics_font_caret(font,text,byte_offset) { return gfx_font_caret(font,text,byte_offset); }
 
 fn graphics_ui_caret(tree,node) { return gfx_ui_caret(tree,node); }
+
+fn graphics_ui_pointer_caret(tree,enabled) { gfx_ui_pointer_caret(tree,enabled); }
+fn graphics_font_hit_caret(font,text,x) { return gfx_font_hit_caret(font,text,x); }

@@ -33,6 +33,7 @@ Metrics measure(Handle,std::string_view);
 int caret(Handle,std::string_view,std::size_t logical_byte);
 CaretPosition visual_caret(Handle,std::string_view,std::size_t logical_byte,bool trailing=false);
 CaretPosition move_visual(Handle,std::string_view,std::size_t logical_byte,bool trailing,int direction);
+CaretPosition hit_visual(Handle,std::string_view,int x);
 // Synchronous non-owning callback, valid only during layout. Avoids a heap
 // allocation per label. Visitor must not re-enter the font registry.
 Metrics layout(Handle,std::string_view,const void*,GlyphVisitor);

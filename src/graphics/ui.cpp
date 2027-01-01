@@ -47,7 +47,7 @@ struct Tree {
     NodeId focus=no_node,hover=no_node;
     Handle last_canvas=0;
     bool redraw=true;
-    bool dirty=true;
+    bool dirty=true,pointer_caret_enabled=false;
     int width=-1,height=-1;
     std::uint64_t passes=0,hits=0,paint_passes=0,paint_hits=0;
 
@@ -197,6 +197,57 @@ struct Tree {
         }
         return no_node;
     }
+    void click_caret(NodeId id,int press_x,bool was_focused){
+        if(!pointer_caret_enabled||id==no_node)return;
+        auto it=widget_at(id);
+        if(it==widgets.end()||it->id!=id||it->spec.kind!=WidgetKind::TextField)return;
+        auto& w=*it;const auto b=nodes[id].bounds;
+        const auto& text=w.spec.label;
+        const int origin=b.x+std::min(8,b.width);
+        const auto clamp=[](std::int64_t x){
+            return static_cast<int>(std::clamp<std::int64_t>(x,std::numeric_limits<int>::min(),std::numeric_limits<int>::max()));
+        };
+        const int click_x=clamp(static_cast<std::int64_t>(press_x)-origin);
+        font::CaretPosition current{w.cursor,0,w.trailing},chosen{};
+        int position=click_x;
+        if(font_id){
+            current=font::visual_caret(font_id,text,w.cursor,w.trailing);
+            if(was_focused)position=clamp(static_cast<std::int64_t>(click_x)+std::max(0,current.x-std::max(0,b.width-10)));
+            chosen=font::hit_visual(font_id,text,position);
+        }else{
+            const int cell=6*colors.scale;
+            int cursor_col=0;for(std::size_t p=0;p<w.cursor;p+=detail::utf8_width(text,p))++cursor_col;
+            current.x=cursor_col*cell;current.trailing=false;
+            if(was_focused)position=clamp(static_cast<std::int64_t>(click_x)+
+                std::max(0,cursor_col-std::max(0,(b.width-10)/cell))*cell);
+            auto distance=[&](int value){
+                const auto delta=static_cast<std::int64_t>(position)-value;return delta<0?-delta:delta;
+            };
+            chosen={0,0,false};
+            if(w.ascii){
+                auto index=static_cast<std::size_t>(std::clamp<std::int64_t>(
+                    (static_cast<std::int64_t>(position)+cell/2-1)/cell,0,static_cast<std::int64_t>(text.size())));
+                chosen={index,static_cast<int>(index)*cell,false};
+            }else{
+                const auto boundaries=grapheme::boundaries(text);
+                std::size_t next_boundary=1;int column=0;
+                for(std::size_t p=0;p<text.size();){
+                    p+=detail::utf8_width(text,p);++column;
+                    if(next_boundary<boundaries.size()&&boundaries[next_boundary]==p){
+                        const int x=column*cell;
+                        if(distance(x)<distance(chosen.x))chosen={p,x,false};
+                        ++next_boundary;
+                    }
+                }
+            }
+        }
+        // At coincident bidi stops, a click at the same visible x keeps
+        // the focused field's existing affinity instead of jumping.
+        if(was_focused&&chosen.x==current.x)chosen=current;
+        if(w.cursor!=chosen.byte||w.trailing!=chosen.trailing){
+            w.cursor=static_cast<std::uint16_t>(chosen.byte);w.trailing=chosen.trailing;redraw=true;
+        }
+    }
     Activation activate_control(NodeId id){
         if(id==no_node)return {no_node,false};
         auto& spec=widget_at(id)->spec;
@@ -218,6 +269,7 @@ struct Tree {
         if(input.pressed){
             target=hit(input.press_x,input.press_y);
             focus=interactive(target)?target:no_node;
+            click_caret(focus,input.press_x,focus==old_focus);
             activated=focus;
         }else{
             if(tab)focus=cycle_focus(tab);
@@ -309,6 +361,7 @@ struct Tree {
             }else if(e.action==UiAction::Press){
                 const auto pressed=hit(e.x,e.y);
                 focus=interactive(pressed)?pressed:no_node;
+                click_caret(focus,e.x,focus==old_focus);
                 observe(activate_control(focus));
             }else if(e.action==UiAction::TabForward||e.action==UiAction::TabBackward){
                 focus=cycle_focus(e.action==UiAction::TabForward?1:-1);
@@ -447,6 +500,9 @@ void set_font(TreeHandle h,font::Handle value){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     if(value)font::validate(value);
     if(t.font_id!=value){t.font_id=value;for(auto& w:t.widgets)w.trailing=false;t.redraw=true;}
+}
+void pointer_caret(TreeHandle h,bool enabled){
+    auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).pointer_caret_enabled=enabled;
 }
 void theme(TreeHandle h,Theme value){
     if(value.scale<1||value.scale>4)throw std::runtime_error("UI theme text scale requires 1..4.");

@@ -1463,3 +1463,84 @@ TEST(GraphicsTest, OptionalFontAuthoredLigatureCaret) {
     EXPECT_EQ(q.byte,2u);EXPECT_EQ(q.x,14);
     gfx::font::close(f);
 }
+
+TEST(GraphicsTest, PointerCaretOptInUsesPressPositionAndGraphemeBoundaries) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});ui::widget(t,id,{K::TextField,"abcdef",true,false});
+    ui::layout(t,100,36);
+    ui::dispatch(t,{90,10,8,10,true},0,false);
+    EXPECT_EQ(ui::caret(t,id).byte,6u); // existing click-focus behavior
+    ui::pointer_caret(t,true);
+    ui::dispatch_events(t,90,10,std::array{
+        gfx::UiInputEvent{A::Press,44,10},gfx::UiInputEvent{A::Insert,0,0,"X"}});
+    EXPECT_EQ(ui::value(t,id),"abcXdef");EXPECT_EQ(ui::caret(t,id).byte,4u);
+    // The same press x maps into scrolled content, not its unscrolled prefix.
+    ui::widget(t,id,{K::TextField,"abcdef",true,false});ui::layout(t,40,36);
+    auto frame=gfx::canvas(40,36);EXPECT_TRUE(ui::render(t,frame));
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::Press,8,10}});
+    EXPECT_EQ(ui::caret(t,id).byte,4u);
+    EXPECT_TRUE(ui::render(t,frame));EXPECT_FALSE(ui::render(t,frame));
+    gfx::close(frame);
+    ui::widget(t,id,{K::TextField,"A\xd7\xa9\xd6\xb8" "B",true,false});ui::layout(t,100,36);
+    // Bitmap fallback draws codepoints in separate cells but caret hit-test
+    // must not split the base+mark cluster. Exact midpoint favors the left.
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::Press,32,10}});
+    EXPECT_EQ(ui::caret(t,id).byte,1u);
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::Press,42,10}});
+    EXPECT_EQ(ui::caret(t,id).byte,5u);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, OptionalPointerCaretMixedDirectionAndFontMetrics) {
+    const auto* path=std::getenv("RAVEN_TEST_FONT");
+    const auto* enabled=std::getenv("RAVEN_TEST_SHAPING");
+    if(!path||!*path||!enabled||std::string(enabled)!="1")GTEST_SKIP();
+    ASSERT_TRUE(gfx::font::shaping_available());
+    const auto font=gfx::font::load_shaped(path,24);
+    const std::string hebrew="\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d";
+    const int width=gfx::font::measure(font,hebrew).width;
+    EXPECT_EQ(gfx::font::hit_visual(font,hebrew,std::numeric_limits<int>::min()).byte,hebrew.size());
+    EXPECT_EQ(gfx::font::hit_visual(font,hebrew,std::numeric_limits<int>::max()).byte,0u);
+    EXPECT_EQ(gfx::font::hit_visual(font,hebrew,width).byte,0u);
+    const auto mixed="A "+hebrew+" 123 B";
+    for(int x=-5;x<=gfx::font::measure(font,mixed).width+5;++x){
+        const auto p=gfx::font::hit_visual(font,mixed,x);
+        EXPECT_EQ(gfx::grapheme::at_or_after(mixed,p.byte),p.byte);
+        EXPECT_EQ(gfx::font::visual_caret(font,mixed,p.byte,p.trailing).x,p.x);
+    }
+    auto basic=gfx::font::load(path,24);
+    const std::string text="Raven";
+    const int prefix=gfx::font::measure(basic,"Ra").width;
+    EXPECT_EQ(gfx::font::hit_visual(basic,text,prefix).byte,2u);
+    EXPECT_EQ(gfx::font::hit_visual(basic,text,-100).byte,0u);
+    gfx::font::close(basic);
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});ui::widget(t,id,{K::TextField,hebrew,true,false});
+    ui::layout(t,200,36);ui::set_font(t,font);ui::pointer_caret(t,true);
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::Press,8+width,10}});
+    EXPECT_EQ(ui::caret(t,id).byte,0u);EXPECT_EQ(ui::caret(t,id).x,width);
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::Press,8,10}});
+    EXPECT_EQ(ui::caret(t,id).byte,hebrew.size());EXPECT_EQ(ui::caret(t,id).x,0);
+    ui::close(t);gfx::font::close(font);
+}
+
+TEST(GraphicsTest, PointerCaretBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let t=gfx_ui_create(["row",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,a,["text","abcdef",true,false]);
+        gfx_ui_layout(t,100,30);
+        gfx_ui_pointer_caret(t,true);
+        gfx_ui_dispatch_events(t,{"mouse_x":95,"mouse_y":0,"ui_events":[[7,44,10,""],[0,0,0,"X"]]});
+        println(gfx_ui_value(t,a),gfx_ui_caret(t,a)[0]);
+        gfx_ui_close(t);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"abcXdef 4\n");EXPECT_EQ(bytecode.str(),ast.str());
+}

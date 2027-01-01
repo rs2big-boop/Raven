@@ -1,0 +1,19 @@
+// A primary press positions the caret before the following text event.
+let t=gfx_ui_create(["column",0,0,0,16,10]);
+let title=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+let a=gfx_ui_add(t,0,["leaf",0,50,0,0,0]);
+let status=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);
+gfx_ui_widget(t,title,["label","Raven UI / Pointer caret",true,false]);
+gfx_ui_widget(t,a,["text","abcdef",true,false]);
+gfx_ui_widget(t,status,["label","Click between characters, then edit",true,false]);
+gfx_ui_layout(t,480,180);gfx_ui_pointer_caret(t,true);
+let r=gfx_ui_rect(t,a);
+gfx_ui_dispatch_events(t,{"mouse_x":470,"mouse_y":160,"ui_events":[
+    [7,r[0]+44,r[1]+10,""],[0,0,0,"X"]
+]});
+println(gfx_ui_value(t,a),gfx_ui_caret(t,a)[0]);
+let canvas=gfx_canvas(480,180);
+println(gfx_ui_render(t,canvas,false));
+println(gfx_ui_render(t,canvas,false));
+println(gfx_save_ppm(canvas,"raven-pointer-caret.ppm"));
+gfx_close(canvas);gfx_ui_close(t);

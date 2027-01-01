@@ -150,7 +150,7 @@ visible viewport and invalidates cached paint when it changes.
 The legacy two-stage dispatch/edit API coalesces mouse/Tab focus and text
 edits per poll; input uses the focus selected by dispatch. For correct
 ordered routing across multiple focus transitions, use the API below. Text fields
-do not emit button activation on click/Enter. Click-to-position, selection,
+do not emit button activation on click/Enter. Selection,
 clipboard and IME preedit remain future work. The built-in bitmap font alone
 does not shape complex scripts; optional shaped fonts are described below. Non-ASCII codepoints are preserved in values,
 but the current ASCII bitmap renderer draws fallback glyphs instead.
@@ -219,8 +219,7 @@ and Delete operate on default extended grapheme clusters (Unicode 17,
 UAX #29). That preserves combining marks, emoji ZWJ sequences, flags and
 Indic conjuncts. The ordered SDL path emits visual arrow actions; logical Left/Right remain
 available for apps and older input streams. See the visual navigation
-contract below. Click-to-position, selection and IME preedit remain
-separate work. Fonts with missing script coverage
+contract below. Selection and IME preedit remain separate work. Fonts with missing script coverage
 still use their missing glyph.
 
 ### Grapheme-safe editing
@@ -261,9 +260,34 @@ that a non-midpoint GDEF ligature caret is respected.
 
 `gfx_ui_caret(tree,node)` reports `[logical_utf8_byte,content_x,trailing_affinity]`.
 The coordinate excludes widget padding and horizontal scroll. Selection,
-mouse click-to-position, platform-specific visual Home/End and IME preedit
+platform-specific visual Home/End and IME preedit
 remain future work. See `examples/graphics/ui_visual_caret_preview.rvn`.
 
 Passing an optional font path to the Release `ui_text_edits_bench` target
 also measures repeated physical Left/Right at the visual right edge of
 the same Hebrew-marked field, using a shaped font and its hot layout cache.
+
+### Pointer placement
+
+Call `gfx_ui_pointer_caret(tree,true)` to opt into click-to-position for
+text fields (both legacy dispatch and ordered input). Old applications
+that rely on a press only changing focus can leave it disabled. A click
+uses the recorded primary press coordinates, subtracts widget padding and
+accounts for the focused field's horizontal caret scroll; later text
+events in the same poll insert at the clicked grapheme boundary. A field
+that was not focused is hit-tested in its unscrolled position.
+
+Shaped fonts locate the nearest cached visual stop by binary search,
+including bidirectional affinity. Basic fonts use a single metrics pass;
+bitmap fields choose the nearest displayed grapheme boundary. Exact
+midpoint ties prefer the left stop; when several positions coincide at
+the focused field's current x, the existing affinity is retained.
+`gfx_font_hit_caret(font,text,x)` exposes the font-only hit test, returning
+`[logical_utf8_byte,content_x,trailing_affinity]` with x measured from
+the line origin. Pointer dragging, range selection and clipboard remain
+future work. See `examples/graphics/ui_pointer_caret_preview.rvn` and
+`bidi_window.rvn`.
+
+With a shaped font argument, `ui_text_edits_bench` additionally measures
+100,000 nearest-stop hit queries on the same cached Hebrew field. This
+counts font-only hit testing, not SDL, UI dispatch or painting.

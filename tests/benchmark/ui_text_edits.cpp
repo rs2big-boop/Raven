@@ -39,6 +39,16 @@ int main(int argc,char** argv){
         if(!gfx::font::shaping_available())return 3;
         auto font=gfx::font::load_shaped(argv[1],16);ui::set_font(tree,font);
         run(marked,"hebrew_visual",true);
+        const int width=gfx::font::measure(font,marked).width;
+        std::vector<double> hits;std::size_t sum=0;
+        for(int sample=0;sample<8;++sample){
+            const auto start=Clock::now();
+            for(int n=0;n<100000;++n)sum+=gfx::font::hit_visual(font,marked,(n*37)%(width+1)).byte;
+            const auto elapsed=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            if(sample)hits.push_back(elapsed);
+        }
+        std::sort(hits.begin(),hits.end());
+        std::cout<<"hebrew_pointer median_100000_hits_ms="<<hits[3]<<" checksum="<<sum<<"\n";
         const auto s=gfx::font::stats(font);
         std::cout<<"shape_cache_bytes="<<s.shape_bytes<<" shape_hits="<<s.shape_hits<<" shape_misses="<<s.shape_misses<<"\n";
         ui::set_font(tree,0);gfx::font::close(font);

@@ -167,6 +167,15 @@ CaretStop Layout::move_visual(std::size_t byte,bool trailing,int direction) cons
     if(direction<0)return it==stops.begin()?*it:*(it-1);
     return it+1==stops.end()?*it:*(it+1);
 }
+CaretStop Layout::hit_visual(int x) const{
+    if(stops.empty())return {0,0,false};
+    const auto it=std::lower_bound(stops.begin(),stops.end(),x,
+        [](const CaretStop& p,int value){return p.x<value;});
+    if(it==stops.begin())return *it;
+    if(it==stops.end())return stops.back();
+    const auto left=it-1;
+    return static_cast<std::int64_t>(x)-left->x<=static_cast<std::int64_t>(it->x)-x?*left:*it;
+}
 int Layout::caret(std::size_t logical_byte) const{
     return visual_caret(logical_byte,false).x;
 }

@@ -33,6 +33,7 @@ struct Layout {
     std::vector<CaretStop> stops; // sorted by visual x, then logical byte
     CaretStop visual_caret(std::size_t logical_byte,bool trailing=false) const;
     CaretStop move_visual(std::size_t logical_byte,bool trailing,int direction) const;
+    CaretStop hit_visual(int x) const;
     int caret(std::size_t logical_byte) const;
     std::size_t bytes() const;
 };

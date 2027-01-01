@@ -243,6 +243,36 @@ struct Face {
         }
         return {std::max(0,pen),line_height,ascender};
     }
+    CaretPosition hit(std::string_view text,int x){
+        if(text.size()>max_text)throw std::runtime_error("Font text exceeds 4096 bytes.");
+        if(shaper){
+            const auto p=shaped_layout(text).hit_visual(x);return {p.byte,p.x,p.trailing};
+        }
+        if(!detail::single_line_utf8(text))throw std::runtime_error("Font text requires valid single-line UTF-8.");
+        // One glyph-metric pass; don't remeasure every prefix separately.
+        const auto boundaries=grapheme::boundaries(text);
+        std::size_t boundary=1;
+        int pen=0;FT_UInt previous=0;CaretPosition best{0,0,false};
+        auto distance=[&](int value){const auto delta=static_cast<std::int64_t>(x)-value;return delta<0?-delta:delta;};
+        for(std::size_t p=0;p<text.size();){
+            const auto n=detail::utf8_width(text,p);
+            auto cp=static_cast<std::uint32_t>(static_cast<unsigned char>(text[p]));
+            if(n>1){cp &= n==2?31u:n==3?15u:7u;
+                for(std::size_t i=1;i<n;++i)cp=(cp<<6)|(static_cast<unsigned char>(text[p+i])&63u);}
+            p+=n;
+            auto index=lib.char_index(face,cp);
+            if(previous&&index&&FT_HAS_KERNING(face)){
+                FT_Vector k{};if(!lib.kerning(face,previous,index,FT_KERNING_DEFAULT,&k))pen+=pixel_floor(k.x);
+            }
+            pen+=glyph(index).advance;previous=index;
+            if(boundary<boundaries.size()&&p==boundaries[boundary]){
+                const int px=std::max(0,pen);
+                if(distance(px)<distance(best.x)||(distance(px)==distance(best.x)&&px<best.x))best={p,px,false};
+                ++boundary;
+            }
+        }
+        return best;
+    }
 };
 struct Registry {
     std::mutex mutex;
@@ -343,6 +373,13 @@ CaretPosition move_visual(Handle h,std::string_view text,std::size_t byte,bool t
     return {next,f.layout(text.substr(0,next),nullptr,nullptr).width,false};
 #else
     (void)h;(void)text;(void)byte;(void)trailing;(void)direction;unavailable();
+#endif
+}
+CaretPosition hit_visual(Handle h,std::string_view text,int x){
+#ifdef RAVEN_FREETYPE_HEADERS
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).hit(text,x);
+#else
+    (void)h;(void)text;(void)x;unavailable();
 #endif
 }
 Stats stats(Handle h){

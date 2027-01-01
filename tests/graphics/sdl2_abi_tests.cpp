@@ -195,3 +195,22 @@ TEST(GraphicsSDL2ABI, OrderedFocusAndTextSurviveSamePoll) {
     ASSERT_EQ(text("k"),1);const auto legacy=gfx::poll(window);
     EXPECT_TRUE(legacy.ui_events.empty());ASSERT_EQ(legacy.text_events.size(),1u);
 }
+
+TEST(GraphicsSDL2ABI, OrderedPointerCaretThenTextUsesClickedPosition) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    const auto window=gfx::open_window("Raven pointer caret",100,36);
+    struct WindowGuard {gfx::Handle handle; ~WindowGuard(){gfx::close(handle);}} guard{window};
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle handle;~TreeGuard(){ui::close(handle);}} tree_guard{t};
+    auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,id,{K::TextField,"abcdef",true,false});
+    ui::layout(t,100,36);ui::pointer_caret(t,true);
+    gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::text_input(window,true);
+    SDL_Event click{};click.button.type=SDL_MOUSEBUTTONDOWN;click.button.button=SDL_BUTTON_LEFT;
+    click.button.x=44;click.button.y=10;ASSERT_EQ(SDL_PushEvent(&click),1);
+    SDL_Event text{};text.text.type=SDL_TEXTINPUT;std::memcpy(text.text.text,"X",2);ASSERT_EQ(SDL_PushEvent(&text),1);
+    const auto input=gfx::poll(window);
+    ASSERT_EQ(input.ui_events.size(),2u);
+    ui::dispatch_events(t,input.mouse_x,input.mouse_y,input.ui_events);
+    EXPECT_EQ(ui::value(t,id),"abcXdef");EXPECT_EQ(ui::caret(t,id).byte,4u);
+}
