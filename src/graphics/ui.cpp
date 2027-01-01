@@ -82,6 +82,13 @@ Rect intersection(Rect a,Rect b){
     if(end_x<=x||end_y<=y)return {};
     return {x,y,end_x-x,end_y-y};
 }
+Rect unite(Rect a,Rect b){
+    if(!a.width||!a.height)return b;
+    if(!b.width||!b.height)return a;
+    const int x=std::min(a.x,b.x),y=std::min(a.y,b.y);
+    return {x,y,std::max(a.x+a.width,b.x+b.width)-x,
+        std::max(a.y+a.height,b.y+b.height)-y};
+}
 struct Tree {
     std::vector<Node> nodes;
     // No per-node clip or per-paint scissor allocation for ordinary trees.
@@ -181,12 +188,7 @@ struct Tree {
         redraw=true;
         if(!damage_enabled||full_damage)return;
         if(dirty||id>=nodes.size()){invalidate_all();return;}
-        const auto b=visible_bounds(id);
-        if(!b.width||!b.height)return;
-        if(!damage.width||!damage.height){damage=b;return;}
-        const int x=std::min(b.x,damage.x),y=std::min(b.y,damage.y);
-        damage={x,y,std::max(b.x+b.width,damage.x+damage.width)-x,
-                    std::max(b.y+b.height,damage.y+damage.height)-y};
+        damage=unite(damage,visible_bounds(id));
     }
     void invalidate_transition(NodeId old,NodeId current){
         if(old!=current){invalidate(old);invalidate(current);}
@@ -388,6 +390,24 @@ struct Tree {
             if(focus!=no_node&&!interactive(focus))focus=no_node;
         }
         invalidate_all();++passes;return true;
+    }
+    // Offset-only changes cannot change geometry outside the affected
+    // scroll viewport(s). Preserve existing damage and old focus/hover
+    // appearance while rebuilding geometry and the hit index.
+    void relayout_scroll(Rect affected){
+        if(!damage_enabled||full_damage||dirty){
+            dirty=true;layout(width,height);return;
+        }
+        const auto old_damage=damage;
+        const bool old_redraw=redraw;
+        const auto old_hover=hover,old_focus=focus;
+        const Rect hover_rect=old_hover==no_node?Rect{}:visible_bounds(old_hover);
+        const Rect focus_rect=old_focus==no_node?Rect{}:visible_bounds(old_focus);
+        dirty=true;layout(width,height);
+        full_damage=false;damage=unite(old_damage,affected);redraw=old_redraw;
+        if(old_hover!=hover){damage=unite(damage,hover_rect);invalidate(hover);}
+        if(old_focus!=focus){damage=unite(damage,focus_rect);invalidate(focus);}
+        if(damage.width&&damage.height)redraw=true;
     }
     // Enabling keyboard reveal after a completed layout may need the
     // impossible-subtree bits immediately. Refresh once using the existing
@@ -1025,7 +1045,7 @@ struct Tree {
                 const int page=y<bar.thumb.y?-bar.track.height:bar.track.height;
                 const int next=static_cast<int>(std::clamp<std::int64_t>(
                     static_cast<std::int64_t>(state.offset)+page,0,state.maximum));
-                if(next!=state.offset){state.offset=next;dirty=true;layout(width,height);moved=true;}
+                if(next!=state.offset){state.offset=next;relayout_scroll(visible_bounds(state.id));moved=true;}
             }
             return true;
         });
@@ -1047,7 +1067,7 @@ struct Tree {
                 static_cast<std::int64_t>(y)-scroll_grab-bar.track.y,0,travel);
             const int next=static_cast<int>((pixel*s->maximum+travel/2)/travel);
             if(next!=s->offset){
-                s->offset=next;dirty=true;layout(width,height);moved=true;
+                s->offset=next;relayout_scroll(visible_bounds(id));moved=true;
                 // Only a relayout caused by this captured gesture preserves
                 // capture; external layout and other input cancel it.
                 if(!release)scroll_drag=id;
@@ -1062,12 +1082,16 @@ struct Tree {
         // visible viewport first. Pass any unused pixels to its ancestors.
         int remaining=delta;
         if(!remaining)return false;
+        Rect affected{};
         visit_scroll_at(x,y,[&](ScrollState& s){
             const int next=std::clamp(s.offset+remaining,0,s.maximum);
+            if(next!=s.offset)affected=unite(affected,visible_bounds(s.id));
             remaining-=next-s.offset;s.offset=next;return !remaining;
         });
         if(remaining==delta)return false;
-        dirty=true;layout(width,height);return true;
+        // The outermost changed viewport contains any inner viewport's
+        // old and new clipped positions.
+        relayout_scroll(affected);return true;
     }
     OrderedResult dispatch_events(int x,int y,std::span<const UiInputEvent> events,bool overflow,Handle clipboard_window=0){
         require_layout();
@@ -1330,7 +1354,7 @@ bool set_scroll(TreeHandle h,NodeId id,int offset){
     if(!s)throw std::runtime_error("UI node is not scrollable.");
     offset=std::clamp(offset,0,s->maximum);
     if(offset==s->offset)return false;
-    s->offset=offset;t.dirty=true;t.layout(t.width,t.height);return true;
+    s->offset=offset;t.relayout_scroll(t.visible_bounds(id));return true;
 }
 bool reveal(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).reveal(id);

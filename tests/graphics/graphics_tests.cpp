@@ -3824,3 +3824,69 @@ TEST(GraphicsTest, ImageAtlasRegionBuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"true\ntrue [120, 5, 1]\ntrue\ntrue [10, 20, 30]\n");
     EXPECT_EQ(vmout.str(),ast.str());
 }
+
+TEST(GraphicsTest, ScrollOffsetDamageKeepsUnrelatedViewportPixels) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    const auto make=[](){
+        const auto t=ui::create({D::Row,0,0,0,0,0});
+        const auto list=ui::add(t,0,{D::Column,40,0,0,0,0});
+        const auto other=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+        ui::scrollable(t,list,true);ui::scrollbar(t,list,true);
+        ui::widget(t,other,{K::Button,"Other",true,false});
+        for(int i=0;i<20;++i){
+            auto id=ui::add(t,list,{D::Leaf,0,20,0,0,0});
+            ui::widget(t,id,{K::Button,"Row "+std::to_string(i),true,false});
+        }
+        ui::layout(t,120,100);ui::damage_repaint(t,true);return t;
+    };
+    const auto t=make(),r=make(),c=gfx::canvas(120,100),ref=gfx::canvas(120,100);
+    ASSERT_TRUE(ui::render(t,c));ASSERT_TRUE(ui::render(r,ref,true));
+    const auto compare=[&](){
+        ASSERT_TRUE(ui::render(t,c));ASSERT_TRUE(ui::render(r,ref,true));
+        for(int y=0;y<100;++y)for(int x=0;x<120;++x)ASSERT_EQ(gfx::get_pixel(c,x,y),gfx::get_pixel(ref,x,y));
+    };
+    ASSERT_TRUE(ui::set_scroll(t,1,20));ASSERT_TRUE(ui::set_scroll(r,1,20));compare();
+    EXPECT_EQ(ui::stats(t).last_paint_pixels,4000u);
+    const std::array wheel{gfx::UiInputEvent{A::Wheel,5,5,"",40}};
+    ui::dispatch_events(t,5,5,wheel);ui::dispatch_events(r,5,5,wheel);compare();
+    EXPECT_EQ(ui::stats(t).last_paint_pixels,4000u);
+    auto bar=ui::scrollbar_info(t,1);
+    const int x=bar.track.x+1,y=bar.track.y+bar.track.height-1;
+    const std::array page{gfx::UiInputEvent{A::Press,x,y}};
+    ui::dispatch_events(t,x,y,page);ui::dispatch_events(r,x,y,page);compare();
+    EXPECT_EQ(ui::stats(t).last_paint_pixels,4000u);
+    // Hover outside the scrolling subtree is cleared by layout. Its
+    // appearance must be repainted too, even though scroll bounds are small.
+    ui::dispatch_events(t,100,50,{});ui::dispatch_events(r,100,50,{});compare();
+    ASSERT_TRUE(ui::set_scroll(t,1,0));ASSERT_TRUE(ui::set_scroll(r,1,0));compare();
+    EXPECT_EQ(ui::stats(t).last_paint_pixels,12000u);
+    ui::close(t);ui::close(r);gfx::close(c);gfx::close(ref);
+}
+
+TEST(GraphicsTest, NestedWheelDamageCoversOuterViewportWithoutFullRepaint) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    const auto make=[](){
+        const auto t=ui::create({D::Row,0,0,0,0,0});
+        const auto outer=ui::add(t,0,{D::Column,40,0,0,0,0});
+        const auto beside=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+        ui::widget(t,beside,{K::Label,"Beside",true,false});
+        ui::scrollable(t,outer,true);
+        const auto top=ui::add(t,outer,{D::Leaf,0,20,0,0,0});
+        ui::widget(t,top,{K::Button,"Top",true,false});
+        const auto inner=ui::add(t,outer,{D::Column,0,30,0,0,0});
+        ui::scrollable(t,inner,true);
+        for(int i=0;i<4;++i){auto n=ui::add(t,inner,{D::Leaf,0,20,0,0,0});ui::widget(t,n,{K::Button,"I"+std::to_string(i),true,false});}
+        for(int i=0;i<5;++i){auto n=ui::add(t,outer,{D::Leaf,0,20,0,0,0});ui::widget(t,n,{K::Button,"O"+std::to_string(i),true,false});}
+        ui::layout(t,120,100);ui::damage_repaint(t,true);return t;
+    };
+    auto t=make(),r=make(),c=gfx::canvas(120,100),ref=gfx::canvas(120,100);
+    ui::render(t,c);ui::render(r,ref,true);
+    const std::array wheel{gfx::UiInputEvent{A::Wheel,5,25,"",70}};
+    ui::dispatch_events(t,5,25,wheel);ui::dispatch_events(r,5,25,wheel);
+    EXPECT_EQ(ui::scroll_info(t,4).offset,50);
+    EXPECT_EQ(ui::scroll_info(t,1).offset,20);
+    ASSERT_TRUE(ui::render(t,c));ASSERT_TRUE(ui::render(r,ref,true));
+    EXPECT_EQ(ui::stats(t).last_paint_pixels,4000u);
+    for(int y=0;y<100;++y)for(int x=0;x<120;++x)ASSERT_EQ(gfx::get_pixel(c,x,y),gfx::get_pixel(ref,x,y));
+    ui::close(t);ui::close(r);gfx::close(c);gfx::close(ref);
+}

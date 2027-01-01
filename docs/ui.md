@@ -148,6 +148,13 @@ of a visible desktop application. Accessibility, custom fonts,
 multi-window composition and comprehensive native signals remain future
 work.
 
+Offset-only scrolling through direct scroll setters, wheel routing and
+scrollbar gestures invalidates the affected old viewport region (including
+its scrollbar) rather than the entire tree when damage repaint is enabled.
+If hover/focus changes outside that area, their old/new regions are included.
+Layout and hit geometry still recompute normally; large combined regions
+fall back to a full repaint.
+
 ## Image views
 
 Use a leaf image widget with an empty label:
