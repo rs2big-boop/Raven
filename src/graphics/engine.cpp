@@ -1179,6 +1179,20 @@ void font_text(Handle id,font::Handle font_id,int x,int y,std::string_view str,C
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
     font_text_clipped(c,font_id,x,y,str,color,0,0,c.width,c.height);
 }
+namespace {
+UiImageRegion checked_image_region(const Canvas& source,UiImageRegion region){
+    if(region==UiImageRegion{})return {0,0,source.width,source.height};
+    if(region.x<0||region.y<0||region.width<=0||region.height<=0||
+       region.x>source.width||region.y>source.height||
+       region.width>source.width-region.x||region.height>source.height-region.y)
+        throw std::runtime_error("UI image source region is outside the canvas.");
+    return region;
+}
+}
+std::uint64_t validate_ui_image_source(Handle id,UiImageRegion region){
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& source=e.get(id);
+    checked_image_region(source,region);return source.revision;
+}
 void query_ui_image_revisions(std::span<UiImagePaint> images){
     auto& e=engine();std::lock_guard lock(e.mutex);
     for(auto& image:images)image.revision=e.get(image.source).revision;
@@ -1242,6 +1256,7 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
            image.source==id||image.fit>UiImageFit::Stretch)
             throw std::runtime_error("Invalid UI image paint command.");
         const auto& source=e.get(image.source);
+        checked_image_region(source,image.region);
         image.revision=source.revision;previous=image.command;first=false;
     }
     if(!region.width||!region.height)return c.revision;
@@ -1276,20 +1291,21 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
             // Nearest-neighbor sample in raw widget coordinates, then clip
             // to the dirty region/scroll scissors. No intermediate surface.
             const auto& source=e.get(image->source);
+            const auto region=image->region.width?image->region:UiImageRegion{0,0,source.width,source.height};
             int iw=p.width,ih=p.height;
             if(image->fit==UiImageFit::Contain){
-                if(static_cast<std::int64_t>(iw)*source.height>
-                   static_cast<std::int64_t>(ih)*source.width)
-                    iw=std::max(1,static_cast<int>(static_cast<std::int64_t>(ih)*source.width/source.height));
-                else ih=std::max(1,static_cast<int>(static_cast<std::int64_t>(iw)*source.height/source.width));
+                if(static_cast<std::int64_t>(iw)*region.height>
+                   static_cast<std::int64_t>(ih)*region.width)
+                    iw=std::max(1,static_cast<int>(static_cast<std::int64_t>(ih)*region.width/region.height));
+                else ih=std::max(1,static_cast<int>(static_cast<std::int64_t>(iw)*region.height/region.width));
             }
             const int ix=p.x+(p.width-iw)/2,iy=p.y+(p.height-ih)/2;
             const int x0=std::max(ix,cx0),x1=std::min(ix+iw,cx1);
             const int y0=std::max(iy,cy0),y1=std::min(iy+ih,cy1);
             if(image->opacity)for(int y=y0;y<y1;++y){
-                const auto sy=static_cast<std::size_t>(static_cast<std::int64_t>(y-iy)*source.height/ih);
+                const auto sy=static_cast<std::size_t>(region.y+static_cast<std::int64_t>(y-iy)*region.height/ih);
                 for(int x=x0;x<x1;++x){
-                    const auto sx=static_cast<std::size_t>(static_cast<std::int64_t>(x-ix)*source.width/iw);
+                    const auto sx=static_cast<std::size_t>(region.x+static_cast<std::int64_t>(x-ix)*region.width/iw);
                     const auto src=source.pixels[sy*source.width+sx];
                     auto& dst=c.pixels[static_cast<std::size_t>(y)*width+x];
                     const int alpha=(image->opacity*src.a+127)/255;

@@ -150,6 +150,12 @@ struct UiPaint {
 std::uint64_t validate_ui_canvas(Handle,int width,int height);
 struct UiDamage {int x,y,width,height;};
 enum class UiImageFit : std::uint8_t { Contain, Stretch };
+struct UiImageRegion {
+    int x=0,y=0,width=0,height=0; // all zero selects the full source
+    bool operator==(const UiImageRegion&) const = default;
+};
+std::uint64_t validate_ui_image_source(Handle,UiImageRegion);
+
 // Optional sparse image commands, ordered by their UiPaint index. The
 // renderer records the source revision under the same lock as the blit.
 struct UiImagePaint {
@@ -159,6 +165,7 @@ struct UiImagePaint {
     std::uint8_t opacity=255;
     std::uint32_t tag=0; // retained UI's opaque state slot
     std::uint64_t revision=0;
+    UiImageRegion region{};
 };
 // Bulk source-revision query under one engine lock; paint fields are ignored.
 void query_ui_image_revisions(std::span<UiImagePaint>);

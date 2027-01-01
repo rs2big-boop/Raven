@@ -1,0 +1,27 @@
+// Four retained image views share one source canvas without copying tiles.
+let atlas=gfx_canvas(128,64);
+gfx_rect(atlas,0,0,64,32,30,69,101);
+gfx_rect(atlas,64,0,64,32,62,91,80);
+gfx_rect(atlas,0,32,64,32,78,68,109);
+gfx_rect(atlas,64,32,64,32,96,76,49);
+gfx_rect(atlas,8,10,16,16,109,205,224);gfx_rect(atlas,72,6,30,20,147,204,142);
+gfx_rect(atlas,10,38,26,20,179,156,222);gfx_rect(atlas,104,42,16,16,246,187,104);
+gfx_text(atlas,28,12,"A",1,232,243,245);gfx_text(atlas,108,12,"B",1,232,243,245);
+gfx_text(atlas,42,46,"C",1,232,243,245);gfx_text(atlas,72,46,"D",1,232,243,245);
+let t=gfx_ui_create(["column",0,0,0,12,10]);
+let title=gfx_ui_add(t,0,["leaf",0,34,0,0,0]);
+gfx_ui_widget(t,title,["label","One atlas - four image views",true,false,"center"]);
+let row1=gfx_ui_add(t,0,["row",0,0,1,0,10]);let row2=gfx_ui_add(t,0,["row",0,0,1,0,10]);
+let a=gfx_ui_add(t,row1,["leaf",0,0,1,0,0]);let b=gfx_ui_add(t,row1,["leaf",0,0,1,0,0]);
+let c=gfx_ui_add(t,row2,["leaf",0,0,1,0,0]);let d=gfx_ui_add(t,row2,["leaf",0,0,1,0,0]);
+for n in [a,b,c,d] { gfx_ui_widget(t,n,["image","",true,false]); }
+gfx_ui_image_region(t,a,atlas,[0,0,64,32],"contain",255);
+gfx_ui_image_region(t,b,atlas,[64,0,64,32],"contain",255);
+gfx_ui_image_region(t,c,atlas,[0,32,64,32],"contain",255);
+gfx_ui_image_region(t,d,atlas,[64,32,64,32],"contain",255);
+gfx_ui_layout(t,480,320);gfx_ui_damage(t,true);
+let frame=gfx_canvas(480,320);
+println(gfx_ui_stats(t).images,gfx_canvas_resources().count);
+println(gfx_ui_render(t,frame,false),gfx_ui_render(t,frame,false));
+println(gfx_save_ppm(frame,"raven-atlas-ui.ppm"));
+gfx_ui_close(t);gfx_close(frame);gfx_close(atlas);

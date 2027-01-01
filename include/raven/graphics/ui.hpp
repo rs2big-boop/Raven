@@ -87,6 +87,7 @@ void widget(TreeHandle,NodeId,WidgetSpec);
 bool placeholder(TreeHandle,NodeId,std::string);
 // Borrow a live source canvas (0 unbinds). The caller owns the source.
 bool image(TreeHandle,NodeId,Handle,UiImageFit,std::uint8_t opacity);
+bool image_region(TreeHandle,NodeId,Handle,UiImageRegion,UiImageFit,std::uint8_t opacity);
 bool checked(TreeHandle,NodeId);
 bool set_checked(TreeHandle,NodeId,bool);
 bool enabled(TreeHandle,NodeId);

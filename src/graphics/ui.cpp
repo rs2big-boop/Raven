@@ -69,6 +69,7 @@ struct Placeholder {NodeId id;std::string text;};
 struct ImageState {
     NodeId id;Handle source;UiImageFit fit;std::uint8_t opacity;
     std::uint64_t revision=0;
+    UiImageRegion region{};
 };
 struct HitGroup {NodeId parent,offset;};
 struct ScrollState {NodeId id;int offset=0,maximum=0;bool scrollbar=false;};
@@ -567,7 +568,7 @@ struct Tree {
             std::vector<UiImagePaint>().swap(image_paint);
         }
     }
-    bool configure_image(NodeId id,Handle source,UiImageFit fit,std::uint8_t opacity){
+    bool configure_image(NodeId id,Handle source,UiImageRegion region,UiImageFit fit,std::uint8_t opacity){
         get(id);const auto w=widget_at(id);
         if(w==widgets.end()||w->id!=id||w->spec.kind!=WidgetKind::Image)
             throw std::runtime_error("UI image requires an image widget.");
@@ -575,9 +576,9 @@ struct Tree {
         auto it=image_at(id);
         const bool exists=it!=images.end()&&it->id==id;
         if(!source){if(!exists)return false;erase_image(id);invalidate(id);return true;}
-        const auto revision=graphics::canvas_revision(source);
-        if(exists&&it->source==source&&it->fit==fit&&it->opacity==opacity)return false;
-        const ImageState value{id,source,fit,opacity,revision};
+        const auto revision=graphics::validate_ui_image_source(source,region);
+        if(exists&&it->source==source&&it->fit==fit&&it->opacity==opacity&&it->region==region)return false;
+        const ImageState value{id,source,fit,opacity,revision,region};
         if(exists)*it=value;else images.insert(it,value);
         invalidate(id);return true;
     }
@@ -588,7 +589,7 @@ struct Tree {
             const auto& image=images[i];
             const auto clip=visible_bounds(image.id);
             if(!clip.width||!clip.height)continue;
-            image_paint.push_back({0,image.source,image.fit,image.opacity,static_cast<std::uint32_t>(i),0});
+            image_paint.push_back({0,image.source,image.fit,image.opacity,static_cast<std::uint32_t>(i),0,image.region});
         }
         if(image_paint.empty())return;
         graphics::query_ui_image_revisions(image_paint);
@@ -1227,7 +1228,7 @@ struct Tree {
                 const auto image=image_at(w.id);
                 if(image!=images.end()&&image->id==w.id)
                     image_paint.push_back({paint.size()-1,image->source,image->fit,image->opacity,
-                        static_cast<std::uint32_t>(image-images.begin()),0});
+                        static_cast<std::uint32_t>(image-images.begin()),0,image->region});
             }
         }
         // Scrollbars use the same clipped paint commands as panels. Their
@@ -1368,7 +1369,10 @@ bool placeholder(TreeHandle h,NodeId id,std::string text){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).configure_placeholder(id,std::move(text));
 }
 bool image(TreeHandle h,NodeId id,Handle source,UiImageFit fit,std::uint8_t opacity){
-    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).configure_image(id,source,fit,opacity);
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).configure_image(id,source,{},fit,opacity);
+}
+bool image_region(TreeHandle h,NodeId id,Handle source,UiImageRegion region,UiImageFit fit,std::uint8_t opacity){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).configure_image(id,source,region,fit,opacity);
 }
 bool checked(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);

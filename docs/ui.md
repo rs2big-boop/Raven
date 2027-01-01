@@ -158,6 +158,15 @@ with `gfx_ui_image(tree,node,source,"contain",255)`. Fit modes are
 the image. The source may be a loaded PPM, a headless drawing surface, or a
 different window surface; its owner must keep it live while bound.
 
+To display just one region of an image atlas, use
+`gfx_ui_image_region(tree,node,source,[x,y,width,height],"contain",255)`.
+The source rectangle uses pixel coordinates, must be nonempty and fit the
+source canvas. Multiple widgets can borrow different regions from one canvas
+without creating or copying individual thumbnail surfaces. Fit, opacity,
+clipping and revision tracking are the same as for full images. If a source
+is resized so a visible region no longer fits, rendering rejects it before
+painting the destination; update or unbind that region.
+
 Image views use nearest-neighbor sampling directly from the source under the
 renderer lock, without an intermediate image copy. A visible source revision
 change invalidates the image's region on the next poll, wait or render;
@@ -167,7 +176,11 @@ unbind without relayout. Image binding/storage statistics are separate from
 ordinary nodes/widgets. Revision polling batches visible images under one
 graphics lock and reuses sparse image paint storage. The optional
 ui_image_cache_bench CMake target verifies 1,024 live images and measures
-10,000 unchanged-frame render calls.
+10,000 unchanged-frame render calls. The optional ui_thumbnail_browser_bench
+target models 1,000 thumbnails using one atlas and a separate live preview.
+It verifies complete frames against a forced-full reference, then measures
+p95 headless idle calls, scroll and preview-only updates, along with repaint
+pixels and canvas storage. It is not a real-window FPS or RSS measurement.
 
 ## Single-line text fields
 

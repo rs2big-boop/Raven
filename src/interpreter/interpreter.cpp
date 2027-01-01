@@ -852,6 +852,22 @@ void Interpreter::register_builtins() {
         return Value(graphics::ui::image(ui_handle(a[0]),ui_node(a[1]),source,fit,
             static_cast<std::uint8_t>(gfx_int(a[4],"UI image opacity",0,255))));
     });
+    def("gfx_ui_image_region",6,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[3].is_array()||a[3].as_array()->size()!=4||!a[4].is_string())
+            throw std::runtime_error("UI image region expects [x,y,width,height], fit and opacity.");
+        const auto& b=*a[3].as_array();
+        const graphics::UiImageRegion region{
+            gfx_int(b[0],"UI image region x",0,graphics::ui::max_dimension),
+            gfx_int(b[1],"UI image region y",0,graphics::ui::max_dimension),
+            gfx_int(b[2],"UI image region width",1,graphics::ui::max_dimension),
+            gfx_int(b[3],"UI image region height",1,graphics::ui::max_dimension)};
+        const auto& name=a[4].as_string();auto fit=graphics::UiImageFit::Contain;
+        if(name=="stretch")fit=graphics::UiImageFit::Stretch;
+        else if(name!="contain")throw std::runtime_error("Invalid UI image fit.");
+        const auto source=static_cast<graphics::Handle>(gfx_int(a[2],"UI image canvas",0,std::numeric_limits<int>::max()));
+        return Value(graphics::ui::image_region(ui_handle(a[0]),ui_node(a[1]),source,region,fit,
+            static_cast<std::uint8_t>(gfx_int(a[5],"UI image opacity",0,255))));
+    });
     def("gfx_ui_placeholder",3,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         if(!a[2].is_string())throw std::runtime_error("UI placeholder expects a string.");
         return Value(graphics::ui::placeholder(ui_handle(a[0]),ui_node(a[1]),a[2].as_string()));

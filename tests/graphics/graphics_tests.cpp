@@ -3772,3 +3772,55 @@ TEST(GraphicsTest, RetainedImageBuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"true false\ntrue false\n[80, 120, 160]\ntrue [6, 8, 10]\n1\n");
     EXPECT_EQ(vmout.str(),ast.str());
 }
+
+TEST(GraphicsTest, ImageAtlasRegionsShareCanvasAndValidateBeforePainting) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    const auto atlas=gfx::canvas(4,4),dst=gfx::canvas(40,20);
+    gfx::clear(atlas,{10,20,30});gfx::rectangle(atlas,2,0,2,2,{120,5,1});
+    gfx::rectangle(atlas,0,2,2,2,{5,120,1});gfx::rectangle(atlas,2,2,2,2,{1,5,120});
+    const auto t=ui::create({D::Row,0,0,0,0,0});
+    const auto a=ui::add(t,0,{D::Leaf,0,0,1,0,0}),b=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,a,{K::Image,"",true,false});ui::widget(t,b,{K::Image,"",true,false});
+    ui::layout(t,40,20);ui::damage_repaint(t,true);
+    ASSERT_TRUE(ui::image_region(t,a,atlas,{2,0,2,2},gfx::UiImageFit::Stretch,255));
+    ASSERT_TRUE(ui::image_region(t,b,atlas,{0,2,2,2},gfx::UiImageFit::Contain,255));
+    ASSERT_TRUE(ui::render(t,dst));
+    EXPECT_EQ(gfx::get_pixel(dst,19,19),(gfx::Color{120,5,1}));
+    EXPECT_EQ(gfx::get_pixel(dst,20,0),(gfx::Color{5,120,1}));
+    EXPECT_EQ(ui::stats(t).images,2u);
+    EXPECT_FALSE(ui::image_region(t,a,atlas,{2,0,2,2},gfx::UiImageFit::Stretch,255));
+    EXPECT_THROW(ui::image_region(t,a,atlas,{3,0,2,2},gfx::UiImageFit::Stretch,255),std::runtime_error);
+    EXPECT_FALSE(ui::render(t,dst));
+    EXPECT_TRUE(ui::image_region(t,a,atlas,{2,2,2,2},gfx::UiImageFit::Stretch,255));
+    ASSERT_TRUE(ui::render(t,dst));
+    EXPECT_EQ(ui::stats(t).last_paint_pixels,400u);
+    EXPECT_EQ(gfx::get_pixel(dst,0,0),(gfx::Color{1,5,120}));
+    EXPECT_EQ(gfx::get_pixel(dst,39,19),(gfx::Color{5,120,1}));
+    const auto revision=gfx::canvas_revision(dst);
+    ASSERT_TRUE(gfx::resize_canvas(atlas,2,2,true));
+    EXPECT_THROW(ui::render(t,dst),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(dst),revision);
+    ASSERT_TRUE(ui::image(t,a,atlas,gfx::UiImageFit::Stretch,255));
+    ASSERT_TRUE(ui::image(t,b,0,gfx::UiImageFit::Contain,255));
+    EXPECT_TRUE(ui::render(t,dst));EXPECT_EQ(gfx::get_pixel(dst,0,0),(gfx::Color{10,20,30}));
+    ui::close(t);gfx::close(atlas);gfx::close(dst);
+}
+
+TEST(GraphicsTest, ImageAtlasRegionBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["row",0,0,0,0,0]);let a=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,a,["image","",true,false]);gfx_ui_layout(t,20,20);
+        let atlas=gfx_canvas(4,4);gfx_clear(atlas,10,20,30);gfx_rect(atlas,2,0,2,2,120,5,1);
+        println(gfx_ui_image_region(t,a,atlas,[2,0,2,2],"stretch",255));
+        let c=gfx_canvas(20,20);println(gfx_ui_render(t,c,false),gfx_get_pixel(c,0,0));
+        println(gfx_ui_image_region(t,a,atlas,[0,0,2,2],"stretch",255));
+        println(gfx_ui_render(t,c,false),gfx_get_pixel(c,0,0));
+        gfx_ui_close(t);gfx_close(atlas);gfx_close(c);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true\ntrue [120, 5, 1]\ntrue\ntrue [10, 20, 30]\n");
+    EXPECT_EQ(vmout.str(),ast.str());
+}
