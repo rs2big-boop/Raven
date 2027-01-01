@@ -4769,3 +4769,22 @@ TEST(GraphicsTest, RetainedMeshPickingScriptMatchesSerializedVM){
     Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
     std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"0 5 [0, 0, 0] true\ntrue\n");EXPECT_EQ(ast.str(),vmout.str());
 }
+
+TEST(GraphicsTest, DenseRetainedMeshBoundsRejectOffscreenDrawsAndPicksWithoutScratch){
+    const auto initial=gfx::mesh_resources();std::vector<gfx::Vec3> v;std::vector<gfx::Vec2> uv;std::vector<gfx::MeshFace> f;std::vector<gfx::TexturedMeshFace> tf;
+    for(int y=0;y<9;y++)for(int x=0;x<9;x++){v.push_back({(x-4)/4.,(y-4)/4.,0});uv.push_back({x/8.,y/8.});}
+    for(int y=0;y<8;y++)for(int x=0;x<8;x++){std::size_t i=y*9+x;for(auto idx:{std::array<std::size_t,3>{i,i+1,i+9},std::array<std::size_t,3>{i+1,i+10,i+9}}){f.push_back({idx,{100,200,150}});tf.push_back({idx,idx,{255,255,255}});}}
+    auto mesh=gfx::create_mesh3(v,f),textured=gfx::create_textured_mesh3(v,uv,tf),a=gfx::canvas(96,72),b=gfx::canvas(96,72),tex=gfx::canvas(4,4);
+    gfx::clear(a,{12,16,22});gfx::clear(tex,{70,90,120});const gfx::Vec3 one{1,1,1},zero{0,0,0};
+    auto rev=gfx::canvas_revision(a);gfx::draw_mesh3(a,mesh,one,zero,{100,0,0});gfx::draw_textured_mesh3(a,tex,textured,one,zero,{100,0,0});
+    EXPECT_NE(gfx::canvas_revision(a),rev);EXPECT_EQ(gfx::mesh_resources().scratch_bytes,initial.scratch_bytes);
+    EXPECT_FALSE(gfx::pick_mesh3(a,mesh,{48,36},one,zero,{100,0,0}));EXPECT_FALSE(gfx::pick_mesh3(a,textured,{48,36},one,zero,{100,0,0}));EXPECT_EQ(gfx::mesh_resources().scratch_bytes,initial.scratch_bytes);
+    rev=gfx::canvas_revision(a);EXPECT_THROW(gfx::draw_mesh3(a,mesh,{1e9,1,1},zero,{1e9,0,0}),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    for(double ortho:{0.,5.}){gfx::Camera cam{{.3,-.2,-6},{0,0,0},{0,1,0},60,.1,40,ortho};gfx::set_camera(a,cam);gfx::set_camera(b,cam);
+        for(auto t:{gfx::Vec3{0,0,0},gfx::Vec3{50,0,0},gfx::Vec3{0,0,-50},gfx::Vec3{.5,.2,.3}}){gfx::clear(a,{12,16,22});gfx::clear(b,{12,16,22});gfx::Vec3 s{1.1,.9,.8},ang{.2,.4,.3};auto transformed=gfx::transform3(v,s,ang,t);
+            gfx::draw_mesh3(a,mesh,s,ang,t);gfx::mesh3(b,transformed,f);for(int y=0;y<72;y++)for(int x=0;x<96;x++)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+            gfx::clear(a,{12,16,22});gfx::clear(b,{12,16,22});gfx::draw_textured_mesh3(a,tex,textured,s,ang,t);gfx::textured_mesh3(b,tex,transformed,uv,tf);for(int y=0;y<72;y++)for(int x=0;x<96;x++)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+        }
+    }
+    gfx::close_mesh3(mesh);gfx::close_mesh3(textured);gfx::close(a);gfx::close(b);gfx::close(tex);EXPECT_EQ(gfx::mesh_resources().storage_bytes,initial.storage_bytes);
+}

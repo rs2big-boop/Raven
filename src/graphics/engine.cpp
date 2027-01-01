@@ -360,11 +360,24 @@ struct RetainedTextureGeometry {
     std::vector<CompactTexturedMeshFace> faces;
 };
 static_assert(max_mesh_vertices<=std::size_t(std::numeric_limits<std::uint16_t>::max())+1);
+struct MeshBounds3 {Vec3 lo,hi;};
 struct RetainedMesh3 {
     std::vector<Vec3> vertices;
+    std::optional<MeshBounds3> bounds;
+    void prepare_bounds(std::size_t face_count){
+        // Small/common meshes never pay per-draw bound transformations.
+        if(vertices.size()<64||face_count<64)return;
+        MeshBounds3 b{vertices.front(),vertices.front()};
+        for(const auto p:vertices){
+            b.lo={std::min(b.lo.x,p.x),std::min(b.lo.y,p.y),std::min(b.lo.z,p.z)};
+            b.hi={std::max(b.hi.x,p.x),std::max(b.hi.y,p.y),std::max(b.hi.z,p.z)};
+        }
+        bounds=b;
+    }
+
     std::variant<std::vector<CompactMeshFace>,RetainedTextureGeometry> geometry;
     std::size_t bytes() const {
-        const auto positions=vertices.capacity()*sizeof(Vec3);
+        const auto positions=vertices.capacity()*sizeof(Vec3)+(bounds?sizeof(MeshBounds3):0);
         if(const auto* solid=std::get_if<std::vector<CompactMeshFace>>(&geometry))
             return positions+solid->capacity()*sizeof(CompactMeshFace);
         const auto& textured=std::get<RetainedTextureGeometry>(geometry);
@@ -2046,7 +2059,7 @@ Handle create_mesh3(std::vector<Vec3> vertices,std::vector<MeshFace> faces){
     validate_mesh(std::span<const Vec3>(vertices),std::span<const MeshFace>(faces));
     limit_vertex_capacity(vertices);
     RetainedMesh3 mesh;
-    mesh.vertices=std::move(vertices);
+    mesh.vertices=std::move(vertices);mesh.prepare_bounds(faces.size());
     auto& solid=std::get<std::vector<CompactMeshFace>>(mesh.geometry);
     solid.reserve(faces.size());
     for(const auto& f:faces)solid.push_back({compact_indices(f.indices),f.color});
@@ -2056,7 +2069,7 @@ Handle create_textured_mesh3(std::vector<Vec3> vertices,std::vector<Vec2> uvs,
                              std::vector<TexturedMeshFace> faces){
     validate_textured_mesh(vertices,uvs,faces);
     limit_vertex_capacity(vertices);limit_vertex_capacity(uvs);
-    RetainedMesh3 mesh;mesh.vertices=std::move(vertices);
+    RetainedMesh3 mesh;mesh.vertices=std::move(vertices);mesh.prepare_bounds(faces.size());
     auto& textured=mesh.geometry.emplace<RetainedTextureGeometry>();
     textured.uvs=std::move(uvs);textured.faces.reserve(faces.size());
     for(const auto& f:faces)
@@ -2172,6 +2185,46 @@ std::vector<Vec3> transform3(std::span<const Vec3> vertices,Vec3 scales,Vec3 rad
     return output;
 }
 namespace {
+// Transform eight corners only for dense immutable geometry. If a corner
+// lies outside the supported model coordinate range, fall back to the
+// normal vertex validation: an AABB corner need not be a real vertex.
+std::optional<MeshBounds3> transformed_mesh_bounds(const Canvas& canvas,const RetainedMesh3& mesh,
+        Vec3 scales,const std::array<PlaneRotation,3>& rotations,Vec3 translation){
+    if(!mesh.bounds)return std::nullopt;
+    MeshBounds3 b{};const auto& local=*mesh.bounds;
+    try{
+        for(unsigned i=0;i<8;++i){
+            const Vec3 p{i&1?local.hi.x:local.lo.x,i&2?local.hi.y:local.lo.y,i&4?local.hi.z:local.lo.z};
+            const auto world=model_point(p,scales,rotations,translation);
+            // At the validation limit, preserve exact per-vertex diagnostics.
+            if(std::max({std::abs(world.x),std::abs(world.y),std::abs(world.z)})>1e9-1)return std::nullopt;
+            const auto v=view_space(canvas.view,world);
+            if(!i)b={v,v};else{
+                b.lo={std::min(b.lo.x,v.x),std::min(b.lo.y,v.y),std::min(b.lo.z,v.z)};
+                b.hi={std::max(b.hi.x,v.x),std::max(b.hi.y,v.y),std::max(b.hi.z,v.z)};
+            }
+        }
+    }catch(const std::runtime_error&){return std::nullopt;}
+    // Conservative numerical margin for model/view transforms and grazing
+    // boundaries. False positives only keep the original exact path.
+    const double pad=1e-10*std::max({1.,std::abs(b.lo.x),std::abs(b.lo.y),std::abs(b.lo.z),std::abs(b.hi.x),std::abs(b.hi.y),std::abs(b.hi.z)});
+    b.lo=minus(b.lo,{pad,pad,pad});b.hi=plus(b.hi,{pad,pad,pad});return b;
+}
+bool bounds_outside_view(const Canvas& c,const MeshBounds3& b){
+    const auto& v=c.view;
+    if(b.hi.z<v.near_plane||b.lo.z>v.far_plane)return true;
+    const double y=v.ortho_half_height>0?v.ortho_half_height:b.hi.z*v.tan_y;
+    const double x=y*static_cast<double>(c.width)/c.height;
+    return b.hi.x < -x||b.lo.x>x||b.hi.y < -y||b.lo.y>y;
+}
+bool bounds_intersect_ray(const MeshBounds3& b,Vec3 origin,Vec3 direction,double lo,double hi){
+    const auto slab=[&](double mn,double mx,double o,double d){
+        if(d==0)return o>=mn&&o<=mx;
+        double a=(mn-o)/d,z=(mx-o)/d;if(a>z)std::swap(a,z);
+        lo=std::max(lo,a);hi=std::min(hi,z);return lo<=hi;
+    };
+    return slab(b.lo.x,b.hi.x,origin.x,direction.x)&&slab(b.lo.y,b.hi.y,origin.y,direction.y)&&slab(b.lo.z,b.hi.z,origin.z,direction.z);
+}
 const std::vector<Vec3>& prepare_mesh_view(Engine& e,const Canvas& canvas,const RetainedMesh3& mesh,
                                            Vec3 scales,const std::array<PlaneRotation,3>& rotations,Vec3 translation){
     auto& scratch=e.mesh_view_scratch;
@@ -2190,6 +2243,9 @@ void draw_mesh3(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 translation){
     auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
     const auto* faces=std::get_if<std::vector<CompactMeshFace>>(&mesh.geometry);
     if(!faces)throw std::runtime_error("Colored mesh draw requires a colored retained mesh.");
+    if(const auto bounds=transformed_mesh_bounds(canvas,mesh,scales,rotations,translation);bounds&&bounds_outside_view(canvas,*bounds)){
+        canvas.mark_external();return;
+    }
     const auto& scratch=prepare_mesh_view(e,canvas,mesh,scales,rotations,translation);
     canvas.mark_external();
     for(const auto& f:*faces)
@@ -2208,6 +2264,7 @@ std::optional<MeshPick3> pick_mesh3(Handle dst,Handle id,Vec2 screen,Vec3 scales
     // perspective and parallel cameras therefore share clipping and sorting.
     const Vec3 origin=view.ortho_half_height>0?Vec3{nx*view.ortho_half_height,ny*view.ortho_half_height,0}:Vec3{0,0,0};
     const Vec3 direction=view.ortho_half_height>0?Vec3{0,0,1}:Vec3{nx*view.tan_y,ny*view.tan_y,1};
+    if(const auto bounds=transformed_mesh_bounds(canvas,mesh,scales,rotations,translation);bounds&&!bounds_intersect_ray(*bounds,origin,direction,view.near_plane,view.far_plane))return std::nullopt;
     const auto& points=prepare_mesh_view(e,canvas,mesh,scales,rotations,translation);
     const double direction_norm2=dot(direction,direction);
     constexpr double epsilon=32*std::numeric_limits<double>::epsilon();
@@ -2247,6 +2304,9 @@ void draw_textured_mesh3(Handle dst,Handle texture_id,Handle id,Vec3 scales,Vec3
     if(dst==texture_id)throw std::runtime_error("Texture and destination must be distinct canvases.");
     const auto* textured=std::get_if<RetainedTextureGeometry>(&mesh.geometry);
     if(!textured)throw std::runtime_error("Textured mesh draw requires a textured retained mesh.");
+    if(const auto bounds=transformed_mesh_bounds(canvas,mesh,scales,rotations,translation);bounds&&bounds_outside_view(canvas,*bounds)){
+        canvas.mark_external();return;
+    }
     const auto& scratch=prepare_mesh_view(e,canvas,mesh,scales,rotations,translation);
     canvas.mark_external();
     for(const auto& f:textured->faces)

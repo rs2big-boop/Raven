@@ -701,3 +701,10 @@ draw and does not modify canvas pixels, depth, or the revision. It does not
 consider texture transparency or other mesh instances; compare returned
 view depths when selecting among several candidates. It reuses the existing
 bounded transformed-vertex scratch and scans at most 32768 retained faces.
+
+Dense retained 3D assets (at least 64 vertices and faces) cache a local
+bounding box (48 bytes counted in mesh storage). A conservative view-space
+bound of its eight transformed corners skips wholly offscreen draws and
+ray misses before allocating or transforming shared vertex scratch. Tiny
+meshes and uncertain/out-of-range corners use the existing exact path.
+This is coarse object-level rejection, not per-triangle BVH or GPU culling.
