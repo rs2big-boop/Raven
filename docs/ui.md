@@ -81,6 +81,13 @@ fallback). Checked state applies only to checkboxes; use
 `gfx_ui_checked(tree,node)` to read it. Widget state and paint commands are
 stored separately, so pure layout records remain compact.
 
+For application-driven changes, `gfx_ui_set_checked(tree,node,checked)` sets
+a checkbox without an activation event. Query or update the enabled state
+with `gfx_ui_enabled(tree,node)` and `gfx_ui_set_enabled(tree,node,enabled)`.
+Disabling a focused or hovered control clears its focus/hover and cancels
+its pointer capture. Enabled state applies to that widget, not its descendants.
+Setters return true only when the state changes, and do not relayout the tree.
+
 An optional fifth widget field sets horizontal text alignment:
 `["label","Title",true,false,"center"]` (or `"left"` / `"right"`).
 Existing four-field calls remain left-aligned. Alignment is relative to
@@ -147,7 +154,12 @@ The value is limited to 256 bytes of valid single-line UTF-8; malformed
 sequences, control characters and line breaks are rejected. The insertion
 caret moves on Unicode 17 extended grapheme-cluster boundaries (logical order).
 Read the field with `gfx_ui_value(tree,node)`. Changing its initial value
-through widget configuration resets the caret to the end.
+through widget configuration resets the caret to the end. Use
+`gfx_ui_set_value(tree,node,text)` to replace just the value while retaining
+the enabled state, hint and other widget settings. A changed value resets
+selection and moves the caret to the logical end; assigning the same value
+preserves selection and avoids a redraw. The setter rejects invalid text
+without modifying the field.
 
 For a window, call `gfx_text_input(window,enabled)` on the main thread
 when text focus changes. It starts/stops SDL2 text input; headless canvases

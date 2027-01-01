@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include "raven/graphics/engine.hpp"
 
 namespace raven::graphics::ui {
@@ -81,7 +82,12 @@ void widget(TreeHandle,NodeId,WidgetSpec);
 // Optional empty-field hint; not part of the editable value. Empty clears it.
 bool placeholder(TreeHandle,NodeId,std::string);
 bool checked(TreeHandle,NodeId);
+bool set_checked(TreeHandle,NodeId,bool);
+bool enabled(TreeHandle,NodeId);
+bool set_enabled(TreeHandle,NodeId,bool);
 std::string value(TreeHandle,NodeId);
+// Replace the value only, retaining widget options and the placeholder.
+bool set_value(TreeHandle,NodeId,std::string_view);
 int number(TreeHandle,NodeId);
 bool set_number(TreeHandle,NodeId,int value);
 struct Selection {std::size_t begin,end;};

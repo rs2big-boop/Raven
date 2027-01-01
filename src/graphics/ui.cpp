@@ -525,6 +525,43 @@ struct Tree {
         if(focus==id&&!interactive(id)){focus=no_node;invalidate(id);}
         if(hover==id&&!interactive(id)){hover=no_node;invalidate(id);}
     }
+    Widget& require_widget(NodeId id){
+        const auto it=widget_at(id);
+        if(it==widgets.end()||it->id!=id)throw std::runtime_error("UI node has no widget.");
+        return *it;
+    }
+    bool set_enabled(NodeId id,bool value){
+        auto& w=require_widget(id);
+        if(w.spec.enabled==value)return false;
+        w.spec.enabled=value;
+        if(!value){
+            if(drag==id)drag=no_node;
+            if(focus==id)focus=no_node;
+            if(hover==id)hover=no_node;
+        }
+        invalidate(id);return true;
+    }
+    bool set_checked(NodeId id,bool value){
+        auto& w=require_widget(id);
+        if(w.spec.kind!=WidgetKind::CheckBox)
+            throw std::runtime_error("UI checked state requires a checkbox.");
+        if(w.spec.checked==value)return false;
+        w.spec.checked=value;invalidate(id);return true;
+    }
+    bool set_value(NodeId id,std::string_view value){
+        auto& w=require_widget(id);
+        if(w.spec.kind!=WidgetKind::TextField)
+            throw std::runtime_error("UI value requires a text field.");
+        if(value.size()>256||!detail::single_line_utf8(value))
+            throw std::runtime_error("UI text field requires single-line UTF-8 up to 256 bytes.");
+        if(w.spec.label==value)return false;
+        w.spec.label.assign(value);
+        w.cursor=static_cast<std::uint16_t>(w.spec.label.size());
+        w.ascii=ascii_only(w.spec.label);w.trailing=false;
+        w.anchor=no_anchor;w.anchor_trailing=false;
+        if(drag==id)drag=no_node;
+        invalidate(id);return true;
+    }
     NodeId focused(){
         require_layout();
         return interactive(focus)?focus:no_node;
@@ -1211,6 +1248,18 @@ bool checked(TreeHandle h,NodeId id){
     if(it==t.widgets.end()||it->id!=id||it->spec.kind!=WidgetKind::CheckBox)
         throw std::runtime_error("UI checked state requires a checkbox.");
     return it->spec.checked;
+}
+bool set_checked(TreeHandle h,NodeId id,bool value){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_checked(id,value);
+}
+bool enabled(TreeHandle h,NodeId id){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).require_widget(id).spec.enabled;
+}
+bool set_enabled(TreeHandle h,NodeId id,bool value){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_enabled(id,value);
+}
+bool set_value(TreeHandle h,NodeId id,std::string_view value){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_value(id,value);
 }
 std::string value(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);

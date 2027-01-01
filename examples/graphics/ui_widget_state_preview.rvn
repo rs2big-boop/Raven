@@ -1,0 +1,18 @@
+// Update form data independently of widget layout and styling.
+let t=gfx_ui_create(["column",0,0,0,12,10]);
+let title=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+let name=gfx_ui_add(t,0,["leaf",0,45,0,0,0]);
+let check=gfx_ui_add(t,0,["leaf",0,45,0,0,0]);
+let save=gfx_ui_add(t,0,["leaf",0,45,0,0,0]);
+gfx_ui_widget(t,title,["label","Profile preferences",true,false,"center"]);
+gfx_ui_widget(t,name,["text","",true,false]);gfx_ui_placeholder(t,name,"Display name");
+gfx_ui_widget(t,check,["checkbox","Remember preferences",true,false]);
+gfx_ui_widget(t,save,["button","Save",true,false,"center"]);
+gfx_ui_layout(t,420,250);gfx_ui_damage(t,true);
+println(gfx_ui_set_value(t,name,"Raven"),gfx_ui_value(t,name));
+println(gfx_ui_set_checked(t,check,true),gfx_ui_checked(t,check));
+println(gfx_ui_set_enabled(t,save,false),gfx_ui_enabled(t,save));
+let c=gfx_canvas(420,250);
+println(gfx_ui_render(t,c,false),gfx_ui_render(t,c,false));
+println(gfx_save_ppm(c,"raven-widget-state.ppm"));
+gfx_close(c);gfx_ui_close(t);

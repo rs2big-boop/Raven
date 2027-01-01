@@ -3522,3 +3522,73 @@ TEST(GraphicsTest, ProgrammaticFocusPreservesSelectionAndCancelsPointerCapture) 
     EXPECT_EQ(ui::number(t,slider),number);EXPECT_EQ(r.focus,button);
     ui::close(t);
 }
+
+TEST(GraphicsTest, RetainedWidgetSettersPreserveOptionsAndInvalidatePrecisely) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    const auto field=ui::add(t,0,{D::Leaf,0,30,0,0,0});
+    const auto check=ui::add(t,0,{D::Leaf,0,30,0,0,0});
+    const auto slider=ui::add(t,0,{D::Leaf,0,30,0,0,0});
+    const auto bare=ui::add(t,0,{D::Leaf,0,30,0,0,0});
+    ui::widget(t,field,{K::TextField,"Raven",true,false});
+    ui::placeholder(t,field,"Name");
+    ui::widget(t,check,{K::CheckBox,"Flag",true,false});
+    ui::widget(t,slider,{K::Slider,"Amount",true,false});
+    ui::set_number(t,slider,321);
+    ui::layout(t,100,120);ui::damage_repaint(t,true);
+    const auto c=gfx::canvas(100,120),ref=gfx::canvas(100,120);
+    ASSERT_TRUE(ui::set_focus(t,field,false));
+    ui::edit(t,std::array{gfx::TextEdit{gfx::EditAction::SelectAll,{}}});
+    ASSERT_TRUE(ui::render(t,c));
+    const auto stats=ui::stats(t);
+    EXPECT_FALSE(ui::set_value(t,field,"Raven"));
+    EXPECT_EQ(ui::selection(t,field).begin,0u);EXPECT_EQ(ui::selection(t,field).end,5u);
+    EXPECT_FALSE(ui::render(t,c));EXPECT_THROW(ui::set_value(t,field,"bad\ntext"),std::runtime_error);
+    EXPECT_THROW(ui::set_value(t,field,std::string(257,'X')),std::runtime_error);
+    EXPECT_THROW(ui::set_value(t,check,"Raven"),std::runtime_error);
+    EXPECT_THROW(ui::set_checked(t,field,true),std::runtime_error);
+    EXPECT_THROW(ui::enabled(t,bare),std::runtime_error);
+    EXPECT_EQ(ui::value(t,field),"Raven");EXPECT_EQ(ui::selection(t,field).end,5u);
+    EXPECT_TRUE(ui::set_value(t,field,""));EXPECT_EQ(ui::selection(t,field).end,0u);
+    EXPECT_EQ(ui::caret(t,field).byte,0u);EXPECT_EQ(ui::focused(t),field);
+    EXPECT_TRUE(ui::render(t,c));EXPECT_EQ(ui::stats(t).last_paint_pixels,3000u);
+    EXPECT_TRUE(ui::set_enabled(t,field,false));EXPECT_FALSE(ui::enabled(t,field));
+    EXPECT_EQ(ui::focused(t),ui::no_node);
+    EXPECT_FALSE(ui::set_enabled(t,field,false));EXPECT_TRUE(ui::set_value(t,field,"\xc3\xa9"));
+    EXPECT_EQ(ui::caret(t,field).byte,2u);EXPECT_FALSE(ui::enabled(t,field));
+    EXPECT_TRUE(ui::set_checked(t,check,true));EXPECT_FALSE(ui::set_checked(t,check,true));
+    EXPECT_TRUE(ui::checked(t,check));EXPECT_TRUE(ui::set_enabled(t,slider,false));
+    EXPECT_EQ(ui::number(t,slider),321);EXPECT_TRUE(ui::set_enabled(t,slider,true));
+    const auto events=ui::dispatch_events(t,0,0,{});
+    EXPECT_TRUE(events.activations.empty());EXPECT_TRUE(events.changes.empty());
+    EXPECT_TRUE(ui::render(t,c));EXPECT_TRUE(ui::render(t,ref,true));
+    for(int y=0;y<120;++y)for(int x=0;x<100;++x)EXPECT_EQ(gfx::get_pixel(c,x,y),gfx::get_pixel(ref,x,y));
+    const auto after=ui::stats(t);
+    EXPECT_EQ(after.layout_passes,stats.layout_passes);
+    EXPECT_EQ(after.widget_capacity_bytes,stats.widget_capacity_bytes);
+    EXPECT_EQ(after.placeholder_bytes,stats.placeholder_bytes);
+    ui::close(t);gfx::close(c);gfx::close(ref);
+}
+
+TEST(GraphicsTest, RetainedWidgetSetterBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        let field=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);
+        let check=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);
+        gfx_ui_widget(t,field,["text","",true,false]);
+        gfx_ui_widget(t,check,["checkbox","Flag",true,false]);
+        gfx_ui_layout(t,80,40);gfx_ui_set_focus(t,field,false);
+        println(gfx_ui_set_value(t,field,"Raven"),gfx_ui_set_value(t,field,"Raven"),gfx_ui_value(t,field));
+        println(gfx_ui_set_enabled(t,field,false),gfx_ui_enabled(t,field),gfx_ui_focused(t));
+        println(gfx_ui_set_checked(t,check,true),gfx_ui_set_checked(t,check,true),gfx_ui_checked(t,check));
+        println(gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[]}).activations);
+        gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true false Raven\ntrue false -1\ntrue false true\n[]\n");
+    EXPECT_EQ(vmout.str(),ast.str());
+}

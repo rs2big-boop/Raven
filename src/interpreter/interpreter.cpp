@@ -840,6 +840,19 @@ void Interpreter::register_builtins() {
     def("gfx_ui_checked",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::checked(ui_handle(a[0]),ui_node(a[1])));
     });
+    def("gfx_ui_set_checked",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::set_checked(ui_handle(a[0]),ui_node(a[1]),ui_bool(a[2])));
+    });
+    def("gfx_ui_enabled",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::enabled(ui_handle(a[0]),ui_node(a[1])));
+    });
+    def("gfx_ui_set_enabled",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::set_enabled(ui_handle(a[0]),ui_node(a[1]),ui_bool(a[2])));
+    });
+    def("gfx_ui_set_value",3,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[2].is_string())throw std::runtime_error("UI value expects a string.");
+        return Value(graphics::ui::set_value(ui_handle(a[0]),ui_node(a[1]),a[2].as_string()));
+    });
     def("gfx_ui_number",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(static_cast<double>(graphics::ui::number(ui_handle(a[0]),ui_node(a[1]))));
     });
