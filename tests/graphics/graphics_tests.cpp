@@ -9,6 +9,7 @@
 
 #include "raven/graphics/engine.hpp"
 #include "raven/graphics/ui.hpp"
+#include "raven/graphics/shaping.hpp"
 #include "raven/graphics/obj.hpp"
 #include "raven/graphics/input_state.hpp"
 #include "raven/graphics/sdl2_events.hpp"
@@ -1163,5 +1164,94 @@ TEST(GraphicsTest, OptionalFontBuiltinsMatchInterpreterAndVM) {
     Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
     std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"true true true\ntrue false\ntrue\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}
+
+TEST(GraphicsTest, ShapingLibraryLoadingBlockedByFFISandbox) {
+    std::ostringstream out;Interpreter interp(out);
+    SandboxConfig config;config.enabled=true;interp.set_sandbox(config);
+    const auto call=[&](const char* name,std::vector<Value> args) {
+        return interp.globals()->get(Token{TokenType::Identifier,name,1,1}).as_callable()->call(interp,args);
+    };
+    EXPECT_THROW(call("gfx_font_shaping_available",{}),RuntimeError);
+    EXPECT_THROW(call("gfx_font_load_shaped",{Value("x.ttf"),Value(16.0)}),RuntimeError);
+}
+
+TEST(GraphicsTest, OptionalShapingVisualRunsAndCarets) {
+    const auto* path=std::getenv("RAVEN_TEST_FONT");
+    const auto* enabled=std::getenv("RAVEN_TEST_SHAPING");
+    if(!path||!*path||!enabled||std::string(enabled)!="1")GTEST_SKIP()<<"Set RAVEN_TEST_FONT and RAVEN_TEST_SHAPING=1.";
+    ASSERT_TRUE(gfx::font::shaping_available());
+    std::ifstream in(path,std::ios::binary);
+    ASSERT_TRUE(in);
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)),{});
+    auto shaper=gfx::shaping::create(bytes,24);
+    const auto clusters=[](const gfx::shaping::Layout& l){
+        std::vector<std::uint32_t> result;for(const auto& g:l.glyphs)result.push_back(g.cluster);return result;
+    };
+    const std::string hebrew="\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d";
+    auto rtl=shaper->layout(hebrew);
+    EXPECT_TRUE(rtl.rtl);EXPECT_EQ(clusters(rtl),(std::vector<std::uint32_t>{6,4,2,0}));
+    EXPECT_GT(rtl.width,0);EXPECT_EQ(rtl.caret(0),rtl.width);EXPECT_EQ(rtl.caret(hebrew.size()),0);
+    EXPECT_GT(rtl.caret(2),rtl.caret(4));
+    auto mixed=shaper->layout(hebrew+" 123");
+    EXPECT_EQ(clusters(mixed),(std::vector<std::uint32_t>{9,10,11,8,6,4,2,0}));
+    auto ltr=shaper->layout("A "+hebrew+" 123 B");
+    EXPECT_FALSE(ltr.rtl);
+    EXPECT_EQ(clusters(ltr),(std::vector<std::uint32_t>{0,1,11,12,13,10,8,6,4,2,14,15}));
+    const auto mark=shaper->layout("\xd7\xa9\xd6\xb8");
+    ASSERT_EQ(mark.glyphs.size(),2u);EXPECT_EQ(mark.glyphs[0].cluster,0u);EXPECT_EQ(mark.glyphs[1].cluster,0u);
+    ASSERT_EQ(mark.clusters.size(),1u);EXPECT_EQ(mark.caret(2),mark.caret(0));
+    EXPECT_EQ(mark.caret(4),0);
+    // Arabic lam-alef forms a contextual ligature in the DejaVu test face.
+    auto arabic=shaper->layout("\xd8\xb3\xd9\x84\xd8\xa7\xd9\x85");
+    EXPECT_TRUE(arabic.rtl);EXPECT_EQ(clusters(arabic),(std::vector<std::uint32_t>{6,2,0}));
+    EXPECT_EQ(arabic.caret(0),arabic.width);EXPECT_EQ(arabic.caret(8),0);
+    EXPECT_THROW(shaper->layout("\xc0\x80"),std::runtime_error);
+    EXPECT_THROW(shaper->layout(std::string(4097,'x')),std::runtime_error);
+    const auto font=gfx::font::load_shaped(path,24);
+    EXPECT_EQ(gfx::font::measure(font,hebrew).width,rtl.width);
+    EXPECT_EQ(gfx::font::caret(font,hebrew,0),rtl.width);
+    EXPECT_EQ(gfx::font::caret(font,hebrew,hebrew.size()),0);
+    EXPECT_THROW(gfx::font::caret(font,hebrew,1),std::runtime_error);
+    const auto before=gfx::font::stats(font);
+    auto canvas=gfx::canvas(200,40);gfx::clear(canvas,{0,0,0});
+    gfx::font_text(canvas,font,4,0,hebrew,{255,255,255});
+    auto after=gfx::font::stats(font);EXPECT_GT(after.shape_hits,before.shape_hits);
+    EXPECT_EQ(after.shape_misses,before.shape_misses);
+    EXPECT_GT(after.mask_bytes,0u);
+    for(int i=0;i<150;++i)gfx::font::measure(font,hebrew+" "+std::to_string(i));
+    after=gfx::font::stats(font);EXPECT_LE(after.shaped_runs,64u);
+    EXPECT_LE(after.shape_bytes,256u*1024u);EXPECT_GT(after.shape_evictions,0u);
+    namespace u=gfx::ui;using D=u::Direction;using K=u::WidgetKind;
+    auto t=u::create({D::Row,0,0,0,0,0});
+    auto id=u::add(t,0,{D::Leaf,0,0,1,0,0});
+    u::widget(t,id,{K::TextField,hebrew,true,false});
+    u::layout(t,200,40);u::set_font(t,font);u::dispatch(t,{},1,false);
+    EXPECT_TRUE(u::render(t,canvas));EXPECT_FALSE(u::render(t,canvas));
+    u::edit(t,std::array{gfx::TextEdit{gfx::EditAction::Home,""}});
+    EXPECT_TRUE(u::render(t,canvas));EXPECT_FALSE(u::render(t,canvas));
+    u::close(t);gfx::close(canvas);gfx::font::close(font);
+}
+
+TEST(GraphicsTest, OptionalShapingBuiltinsMatchInterpreterAndVM) {
+    const auto* enabled=std::getenv("RAVEN_TEST_SHAPING");
+    if(!std::getenv("RAVEN_TEST_FONT")||!enabled||std::string(enabled)!="1")GTEST_SKIP();
+    const std::string source=R"(
+        let f=gfx_font_load_shaped(get_env("RAVEN_TEST_FONT"),24);
+        let text=")" "\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d" R"(";
+        let s=gfx_font_measure(f,text);
+        println(gfx_font_shaping_available(),gfx_font_caret(f,text,0)==s[0],gfx_font_caret(f,text,8));
+        let c=gfx_canvas(180,40);
+        gfx_font_text(c,f,3,2,text,255,255,255);
+        println(gfx_font_stats(f).shape_hits>0);
+        gfx_close(c);gfx_font_close(f);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true true 0\ntrue\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }

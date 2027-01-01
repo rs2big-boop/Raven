@@ -990,6 +990,20 @@ void Interpreter::register_builtins() {
         if(!a[0].is_string())throw std::runtime_error("gfx_font_load expects a path.");
         return Value(static_cast<double>(graphics::font::load(a[0].as_string(),gfx_int(a[1],"font pixels",4,128))));
     });
+    def("gfx_font_shaping_available",0,[require_font_permission](Interpreter& interp,const std::vector<Value>&)->Value {
+        require_font_permission(interp,"gfx_font_shaping_available");return Value(graphics::font::shaping_available());
+    });
+    def("gfx_font_load_shaped",2,[gfx_int,require_font_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        require_font_permission(interp,"gfx_font_load_shaped");
+        if(!a[0].is_string())throw std::runtime_error("gfx_font_load_shaped expects a path.");
+        return Value(static_cast<double>(graphics::font::load_shaped(a[0].as_string(),gfx_int(a[1],"font pixels",4,128))));
+    });
+    def("gfx_font_caret",3,[font_handle,gfx_int,require_font_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        require_font_permission(interp,"gfx_font_caret");
+        if(!a[1].is_string())throw std::runtime_error("gfx_font_caret expects text.");
+        return Value(static_cast<double>(graphics::font::caret(font_handle(a[0]),a[1].as_string(),
+            static_cast<std::size_t>(gfx_int(a[2],"UTF-8 byte offset",0,4096)))));
+    });
     def("gfx_font_close",1,[font_handle](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::font::close(font_handle(a[0]));return Value();
     });
@@ -1011,7 +1025,10 @@ void Interpreter::register_builtins() {
         auto m=std::make_shared<std::unordered_map<std::string,Value>>();
         (*m)["glyphs"]=Value(static_cast<double>(s.glyphs));(*m)["mask_bytes"]=Value(static_cast<double>(s.mask_bytes));
         (*m)["file_bytes"]=Value(static_cast<double>(s.file_bytes));(*m)["hits"]=Value(static_cast<double>(s.hits));
-        (*m)["misses"]=Value(static_cast<double>(s.misses));(*m)["evictions"]=Value(static_cast<double>(s.evictions));return Value(m);
+        (*m)["misses"]=Value(static_cast<double>(s.misses));(*m)["evictions"]=Value(static_cast<double>(s.evictions));
+        (*m)["shaped_runs"]=Value(static_cast<double>(s.shaped_runs));(*m)["shape_bytes"]=Value(static_cast<double>(s.shape_bytes));
+        (*m)["shape_hits"]=Value(static_cast<double>(s.shape_hits));(*m)["shape_misses"]=Value(static_cast<double>(s.shape_misses));
+        (*m)["shape_evictions"]=Value(static_cast<double>(s.shape_evictions));return Value(m);
     });
     def("gfx_save_ppm", 2, [gfx_handle](Interpreter& interp, const std::vector<Value>& a) -> Value {
         if (interp.sandbox().enabled && !interp.sandbox().allow_fs_write)

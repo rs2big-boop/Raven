@@ -17,7 +17,7 @@ jobs:
     - name: Install Dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y cmake g++ libgtest-dev libssl-dev libsdl2-dev libfreetype-dev fonts-dejavu-core
+        sudo apt-get install -y cmake g++ libgtest-dev libssl-dev libsdl2-dev libfreetype-dev libharfbuzz-dev libfribidi-dev fonts-dejavu-core
 
     - name: Configure CMake
       run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON
@@ -28,6 +28,7 @@ jobs:
     - name: Run Full Test Suite
       env:
         RAVEN_TEST_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+        RAVEN_TEST_SHAPING: "1"
       run: ctest --test-dir build --output-on-failure --no-tests=error
 
     - name: Test SDL2 window lifecycle (dummy video driver)
@@ -121,7 +122,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          vcpkg install openssl:x64-windows gtest:x64-windows sdl2:x64-windows freetype:x64-windows
+          vcpkg install openssl:x64-windows gtest:x64-windows sdl2:x64-windows freetype:x64-windows harfbuzz:x64-windows fribidi:x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -130,8 +131,8 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          brew install googletest openssl@3 sdl2 freetype
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DSDL2_DIR="$(brew --prefix sdl2)/lib/cmake/SDL2" -DRAVEN_FREETYPE_INCLUDE_DIR="$(brew --prefix freetype)/include/freetype2"
+          brew install googletest openssl@3 sdl2 freetype harfbuzz fribidi
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DSDL2_DIR="$(brew --prefix sdl2)/lib/cmake/SDL2" -DRAVEN_FREETYPE_INCLUDE_DIR="$(brew --prefix freetype)/include/freetype2" -DRAVEN_HARFBUZZ_INCLUDE_DIR="$(brew --prefix harfbuzz)/include/harfbuzz" -DRAVEN_FRIBIDI_INCLUDE_DIR="$(brew --prefix fribidi)/include/fribidi"
 
       - name: Build all tools and tests
         run: cmake --build build --config Release --parallel 2

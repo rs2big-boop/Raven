@@ -107,3 +107,7 @@ fn graphics_font_load(path,pixels) { return gfx_font_load(path,pixels); }
 fn graphics_font_close(font) { gfx_font_close(font); }
 fn graphics_font_measure(font,text) { return gfx_font_measure(font,text); }
 fn graphics_ui_font(tree,font) { gfx_ui_font(tree,font); }
+
+fn graphics_font_shaping_available() { return gfx_font_shaping_available(); }
+fn graphics_font_load_shaped(path,pixels) { return gfx_font_load_shaped(path,pixels); }
+fn graphics_font_caret(font,text,byte_offset) { return gfx_font_caret(font,text,byte_offset); }

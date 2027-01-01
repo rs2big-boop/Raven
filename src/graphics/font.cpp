@@ -1,5 +1,6 @@
 #include "raven/graphics/font.hpp"
 #include "raven/graphics/utf8.hpp"
+#include "raven/graphics/shaping.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -29,7 +30,7 @@ namespace {
 #ifdef RAVEN_FREETYPE_HEADERS
 constexpr std::size_t max_file=16u*1024u*1024u,max_files=64u*1024u*1024u;
 constexpr std::size_t max_masks=1024u*1024u,max_glyphs=512,max_fonts=16;
-constexpr std::size_t max_text=4096;
+constexpr std::size_t max_text=4096,max_shape_bytes=256u*1024u,max_shape_runs=64;
 class Library {
 public:
 #ifdef _WIN32
@@ -119,16 +120,26 @@ struct Glyph {
     int left=0,top=0,width=0,height=0,advance=0;
     std::vector<std::uint8_t> alpha;
 };
+struct ShapedEntry {
+    std::string text;
+    shaping::Layout layout;
+    std::size_t bytes() const{return text.capacity()+layout.bytes();}
+};
 struct Face {
     Library& lib;
     std::vector<FT_Byte> data;
     FT_Face face=nullptr;
+    std::unique_ptr<shaping::Font> shaper;
     int ascender=0,line_height=0;
     std::list<Glyph> lru;
     std::unordered_map<FT_UInt,decltype(lru.begin())> by_index;
     std::size_t mask_bytes=0;
     std::uint64_t hits=0,misses=0,evictions=0;
-    Face(Library& library,std::vector<FT_Byte> bytes,int pixels):lib(library),data(std::move(bytes)){
+    std::list<ShapedEntry> shape_lru;
+    std::unordered_map<std::string_view,decltype(shape_lru.begin())> by_text;
+    std::size_t shape_bytes=0;
+    std::uint64_t shape_hits=0,shape_misses=0,shape_evictions=0;
+    Face(Library& library,std::vector<FT_Byte> bytes,int pixels,bool shaped):lib(library),data(std::move(bytes)){
         if(lib.new_face(lib.library,data.data(),static_cast<FT_Long>(data.size()),0,&face)||!face)
             throw std::runtime_error("Unable to open font face.");
         try{
@@ -138,6 +149,7 @@ struct Face {
             line_height=std::max(1,pixel_ceil(face->size->metrics.height));
             if(ascender<0||ascender>1024||line_height>1024)
                 throw std::runtime_error("Font line metric out of range.");
+            if(shaped)shaper=shaping::create(data,pixels);
         }catch(...){lib.done_face(face);face=nullptr;throw;}
     }
     ~Face(){if(face)lib.done_face(face);}
@@ -180,9 +192,36 @@ struct Face {
         try{by_index.emplace(index,lru.begin());}catch(...){lru.pop_front();throw;}
         mask_bytes+=lru.front().alpha.size();return lru.front();
     }
+    const shaping::Layout& shaped_layout(std::string_view text){
+        static const shaping::Layout empty;
+        if(text.empty())return empty;
+        if(auto it=by_text.find(text);it!=by_text.end()){
+            ++shape_hits;shape_lru.splice(shape_lru.begin(),shape_lru,it->second);return shape_lru.front().layout;
+        }
+        ++shape_misses;
+        ShapedEntry entry{std::string(text),shaper->layout(text)};
+        const auto bytes=entry.bytes();
+        if(bytes>max_shape_bytes)throw std::runtime_error("Shaped layout exceeds cache capacity.");
+        while(!shape_lru.empty()&&(shape_lru.size()>=max_shape_runs||shape_bytes+bytes>max_shape_bytes)){
+            by_text.erase(shape_lru.back().text);shape_bytes-=shape_lru.back().bytes();
+            shape_lru.pop_back();++shape_evictions;
+        }
+        shape_lru.push_front(std::move(entry));
+        try{by_text.emplace(std::string_view(shape_lru.front().text),shape_lru.begin());}catch(...){shape_lru.pop_front();throw;}
+        shape_bytes+=shape_lru.front().bytes();return shape_lru.front().layout;
+    }
     Metrics layout(std::string_view text,const void* context,GlyphVisitor visit){
         if(text.size()>max_text||!detail::single_line_utf8(text))
             throw std::runtime_error("Font text requires up to 4096 bytes of valid single-line UTF-8.");
+        if(shaper){
+            const auto& shaped=shaped_layout(text);
+            if(visit)for(const auto& p:shaped.glyphs){
+                if(p.index>=static_cast<std::uint64_t>(face->num_glyphs))throw std::runtime_error("Invalid shaped glyph index.");
+                const auto& g=glyph(p.index);
+                if(!g.alpha.empty())visit(context,{p.x+g.left,ascender+p.y-g.top,g.width,g.height,g.alpha});
+            }
+            return {shaped.width,line_height,ascender};
+        }
         int pen=0;FT_UInt previous=0;
         for(std::size_t p=0;p<text.size();){
             const auto n=detail::utf8_width(text,p);
@@ -224,7 +263,9 @@ bool available(){
     return false;
 #endif
 }
-Handle load(const std::string& path,int pixels){
+bool shaping_available(){return available()&&shaping::available();}
+namespace {
+Handle load_impl(const std::string& path,int pixels,bool shaped){
 #ifdef RAVEN_FREETYPE_HEADERS
     if(pixels<4||pixels>128||path.empty()||path.size()>4096||path.find('\0')!=std::string::npos)
         throw std::runtime_error("Font requires a path and pixel size 4..128.");
@@ -241,13 +282,16 @@ Handle load(const std::string& path,int pixels){
     in.seekg(0);if(!in.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(data.size())))
         throw std::runtime_error("Unable to read complete font file.");
     const auto bytes=data.size();
-    auto face=std::make_unique<Face>(r.lib,std::move(data),pixels);
+    auto face=std::make_unique<Face>(r.lib,std::move(data),pixels,shaped);
     const auto id=r.next;r.faces.emplace(id,std::move(face));++r.next;r.file_bytes+=bytes;
     return id;
 #else
-    (void)path;(void)pixels;unavailable();
+    (void)path;(void)pixels;(void)shaped;unavailable();
 #endif
 }
+}
+Handle load(const std::string& path,int pixels){return load_impl(path,pixels,false);}
+Handle load_shaped(const std::string& path,int pixels){return load_impl(path,pixels,true);}
 void close(Handle h){
 #ifdef RAVEN_FREETYPE_HEADERS
     auto& r=registry();std::lock_guard lock(r.mutex);r.file_bytes-=r.get(h).data.size();r.faces.erase(h);
@@ -270,10 +314,23 @@ Metrics layout(Handle h,std::string_view text,const void* context,GlyphVisitor v
 #endif
 }
 Metrics measure(Handle h,std::string_view text){return layout(h,text,nullptr,nullptr);}
+int caret(Handle h,std::string_view text,std::size_t byte){
+#ifdef RAVEN_FREETYPE_HEADERS
+    if(text.size()>max_text||!detail::single_line_utf8(text)||byte>text.size()||
+       (byte<text.size()&&(static_cast<unsigned char>(text[byte])&0xc0)==0x80))
+        throw std::runtime_error("Font caret requires a valid UTF-8 byte boundary.");
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& f=r.get(h);
+    if(f.shaper)return f.shaped_layout(text).caret(byte);
+    return f.layout(text.substr(0,byte),nullptr,nullptr).width;
+#else
+    (void)h;(void)text;(void)byte;unavailable();
+#endif
+}
 Stats stats(Handle h){
 #ifdef RAVEN_FREETYPE_HEADERS
     auto& r=registry();std::lock_guard lock(r.mutex);auto& f=r.get(h);
-    return {f.lru.size(),f.mask_bytes,f.data.size(),f.hits,f.misses,f.evictions};
+    return {f.lru.size(),f.mask_bytes,f.data.size(),f.hits,f.misses,f.evictions,
+        f.shape_lru.size(),f.shape_bytes,f.shape_hits,f.shape_misses,f.shape_evictions};
 #else
     (void)h;unavailable();
 #endif

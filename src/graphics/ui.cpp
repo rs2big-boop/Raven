@@ -314,7 +314,7 @@ struct Tree {
             const auto selected=font_id&&detail::single_line_utf8(visible)?font_id:0;
             if(field&&w.id==focus){
                 if(selected){
-                    const int pos=font::measure(selected,visible.substr(0,w.cursor)).width;
+                    const int pos=font::caret(selected,visible,w.cursor);
                     const int max_px=std::max(0,b.width-10);
                     scroll=std::max(0,pos-max_px);caret=pos-scroll;
                 }else{

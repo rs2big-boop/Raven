@@ -18,7 +18,8 @@ int main(int argc,char** argv){
     gfx::font::Handle font=0;
     if(argc>1){
         if(!gfx::font::available())return 3;
-        font=gfx::font::load(argv[1],16);ui::set_font(tree,font);
+        font=argc>2&&std::string_view(argv[2])=="shaped"?gfx::font::load_shaped(argv[1],16):gfx::font::load(argv[1],16);
+        ui::set_font(tree,font);
     }
     auto canvas=gfx::canvas(1024,768);
     ui::layout(tree,1024,768);
@@ -44,7 +45,8 @@ int main(int argc,char** argv){
     if(font){
         const auto f=gfx::font::stats(font);
         std::cout<<"font_glyphs="<<f.glyphs<<" font_mask_bytes="<<f.mask_bytes<<" font_file_bytes="<<f.file_bytes
-                 <<" font_hits="<<f.hits<<" font_misses="<<f.misses<<" font_evictions="<<f.evictions<<"\n";
+                 <<" font_hits="<<f.hits<<" font_misses="<<f.misses<<" font_evictions="<<f.evictions<<" shape_runs="<<f.shaped_runs<<" shape_bytes="<<f.shape_bytes
+                 <<" shape_hits="<<f.shape_hits<<" shape_misses="<<f.shape_misses<<"\n";
     }
     gfx::close(canvas);ui::close(tree);if(font)gfx::font::close(font);
 }

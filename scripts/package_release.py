@@ -86,11 +86,12 @@ def graphics_smoke(bin_dir, examples, work, env):
     source.write_text('import "stdlib/graphics";\n'
                       'println(gfx_available());\n'
                       'println(gfx_font_available());\n'
+                      'println(gfx_font_shaping_available());\n'
                       'let f=graphics_canvas(1,1);\n'
                       'graphics_clear(f,[1,2,3]);\n'
                       'println(gfx_get_pixel(f,0,0));\n'
                       'graphics_close(f);\n', encoding="utf-8")
-    run([raven, "run", source], cwd=work, env=no_font, expected="false\nfalse\n[1, 2, 3]")
+    run([raven, "run", source], cwd=work, env=no_font, expected="false\nfalse\nfalse\n[1, 2, 3]")
     # Copy the archive's own source and external OBJ assets into a clean project.
     project = work / "graphics examples"
     shutil.copytree(examples, project / "examples" / "graphics")
@@ -106,6 +107,12 @@ def graphics_smoke(bin_dir, examples, work, env):
     )
     if env.get("RAVEN_TEST_FONT"):
         cases += (("font_preview", "raven-font-preview.ppm", 560, 340, "true\ntrue\nfalse\ntrue"),)
+    if env.get("RAVEN_TEST_SHAPING") == "1":
+        cases += (("bidi_preview", "raven-bidi-preview.ppm", 640, 360, "true\ntrue\nfalse\ntrue"),)
+        shaping_probe = work / "shaping fallback.rvn"
+        shaping_probe.write_text('println(gfx_font_available(),gfx_font_shaping_available());\n', encoding="utf-8")
+        missing_shape = dict(env, RAVEN_HARFBUZZ_LIBRARY=str(work / "nonexistent shaping library"))
+        run([raven, "run", shaping_probe], cwd=work, env=missing_shape, expected="true false")
     for name, filename, width, height, expected in cases:
         source = project / "examples" / "graphics" / (name + ".rvn")
         bytecode = project / "example.rvc"
@@ -172,6 +179,10 @@ def main():
             if not font_path.is_file():
                 raise RuntimeError("RAVEN_TEST_FONT must identify a font file")
             env["RAVEN_TEST_FONT"] = str(font_path)
+        if os.environ.get("RAVEN_TEST_SHAPING") == "1":
+            if not font_fixture:
+                raise RuntimeError("RAVEN_TEST_SHAPING requires RAVEN_TEST_FONT")
+            env["RAVEN_TEST_SHAPING"] = "1"
         banner = run([bin_source / tools[0], "--version"], cwd=work, env=env)
         match = re.match(r"^Raven (\d+\.\d+\.\d+)(?:\s|$)", banner)
         if not match:

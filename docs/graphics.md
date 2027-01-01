@@ -346,8 +346,8 @@ authorized to use.
 | `gfx_font_close(font)` | Release the face, file bytes and glyph cache |
 
 The text API accepts up to 4,096 bytes of valid single-line UTF-8.
-It uses Unicode character lookup, scalable outline rasterization and simple
-pair kerning in logical left-to-right order. It is **not** a Unicode shaping,
+The basic `gfx_font_load` API uses Unicode character lookup, scalable outline
+rasterization and simple pair kerning in logical left-to-right order. It is **not** a Unicode shaping,
 bidirectional layout or font-fallback engine. In particular, Hebrew and
 Arabic glyphs may be rasterized, but visual RTL order, joining and compound
 graphemes are not yet correct. Unsupported codepoints use the font's missing
@@ -360,3 +360,41 @@ masks per face. Cache entries use least-recently-used eviction. Individual
 glyphs are bounded to 512×512. These bounds measure Raven-owned file and mask
 storage, not FreeType's internal allocations or whole-process RSS. Use
 trusted fonts and keep the external runtime updated.
+
+## Optional bidirectional text shaping
+
+When HarfBuzz and FriBidi development headers are available, Raven also
+supports shaped single-line text. Configure `RAVEN_HARFBUZZ_INCLUDE_DIR` and
+`RAVEN_FRIBIDI_INCLUDE_DIR` if they are not discovered automatically.
+`RAVEN_ENABLE_TEXT_SHAPING=OFF` builds without these extra dependencies.
+Both compatible runtimes are loaded on demand, not linked or bundled;
+`RAVEN_HARFBUZZ_LIBRARY` and `RAVEN_FRIBIDI_LIBRARY` may override library
+discovery. Existing basic fonts and bitmap text work without them.
+
+| Function | Description |
+| --- | --- |
+| `gfx_font_shaping_available()` | True when FreeType and both optional shaping runtimes are available |
+| `gfx_font_load_shaped(path,pixels)` | Load an immutable shaped font handle; uses the same raster/glyph cache as basic fonts |
+| `gfx_font_caret(font,text,byte_offset)` | Visual x-position of a logical UTF-8 byte boundary within the line |
+
+A shaped font resolves the paragraph direction and embedding levels with
+FriBidi, itemizes by resolved level and Unicode script, and shapes each
+visual run with HarfBuzz. Glyph IDs and positions are then rasterized with
+FreeType. Arabic contextual forms, Hebrew vowel marks, Latin ligatures,
+mixed-direction numbers and mirrored punctuation are supported where the
+chosen font contains the glyphs and required shaping tables. Measurement
+and painting share the exact shaped layout. The input is limited to 4,096
+UTF-8 bytes, 8,192 output glyphs, and bounded coordinates; 64 shaped
+layouts and 256 KiB of logical text/placement storage per font face use LRU
+eviction. `gfx_font_stats` includes `shaped_runs`, `shape_bytes`,
+`shape_hits`, `shape_misses`, and `shape_evictions`. These count Raven's
+cached data, not all library or process allocations.
+
+Caret offsets are logical UTF-8 byte positions. Within a shaping cluster
+(interior of a ligature or combining-mark cluster), the caret snaps to
+its leading visual edge; at ambiguous run boundaries the next logical
+cluster's leading edge is selected. This is not yet full visual-arrow
+navigation, grapheme-aware editing, font fallback, multiline bidi,
+selection, clipboard or IME preedit. The basic and shaped handles can
+coexist. See `examples/graphics/bidi_preview.rvn` and `bidi_window.rvn`;
+set `RAVEN_TEST_FONT` to a font that includes the scripts being displayed.

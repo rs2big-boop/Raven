@@ -196,8 +196,8 @@ use clipped antialiased rasterization and a pixel-positioned caret. The fixed
 bitmap renderer remains the fallback for malformed or multiline labels.
 Keep the font alive until the tree stops using it; closing a font invalidates
 further paint calls on trees that reference it. Check `gfx_font_available()`
-before requesting a font in portable apps. The layout is still logical
-left-to-right without bidi/shaping/grapheme handling. See
+before requesting a font in portable apps. Basic fonts still use logical left-to-right layout; an optional shaped
+font can resolve RTL and complex scripts as described below. See
 `examples/graphics/font_preview.rvn`; set `RAVEN_TEST_FONT` to an installed
 outline font to exercise scalable glyphs.
 
@@ -205,3 +205,17 @@ With the Release `ui_widgets_bench` target, pass an optional font path to
 measure the same 256 controls with a 16-pixel scalable font and report its
 cache hits, misses and mask storage alongside software repaint timings.
 This still does not measure visible presentation or Qt.
+
+## Bidirectional fields and labels
+
+Select a shaped font with `gfx_font_load_shaped` and `gfx_ui_font` after
+checking `gfx_font_shaping_available()`. The same layout is used for
+labels, buttons and text fields. The caret is positioned from the complete
+shaped line and scrolled into view, including pure RTL and mixed-direction
+fields. Text storage and edit operations remain logical UTF-8 codepoints;
+Left/Right navigate logical order, and deleting a combining mark can still
+split a grapheme. A shaping cluster can contain a ligature or combining
+marks; interior caret positions snap to the cluster's leading edge. Full
+grapheme segmentation, visual caret affinity, click-to-position, selection
+and IME preedit remain separate work. Fonts with missing script coverage
+still use their missing glyph.

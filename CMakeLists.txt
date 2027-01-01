@@ -118,6 +118,7 @@ add_library(raven_core
     # Platform Subsystem (Sockets, HTTP Client, Crypto, Filesystem, System Info)
     src/graphics/engine.cpp
     src/graphics/font.cpp
+    src/graphics/shaping.cpp
     src/graphics/ui.cpp
     src/graphics/obj.cpp
     src/physics/collision.cpp
@@ -153,6 +154,21 @@ if(RAVEN_ENABLE_FREETYPE)
         message(STATUS "Raven FreeType runtime font support enabled")
     else()
         message(STATUS "FreeType headers not found; Raven bitmap font remains available")
+    endif()
+endif()
+
+# Optional Unicode text shaping; public headers only, runtime loaded on demand.
+option(RAVEN_ENABLE_TEXT_SHAPING "Enable optional HarfBuzz and FriBidi text shaping" ON)
+if(RAVEN_ENABLE_TEXT_SHAPING)
+    find_path(RAVEN_HARFBUZZ_INCLUDE_DIR hb.h PATH_SUFFIXES harfbuzz)
+    find_path(RAVEN_FRIBIDI_INCLUDE_DIR fribidi.h PATH_SUFFIXES fribidi)
+    if(RAVEN_HARFBUZZ_INCLUDE_DIR AND RAVEN_FRIBIDI_INCLUDE_DIR)
+        set_property(SOURCE src/graphics/shaping.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+            "${RAVEN_HARFBUZZ_INCLUDE_DIR}" "${RAVEN_FRIBIDI_INCLUDE_DIR}")
+        set_property(SOURCE src/graphics/shaping.cpp APPEND PROPERTY COMPILE_DEFINITIONS RAVEN_SHAPING_HEADERS)
+        message(STATUS "Raven HarfBuzz/FriBidi text shaping enabled")
+    else()
+        message(STATUS "Text shaping headers not found; basic font layout remains available")
     endif()
 endif()
 
