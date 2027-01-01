@@ -164,7 +164,10 @@ change invalidates the image's region on the next poll, wait or render;
 hidden images do not redraw. A closed visible source or rendering it into
 itself raises an error before the destination is painted. Change values or
 unbind without relayout. Image binding/storage statistics are separate from
-ordinary nodes/widgets.
+ordinary nodes/widgets. Revision polling batches visible images under one
+graphics lock and reuses sparse image paint storage. The optional
+ui_image_cache_bench CMake target verifies 1,024 live images and measures
+10,000 unchanged-frame render calls.
 
 ## Single-line text fields
 

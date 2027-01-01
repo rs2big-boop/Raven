@@ -582,10 +582,19 @@ struct Tree {
         invalidate(id);return true;
     }
     void refresh_images(){
-        for(const auto& image:images){
+        if(images.empty())return;
+        image_paint.clear();
+        for(std::size_t i=0;i<images.size();++i){
+            const auto& image=images[i];
             const auto clip=visible_bounds(image.id);
             if(!clip.width||!clip.height)continue;
-            if(graphics::canvas_revision(image.source)!=image.revision)invalidate(image.id);
+            image_paint.push_back({0,image.source,image.fit,image.opacity,static_cast<std::uint32_t>(i),0});
+        }
+        if(image_paint.empty())return;
+        graphics::query_ui_image_revisions(image_paint);
+        for(const auto& sample:image_paint){
+            const auto& image=images[sample.tag];
+            if(sample.revision!=image.revision)invalidate(image.id);
         }
     }
     void configure(NodeId id,WidgetSpec spec) {

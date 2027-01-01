@@ -160,6 +160,8 @@ struct UiImagePaint {
     std::uint32_t tag=0; // retained UI's opaque state slot
     std::uint64_t revision=0;
 };
+// Bulk source-revision query under one engine lock; paint fields are ignored.
+void query_ui_image_revisions(std::span<UiImagePaint>);
 // Upper bound for raw off-screen geometry in explicitly clipped paint batches.
 inline constexpr int max_ui_geometry=1<<28;
 // Returns the new canvas revision, or nullopt if an expected revision changed

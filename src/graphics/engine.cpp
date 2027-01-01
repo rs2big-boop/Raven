@@ -1179,6 +1179,10 @@ void font_text(Handle id,font::Handle font_id,int x,int y,std::string_view str,C
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
     font_text_clipped(c,font_id,x,y,str,color,0,0,c.width,c.height);
 }
+void query_ui_image_revisions(std::span<UiImagePaint> images){
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    for(auto& image:images)image.revision=e.get(image.source).revision;
+}
 std::uint64_t canvas_revision(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);return e.get(id).revision;
 }
