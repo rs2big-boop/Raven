@@ -94,6 +94,14 @@ TextSize text_size(std::string_view text, int scale);
 void text(Handle, int x, int y, std::string_view text, int scale, Color);
 void font_text(Handle,font::Handle,int x,int y,std::string_view,Color);
 
+enum class UiRangeKind : std::uint8_t { None, Slider, Progress };
+struct UiRangeTrack {int x,width;};
+inline UiRangeTrack ui_range_track(int x,int width){
+    if(width<=0)return {x,0};
+    const int half=(width-1)/2,padding=half<8?half:8;
+    return {x+padding,width-2*padding};
+}
+inline constexpr int ui_range_max=1000;
 // Single-lock software UI paint batch. Text is clipped to each widget.
 struct UiPaint {
     int x,y,width,height;
@@ -104,6 +112,9 @@ struct UiPaint {
     font::Handle font=0;
     int text_scroll=0;
     std::uint16_t selection_begin=0,selection_end=0; // relative to text
+    std::uint16_t range_value=0;
+    UiRangeKind range_kind=UiRangeKind::None;
+    bool range_enabled=true;
 };
 std::uint64_t validate_ui_canvas(Handle,int width,int height);
 struct UiDamage {int x,y,width,height;};

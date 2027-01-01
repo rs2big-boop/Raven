@@ -1880,3 +1880,66 @@ TEST(GraphicsTest, DamageCanvasRevisionRestoresExternalDrawingAndRejectsStalePar
     EXPECT_EQ(ui::stats(t).last_paint_pixels,1600u);
     gfx::close(tex);gfx::close(c);ui::close(t);
 }
+
+TEST(GraphicsTest, RangeControlsPointerKeyboardChangesAndDamage) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;using E=gfx::EditAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    auto slider=ui::add(t,0,{D::Leaf,0,40,0,0,0}),progress=ui::add(t,0,{D::Leaf,0,40,0,0,0}),button=ui::add(t,0,{D::Leaf,0,40,0,0,0});
+    ui::widget(t,slider,{K::Slider,"Volume",true,false});ui::widget(t,progress,{K::Progress,"Loading",true,false});
+    ui::widget(t,button,{K::Button,"Run",true,false});ui::layout(t,101,120);
+    EXPECT_EQ(ui::number(t,slider),0);EXPECT_TRUE(ui::set_number(t,progress,350));
+    EXPECT_FALSE(ui::set_number(t,progress,350));EXPECT_THROW(ui::set_number(t,progress,1001),std::runtime_error);
+    EXPECT_THROW(ui::set_number(t,slider,-1),std::runtime_error);
+    EXPECT_THROW(ui::number(t,button),std::runtime_error);
+    auto frame=gfx::canvas(101,120);ui::damage_repaint(t,true);ui::render(t,frame);
+    auto result=ui::dispatch_events(t,50,10,std::array{
+        gfx::UiInputEvent{A::Press,50,10},gfx::UiInputEvent{A::PointerMove,92,90},
+        gfx::UiInputEvent{A::PointerRelease,8,100},gfx::UiInputEvent{A::VisualRight},gfx::UiInputEvent{A::SelectVisualRight}});
+    EXPECT_EQ(result.focus,slider);EXPECT_TRUE(result.activations.empty());ASSERT_EQ(result.changes.size(),5u);
+    const std::array<int,5> expected{500,1000,0,10,110};
+    for(std::size_t i=0;i<expected.size();++i){
+        EXPECT_EQ(result.changes[i].id,slider);EXPECT_EQ(result.changes[i].value,expected[i]);
+    }
+    EXPECT_EQ(ui::number(t,slider),110);EXPECT_EQ(ui::number(t,progress),350);
+    EXPECT_TRUE(ui::render(t,frame));EXPECT_EQ(ui::stats(t).last_paint_pixels,4040u);
+    auto full=gfx::canvas(101,120);ui::render(t,full,true);
+    for(int y=0;y<120;++y)for(int x=0;x<101;++x)ASSERT_EQ(gfx::get_pixel(frame,x,y),gfx::get_pixel(full,x,y));
+    ui::widget(t,slider,{K::Slider,"renamed",true,false});EXPECT_EQ(ui::number(t,slider),110);
+    result=ui::dispatch_events(t,10,10,std::array{gfx::UiInputEvent{A::TabForward}});
+    EXPECT_EQ(result.focus,button); // noninteractive progress is skipped
+    result=ui::dispatch_events(t,50,50,std::array{gfx::UiInputEvent{A::Press,50,50}});
+    EXPECT_EQ(result.focus,ui::no_node);EXPECT_TRUE(result.changes.empty());
+    ui::widget(t,slider,{K::Slider,"renamed",false,false});
+    result=ui::dispatch_events(t,50,10,std::array{gfx::UiInputEvent{A::Press,50,10},gfx::UiInputEvent{A::VisualRight}});
+    EXPECT_EQ(ui::number(t,slider),110);EXPECT_TRUE(result.changes.empty());
+    ui::widget(t,slider,{K::Slider,"renamed",true,false});ui::dispatch(t,{8,10,8,10,true},0,false);
+    EXPECT_EQ(ui::number(t,slider),0);EXPECT_TRUE(ui::edit(t,std::array{gfx::TextEdit{E::End,""}}));EXPECT_EQ(ui::number(t,slider),1000);
+    ui::widget(t,slider,{K::TextField,"abc",true,false});EXPECT_EQ(ui::caret(t,slider).byte,3u);
+    ui::widget(t,slider,{K::Slider,"",true,false});EXPECT_EQ(ui::number(t,slider),0);
+    // Tiny widgets and extreme synthetic coordinates remain bounded.
+    ui::layout(t,1,3);ui::dispatch(t,{0,0,0,0,true},0,false);
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::Press,0,0},gfx::UiInputEvent{A::PointerMove,std::numeric_limits<int>::max(),0}});
+    EXPECT_EQ(ui::number(t,slider),0);
+    auto tiny=gfx::canvas(1,3);EXPECT_TRUE(ui::render(t,tiny));
+    ui::close(t);gfx::close(frame);gfx::close(full);gfx::close(tiny);
+}
+
+TEST(GraphicsTest, RangeControlBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+        let b=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+        gfx_ui_widget(t,a,["slider","Volume",true,false]);
+        gfx_ui_widget(t,b,["progress","Progress",true,false]);
+        gfx_ui_layout(t,101,80);
+        let e=gfx_ui_dispatch_events(t,{"mouse_x":50,"mouse_y":10,"ui_events":[[7,50,10,""],[11,0,0,""]]});
+        println(gfx_ui_number(t,a),e.changes);
+        println(gfx_ui_set_number(t,b,750),gfx_ui_number(t,b));
+        gfx_ui_close(t);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream vm_out;VM vm(vm_out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"490 [[1, 500], [1, 490]]\ntrue 750\n");EXPECT_EQ(vm_out.str(),ast.str());
+}

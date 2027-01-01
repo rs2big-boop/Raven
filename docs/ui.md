@@ -475,3 +475,35 @@ the renderer's full presentation semantics.
 canvas these counts remain zero. The optional SDL dummy Release
 `ui_present_bench` compares updating one of 256 widgets, including
 the full SDL clear/copy/present path but not a physical GPU/display.
+
+### Slider and progress controls
+
+The existing four-element widget spec supports the new names
+`"slider"` and `"progress"`, with a label, enabled flag and
+`checked=false`. Use `gfx_ui_number(tree,node)` to get the integer
+value (0–1000), and `gfx_ui_set_number(tree,node,value)` to set it
+(returning whether it changed). Fractional/out-of-range values and
+non-range widgets are rejected. Configuration changes within the
+same kind preserve the numeric value; switching kind starts at zero.
+Progress is noninteractive and skipped by Tab. Both can be updated
+programmatically, including when disabled.
+
+An enabled horizontal slider can be clicked or dragged with ordered
+input and drag enabled. The left/right track endpoints map to 0/1000;
+capture stays with the slider until release, cancellation, focus change
+or an edit. With committed text input enabled, Left/Right adjust 10,
+Shift+Left/Right adjust 100, Home/End choose the endpoints; the same
+explicit edit IDs work headlessly. Values clamp at the endpoints,
+and other edit/clipboard/activation commands are ignored. The optional
+ordered result field `changes` contains `[node,value]` for each
+actual slider value change in input order (no duplicate unchanged
+values or synthetic button activations). Programmatic updates do not
+enqueue notifications. Legacy dispatch supports click-to-set;
+query the new value if needed. Use the ordered route for drag and
+per-event change notifications.
+
+Both controls use the retained record's existing small position field
+and preserve the old widget-spec shape and action IDs. Tracks, labels
+and slider thumbs are clipped to their widget and the damage region.
+See `examples/graphics/ui_range_preview.rvn` and
+`ui_range_window.rvn`.

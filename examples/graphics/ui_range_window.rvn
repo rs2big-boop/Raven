@@ -1,0 +1,22 @@
+// A native desktop slider driving an independent progress bar.
+let W=480;let H=260;let window=gfx_open("Raven Range Controls",W,H);
+let t=gfx_ui_create(["column",0,0,0,16,8]);
+let title=gfx_ui_add(t,0,["leaf",0,44,0,0,0]);
+let s=gfx_ui_add(t,0,["leaf",0,56,0,0,0]);
+let p=gfx_ui_add(t,0,["leaf",0,56,0,0,0]);
+let hint=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+gfx_ui_widget(t,title,["label","Raven UI / Range controls",true,false]);
+gfx_ui_widget(t,s,["slider","Volume",true,false]);gfx_ui_widget(t,p,["progress","Progress",true,false]);
+gfx_ui_widget(t,hint,["label","Drag or use arrow keys",true,false]);
+gfx_ui_layout(t,W,H);gfx_ui_damage(t,true);gfx_ui_input(window,true);gfx_ui_drag_input(window,true);gfx_text_input(window,true);
+let running=true;let frames=0;
+while(running){
+    let e=gfx_ui_wait(t,window,250);
+    if(e.quit||gfx_key(window,"Escape")){running=false;continue;}
+    for change in e.changes { if(change[0]==s){gfx_ui_set_number(t,p,change[1]);} }
+    if(gfx_ui_render(t,window,false)||e.exposed){gfx_present(window);}
+    frames=frames+1;
+    if(get_env("RAVEN_UI_SMOKE")=="1"&&frames>=3){running=false;}
+}
+println(gfx_ui_number(t,s),gfx_ui_number(t,p));
+gfx_ui_close(t);gfx_close(window);

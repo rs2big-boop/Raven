@@ -130,3 +130,6 @@ fn graphics_ui_wait(tree,window,timeout_ms) { return gfx_ui_wait(tree,window,tim
 fn graphics_ui_damage(tree,enabled) { gfx_ui_damage(tree,enabled); }
 
 fn graphics_present_stats(window) { return gfx_present_stats(window); }
+
+fn graphics_ui_number(tree,node) { return gfx_ui_number(tree,node); }
+fn graphics_ui_set_number(tree,node,value) { return gfx_ui_set_number(tree,node,value); }

@@ -788,12 +788,20 @@ void Interpreter::register_builtins() {
         else if(name=="button")kind=WidgetKind::Button;
         else if(name=="checkbox")kind=WidgetKind::CheckBox;
         else if(name=="text")kind=WidgetKind::TextField;
+        else if(name=="slider")kind=WidgetKind::Slider;
+        else if(name=="progress")kind=WidgetKind::Progress;
         else throw std::runtime_error("Invalid UI widget type.");
         graphics::ui::widget(ui_handle(a[0]),ui_node(a[1]),{kind,spec[1].as_string(),ui_bool(spec[2]),ui_bool(spec[3])});
         return Value();
     });
     def("gfx_ui_checked",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::checked(ui_handle(a[0]),ui_node(a[1])));
+    });
+    def("gfx_ui_number",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(static_cast<double>(graphics::ui::number(ui_handle(a[0]),ui_node(a[1]))));
+    });
+    def("gfx_ui_set_number",3,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::set_number(ui_handle(a[0]),ui_node(a[1]),gfx_int(a[2],"UI number",0,graphics::ui_range_max)));
     });
     def("gfx_ui_value",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::value(ui_handle(a[0]),ui_node(a[1])));
@@ -874,7 +882,14 @@ void Interpreter::register_builtins() {
             auto entry=std::make_shared<std::vector<Value>>();
             entry->push_back(id(a.id));entry->emplace_back(a.checked);activated->emplace_back(entry);
         }
-        (*m)["activations"]=Value(activated);return m;
+        (*m)["activations"]=Value(activated);
+        auto changes=std::make_shared<std::vector<Value>>();
+        changes->reserve(result.changes.size());
+        for(const auto& change:result.changes){
+            auto entry=std::make_shared<std::vector<Value>>();
+            entry->push_back(id(change.id));entry->emplace_back(static_cast<double>(change.value));changes->emplace_back(entry);
+        }
+        (*m)["changes"]=Value(changes);return m;
     };
     def("gfx_ui_dispatch_events",2,[ui_handle,gfx_coord,gfx_int,ordered_ui_value](Interpreter&,const std::vector<Value>& a)->Value {
         if(!a[1].is_map())throw std::runtime_error("Ordered UI dispatch requires a gfx_poll input map.");

@@ -957,6 +957,8 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
         if(p.x<0||p.y<0||p.width<0||p.height<0||p.x>width||p.y>height||
            p.width>width-p.x||p.height>height-p.y||p.text.size()>256||
            p.selection_begin>p.selection_end||p.selection_end>p.text.size()||
+           p.range_kind>UiRangeKind::Progress||p.range_value>ui_range_max||
+           (p.range_kind!=UiRangeKind::None&&(p.checkbox||p.caret>=0||p.selection_begin!=p.selection_end))||
            p.text_scroll<0||p.text_scroll>1048576||(p.font&&!detail::single_line_utf8(p.text)))
             throw std::runtime_error("Invalid UI paint command.");
         if(p.font&&p.selection_begin<p.selection_end&&
@@ -1001,6 +1003,34 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
         if(p.font&&p.font!=measured_font){measured_font=p.font;measured_line_height=font::measure(p.font,"").line_height;}
         const int line_height=p.font?measured_line_height:8*scale;
         const int ty=p.y+std::max(0,(p.height-line_height)/2);
+        if(p.range_kind!=UiRangeKind::None){
+            const auto track=ui_range_track(p.x,p.width);
+            const bool slider=p.range_kind==UiRangeKind::Slider;
+            const int track_height=std::min(p.height,slider?6:8);
+            const bool show_label=!p.text.empty()&&p.height>=line_height+track_height+4;
+            const int track_y=show_label?p.y+p.height-track_height-2:p.y+(p.height-track_height)/2;
+            const int filled=static_cast<int>((static_cast<std::int64_t>(track.width)*p.range_value+ui_range_max/2)/ui_range_max);
+            const Color accent=p.range_enabled?p.accent:Color{
+                static_cast<std::uint8_t>((static_cast<int>(p.accent.r)+p.background.r)/2),
+                static_cast<std::uint8_t>((static_cast<int>(p.accent.g)+p.background.g)/2),
+                static_cast<std::uint8_t>((static_cast<int>(p.accent.b)+p.background.b)/2)};
+            const Color groove{static_cast<std::uint8_t>(p.background.r/2),static_cast<std::uint8_t>(p.background.g/2),static_cast<std::uint8_t>(p.background.b/2)};
+            clipped_rect(track.x,track_y,track.width,track_height,groove);
+            if(filled)clipped_rect(track.x,track_y,filled,track_height,accent);
+            if(slider){
+                const int thumb=std::min(track.width,6),th=std::min(p.height,track_height+4);
+                const int center=track.x+static_cast<int>((static_cast<std::int64_t>(track.width-1)*p.range_value+ui_range_max/2)/ui_range_max);
+                const int tx=std::clamp(center-thumb/2,track.x,track.x+track.width-thumb);
+                const int thumb_y=std::clamp(track_y-(th-track_height)/2,p.y,p.y+p.height-th);
+                clipped_rect(tx,thumb_y,thumb,th,p.range_enabled?p.foreground:accent);
+            }
+            if(show_label){
+                const int label_y=p.y+1;
+                if(p.font)font_text_clipped(c,p.font,text_x,label_y,p.text,p.foreground,std::max(text_x,cx0),cy0,cx1,std::min(cy1,track_y));
+                else text_clipped(c,text_x,label_y,p.text,scale,p.foreground,cx0,cy0,cx1,std::min(cy1,track_y));
+            }
+            continue;
+        }
         if(p.selection_begin<p.selection_end){
             // Tint the accent dark for light text, light for dark text. This
             // keeps the same glyph color without a second clipped glyph pass.

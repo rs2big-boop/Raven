@@ -43,7 +43,7 @@ Rect rect(TreeHandle, NodeId);
 NodeId hit(TreeHandle, int x, int y);
 Stats stats(TreeHandle);
 
-enum class WidgetKind { Panel, Label, Button, CheckBox, TextField };
+enum class WidgetKind { Panel, Label, Button, CheckBox, TextField, Slider, Progress };
 struct WidgetSpec {
     WidgetKind kind=WidgetKind::Label;
     std::string label;
@@ -61,6 +61,8 @@ struct Event {NodeId activated=no_node,focus=no_node,hover=no_node;bool checked=
 void widget(TreeHandle,NodeId,WidgetSpec);
 bool checked(TreeHandle,NodeId);
 std::string value(TreeHandle,NodeId);
+int number(TreeHandle,NodeId);
+bool set_number(TreeHandle,NodeId,int value);
 struct Selection {std::size_t begin,end;};
 Selection selection(TreeHandle,NodeId);
 font::CaretPosition caret(TreeHandle,NodeId); // content-relative visual x
@@ -74,10 +76,12 @@ void pointer_caret(TreeHandle,bool enabled); // opt-in text field click-to-posit
 // Tab direction -1/0/+1; keyboard activation is coalesced with pointer press.
 Event dispatch(TreeHandle,PointerInput,int tab_direction,bool activate);
 struct Activation {NodeId id;bool checked;};
+struct ValueChange {NodeId id;int value;};
 struct OrderedResult {
     NodeId focus=no_node,hover=no_node;
     bool redraw=false;
     std::vector<Activation> activations;
+    std::vector<ValueChange> changes;
 };
 // Routes a complete ordered prefix to the focus at the moment of each edit.
 OrderedResult dispatch_events(TreeHandle,int mouse_x,int mouse_y,std::span<const UiInputEvent>,bool overflow=false);

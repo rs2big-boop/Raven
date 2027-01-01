@@ -34,7 +34,7 @@ constexpr std::uint16_t no_anchor=257;
 struct Widget {
     NodeId id;
     WidgetSpec spec;
-    std::uint16_t cursor=0;
+    std::uint16_t cursor=0; // text byte offset or normalized numeric value for range controls
     bool ascii=true; // text fields reject controls, so ASCII has one byte per cluster
     bool trailing=false; // affinity at a mixed-direction visual boundary
     std::uint16_t anchor=no_anchor;
@@ -184,7 +184,7 @@ struct Tree {
     bool interactive(const Widget& w) const {
         const auto b=nodes[w.id].bounds;
         return w.spec.enabled&&b.width>0&&b.height>0&&
-            (w.spec.kind==WidgetKind::Button||w.spec.kind==WidgetKind::CheckBox||w.spec.kind==WidgetKind::TextField);
+            (w.spec.kind==WidgetKind::Button||w.spec.kind==WidgetKind::CheckBox||w.spec.kind==WidgetKind::TextField||w.spec.kind==WidgetKind::Slider);
     }
     bool interactive(NodeId id){
         auto it=widget_at(id);
@@ -194,7 +194,7 @@ struct Tree {
         auto& n=get(id);
         if(spec.label.size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
         if(spec.kind!=WidgetKind::Panel&&spec.kind!=WidgetKind::Label&&
-           spec.kind!=WidgetKind::Button&&spec.kind!=WidgetKind::CheckBox&&spec.kind!=WidgetKind::TextField)
+           spec.kind!=WidgetKind::Button&&spec.kind!=WidgetKind::CheckBox&&spec.kind!=WidgetKind::TextField&&spec.kind!=WidgetKind::Slider&&spec.kind!=WidgetKind::Progress)
             throw std::runtime_error("Invalid UI widget type.");
         if(spec.kind!=WidgetKind::Panel&&n.spec.direction!=Direction::Leaf)
             throw std::runtime_error("Only panels can be container widgets.");
@@ -202,13 +202,15 @@ struct Tree {
             throw std::runtime_error("Only checkboxes have checked state.");
         if(spec.kind==WidgetKind::TextField&&!detail::single_line_utf8(spec.label))
             throw std::runtime_error("UI text field requires valid single-line UTF-8.");
-        const auto end=static_cast<std::uint16_t>(spec.label.size());
+        const auto end=static_cast<std::uint16_t>(spec.kind==WidgetKind::TextField?spec.label.size():0);
         const bool ascii=spec.kind!=WidgetKind::TextField||ascii_only(spec.label);
         auto it=widget_at(id);
         if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec),end,ascii});invalidate(id);}
         else if(it->spec!=spec){
             if(drag==id)drag=no_node;
-            if(it->spec.label!=spec.label||it->spec.kind!=spec.kind){it->cursor=end;it->ascii=ascii;it->trailing=false;it->anchor=no_anchor;}
+            if(it->spec.kind!=spec.kind||(spec.kind==WidgetKind::TextField&&it->spec.label!=spec.label)){
+                it->cursor=end;it->ascii=ascii;it->trailing=false;it->anchor=no_anchor;
+            }
             it->spec=std::move(spec);invalidate(id);
         }
         if(focus==id&&!interactive(id)){focus=no_node;invalidate(id);}
@@ -282,26 +284,45 @@ struct Tree {
         if(moved){w.cursor=static_cast<std::uint16_t>(chosen.byte);w.trailing=chosen.trailing;invalidate(id);}
         return display_scroll;
     }
-    void drag_to(int x,bool release){
-        if(drag==no_node)return;
-        if(drag!=focus||!interactive(drag)){drag=no_node;return;}
+    bool set_range(Widget& w,int value){
+        if(w.cursor==value)return false;
+        w.cursor=static_cast<std::uint16_t>(value);invalidate(w.id);return true;
+    }
+    bool pointer_range(Widget& w,int x){
+        const auto b=nodes[w.id].bounds;
+        const auto track=ui_range_track(b.x,b.width);
+        const int span=track.width-1;
+        if(span<=0)return false;
+        const auto offset=std::clamp<std::int64_t>(static_cast<std::int64_t>(x)-track.x,0,span);
+        return set_range(w,static_cast<int>((offset*ui_range_max+span/2)/span));
+    }
+    std::optional<ValueChange> drag_to(int x,bool release){
+        if(drag==no_node)return std::nullopt;
+        if(drag!=focus||!interactive(drag)){drag=no_node;return std::nullopt;}
+        std::optional<ValueChange> result;
+        auto& w=*widget_at(drag);
         // Repeated coordinates, including a release after the final motion,
         // must not advance selection as the caret scrolls.
         if(x!=drag_x){
             drag_x=x;
+            if(w.spec.kind==WidgetKind::Slider){
+                if(pointer_range(w,x))result=ValueChange{w.id,w.cursor};
+            }else{
             const auto b=nodes[drag].bounds;
             // Outside the horizontal field edges select to the visual line
             // edge. Inside, map against the last displayed scroll position.
             const int px=x<b.x?std::numeric_limits<int>::min():
                 x>=b.x+b.width?std::numeric_limits<int>::max():x;
             place_caret(drag,px,true,true,drag_scroll);
+            }
         }
         if(release)drag=no_node;
+        return result;
     }
     Activation activate_control(NodeId id){
         if(id==no_node)return {no_node,false};
         auto& spec=widget_at(id)->spec;
-        if(spec.kind==WidgetKind::TextField)return {no_node,false};
+        if(spec.kind==WidgetKind::TextField||spec.kind==WidgetKind::Slider)return {no_node,false};
         if(spec.kind==WidgetKind::CheckBox){
             spec.checked=!spec.checked;invalidate(id);
             return {id,spec.checked};
@@ -320,7 +341,9 @@ struct Tree {
         if(input.pressed){
             target=hit(input.press_x,input.press_y);
             focus=interactive(target)?target:no_node;
-            place_caret(focus,input.press_x,focus==old_focus);
+            if(focus!=no_node&&widget_at(focus)->spec.kind==WidgetKind::Slider)
+                pointer_range(*widget_at(focus),input.press_x);
+            else place_caret(focus,input.press_x,focus==old_focus);
             activated=focus;
         }else{
             if(tab)focus=cycle_focus(tab);
@@ -341,6 +364,23 @@ struct Tree {
         if(!events.empty())drag=no_node; // keyboard edits terminate capture
         if(!interactive(focus))return false;
         auto& w=*widget_at(focus);
+        if(w.spec.kind==WidgetKind::Slider){
+            bool changed=false;
+            for(const auto& e:events){
+                int value=w.cursor;
+                switch(e.action){
+                    case EditAction::Left:case EditAction::VisualLeft:value-=10;break;
+                    case EditAction::Right:case EditAction::VisualRight:value+=10;break;
+                    case EditAction::SelectLeft:case EditAction::SelectVisualLeft:value-=100;break;
+                    case EditAction::SelectRight:case EditAction::SelectVisualRight:value+=100;break;
+                    case EditAction::Home:case EditAction::SelectHome:value=0;break;
+                    case EditAction::End:case EditAction::SelectEnd:value=ui_range_max;break;
+                    default:break;
+                }
+                changed=set_range(w,std::clamp(value,0,ui_range_max))||changed;
+            }
+            return changed;
+        }
         if(w.spec.kind!=WidgetKind::TextField)return false;
         auto& s=w.spec.label;std::size_t cursor=w.cursor;bool changed=false;
         auto left=[&]{return w.ascii?(cursor?cursor-1:0):grapheme::previous(s,cursor);};
@@ -460,16 +500,25 @@ struct Tree {
                 const auto action=e.action>=UiAction::VisualLeft?
                     static_cast<EditAction>(static_cast<int>(e.action)-4):static_cast<EditAction>(e.action);
                 const TextEdit edit_event{action,e.text};
-                edit(std::span<const TextEdit>(&edit_event,1));
+                if(edit(std::span<const TextEdit>(&edit_event,1))&&focus!=no_node){
+                    const auto& w=*widget_at(focus);
+                    if(w.spec.kind==WidgetKind::Slider)result.changes.push_back({w.id,w.cursor});
+                }
             }else if(e.action==UiAction::Press){
                 const auto pressed=hit(e.x,e.y);
                 focus=interactive(pressed)?pressed:no_node;
                 drag=no_node;
-                const int scroll=place_caret(focus,e.x,focus==old_focus);
-                if(scroll>=0){drag=focus;drag_x=e.x;drag_scroll=scroll;}
-                observe(activate_control(focus));
+                if(focus!=no_node&&widget_at(focus)->spec.kind==WidgetKind::Slider){
+                    auto& w=*widget_at(focus);
+                    if(pointer_range(w,e.x))result.changes.push_back({w.id,w.cursor});
+                    drag=focus;drag_x=e.x;
+                }else{
+                    const int scroll=place_caret(focus,e.x,focus==old_focus);
+                    if(scroll>=0){drag=focus;drag_x=e.x;drag_scroll=scroll;}
+                    observe(activate_control(focus));
+                }
             }else if(e.action==UiAction::PointerMove||e.action==UiAction::PointerRelease){
-                drag_to(e.x,e.action==UiAction::PointerRelease);
+                if(auto changed=drag_to(e.x,e.action==UiAction::PointerRelease))result.changes.push_back(*changed);
             }else if(e.action>=UiAction::Copy&&e.action<=UiAction::Paste){
                 drag=no_node;clipboard_edit(clipboard_window,e.action);
             }else if(e.action==UiAction::PointerCancel){
@@ -502,7 +551,9 @@ struct Tree {
                          b.x+b.width<=damage.x||b.y+b.height<=damage.y))continue;
             const auto& s=w.spec;
             const bool field=s.kind==WidgetKind::TextField;
-            const bool control=s.kind==WidgetKind::Button||s.kind==WidgetKind::CheckBox||field;
+            const auto range_kind=s.kind==WidgetKind::Slider?UiRangeKind::Slider:
+                                  s.kind==WidgetKind::Progress?UiRangeKind::Progress:UiRangeKind::None;
+            const bool control=s.kind==WidgetKind::Button||s.kind==WidgetKind::CheckBox||field||range_kind!=UiRangeKind::None;
             Color background=s.kind==WidgetKind::Panel?colors.panel:colors.button;
             if(control){
                 if(!s.enabled)background=colors.disabled;
@@ -538,7 +589,8 @@ struct Tree {
             }
             paint.push_back({b.x,b.y,b.width,b.height,background,colors.foreground,colors.accent,visible,
                 s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret,selected,scroll,
-                static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end)});
+                static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
+                static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled});
         }
         // UI registry -> graphics registry is the only lock order. The
         // renderer never calls back into the UI registry. No text copies.
@@ -630,6 +682,21 @@ Selection selection(TreeHandle h,NodeId id){
         throw std::runtime_error("UI selection requires a text field.");
     return it->range();
 }
+int number(TreeHandle h,NodeId id){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    auto it=t.widget_at(id);
+    if(it==t.widgets.end()||it->id!=id||(it->spec.kind!=WidgetKind::Slider&&it->spec.kind!=WidgetKind::Progress))
+        throw std::runtime_error("UI numeric value requires a slider or progress bar.");
+    return it->cursor;
+}
+bool set_number(TreeHandle h,NodeId id,int value){
+    if(value<0||value>ui_range_max)throw std::runtime_error("UI numeric value requires 0..1000.");
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    auto it=t.widget_at(id);
+    if(it==t.widgets.end()||it->id!=id||(it->spec.kind!=WidgetKind::Slider&&it->spec.kind!=WidgetKind::Progress))
+        throw std::runtime_error("UI numeric value requires a slider or progress bar.");
+    return t.set_range(*it,value);
+}
 font::CaretPosition caret(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     auto it=t.widget_at(id);
@@ -671,6 +738,8 @@ WindowPollResult poll_window(TreeHandle h,Handle window){
     // UI -> graphics is already the renderer lock order. Validate layout
     // before draining the SDL queue, and release graphics before dispatch.
     t.require_layout();
+    if(t.damage_enabled&&t.last_canvas==window&&graphics::validate_ui_canvas(window,t.width,t.height)!=t.last_revision)
+        t.invalidate_all();
     auto input=graphics::poll_ui(window,t.width,t.height);
     WindowPollResult result;
     result.quit=input.quit;result.overflow=input.ui_overflow;result.exposed=input.exposed;

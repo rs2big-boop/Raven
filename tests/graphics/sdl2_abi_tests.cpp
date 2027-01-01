@@ -560,3 +560,26 @@ TEST(GraphicsSDL2ABI, PresentStatsBuiltinMatchesInterpreterAndVM) {
     std::ostringstream vm_out;raven::VM vm(vm_out);ASSERT_EQ(vm.run(chunk),raven::InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"1 1 768 768\n");EXPECT_EQ(vm_out.str(),ast.str());
 }
+
+TEST(GraphicsSDL2ABI, OrderedSliderDragAndKeyboardRangeChanges) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto window=gfx::open_window("Raven slider input",101,80);
+    struct WindowGuard {gfx::Handle handle;~WindowGuard(){gfx::close(handle);}} guard{window};
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle handle;~TreeGuard(){ui::close(handle);}} tree_guard{t};
+    auto id=ui::add(t,0,{D::Leaf,0,40,0,0,0}),p=ui::add(t,0,{D::Leaf,0,40,0,0,0});
+    ui::widget(t,id,{K::Slider,"Volume",true,false});ui::widget(t,p,{K::Progress,"Status",true,false});ui::layout(t,101,80);
+    gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::ordered_drag_input(window,true);gfx::text_input(window,true);ui::damage_repaint(t,true);
+    SDL_Event click{};click.button.type=SDL_MOUSEBUTTONDOWN;click.button.button=SDL_BUTTON_LEFT;click.button.x=50;click.button.y=10;
+    ASSERT_EQ(SDL_PushEvent(&click),1);auto r=ui::poll_window(t,window);ASSERT_EQ(r.ui.changes.size(),1u);EXPECT_EQ(r.ui.changes[0].value,500);
+    SDL_Event move{};move.motion.type=SDL_MOUSEMOTION;move.motion.state=SDL_BUTTON_LMASK;move.motion.x=92;move.motion.y=70;
+    SDL_Event release{};release.button.type=SDL_MOUSEBUTTONUP;release.button.button=SDL_BUTTON_LEFT;release.button.x=92;release.button.y=70;
+    SDL_Event left{};left.key.type=SDL_KEYDOWN;left.key.keysym.scancode=SDL_SCANCODE_LEFT;left.key.keysym.mod=KMOD_SHIFT;
+    ASSERT_EQ(SDL_PushEvent(&move),1);ASSERT_EQ(SDL_PushEvent(&release),1);ASSERT_EQ(SDL_PushEvent(&left),1);
+    r=ui::poll_window(t,window);ASSERT_EQ(r.ui.changes.size(),2u);
+    EXPECT_EQ(r.ui.changes[0].value,1000);EXPECT_EQ(r.ui.changes[1].value,900);EXPECT_EQ(ui::number(t,id),900);
+    EXPECT_EQ(ui::number(t,p),0);EXPECT_TRUE(r.ui.activations.empty());
+    ui::render(t,window);gfx::present(window);
+    gfx::pixel(window,0,0,{1,2,3});r=ui::poll_window(t,window);EXPECT_TRUE(r.ui.redraw);
+    EXPECT_TRUE(ui::render(t,window));EXPECT_EQ(ui::stats(t).last_paint_pixels,8080u);
+}

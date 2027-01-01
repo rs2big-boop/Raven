@@ -1,0 +1,22 @@
+// Retained normalized controls: slider input and independent progress value.
+let t=gfx_ui_create(["column",0,0,0,16,8]);
+let title=gfx_ui_add(t,0,["leaf",0,44,0,0,0]);
+let s=gfx_ui_add(t,0,["leaf",0,56,0,0,0]);
+let p=gfx_ui_add(t,0,["leaf",0,56,0,0,0]);
+let hint=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+gfx_ui_widget(t,title,["label","Raven UI / Range controls",true,false]);
+gfx_ui_widget(t,s,["slider","Volume",true,false]);
+gfx_ui_widget(t,p,["progress","Download progress",true,false]);
+gfx_ui_widget(t,hint,["label","Drag or use arrow keys",true,false]);
+gfx_ui_layout(t,480,260);gfx_ui_damage(t,true);
+let rect=gfx_ui_rect(t,s);
+gfx_ui_dispatch_events(t,{"mouse_x":rect[0]+8,"mouse_y":rect[1]+10,"ui_events":[
+    [7,rect[0]+8,rect[1]+10,""],[20,1000,rect[1]+10,""],[21,1000,rect[1]+10,""],[11,0,0,""]
+]});
+gfx_ui_set_number(t,p,640);
+println(gfx_ui_number(t,s),gfx_ui_number(t,p));
+let canvas=gfx_canvas(480,260);
+println(gfx_ui_render(t,canvas,false));
+println(gfx_ui_render(t,canvas,false));
+println(gfx_save_ppm(canvas,"raven-range.ppm"));
+gfx_close(canvas);gfx_ui_close(t);
