@@ -290,6 +290,8 @@ print(counter());  // 2
 let doubled = map([1, 2, 3], fn(x) { return x * 2; });  // [2, 4, 6]
 ```
 
+`map` and `filter` pass one argument to the callback; `reduce` passes two. They traverse a snapshot of the input array, so changes to its length or entries during a callback do not change the remaining iteration.
+
 ---
 
 ## Pattern Matching

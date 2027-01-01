@@ -405,9 +405,14 @@ inline Value builtin_filter(const Value& arr, const Value& fn) {
     if (!arr.is_array() || !fn.is_callable()) {
         throw std::runtime_error("filter() expects array and function.");
     }
+    const auto callback = fn.as_callable();
+    if (callback->min_arity() > 1 || (callback->arity() >= 0 && callback->arity() < 1)) {
+        throw std::runtime_error("filter() callback cannot accept 1 argument.");
+    }
+    const auto items = *arr.as_array();
     auto res = std::make_shared<std::vector<Value>>();
-    for (const auto& item : *arr.as_array()) {
-        if (fn.as_callable()->call(get_interpreter(), {item}).is_truthy()) {
+    for (const auto& item : items) {
+        if (callback->call(get_interpreter(), {item}).is_truthy()) {
             res->push_back(item);
         }
     }
@@ -418,9 +423,14 @@ inline Value builtin_map(const Value& arr, const Value& fn) {
     if (!arr.is_array() || !fn.is_callable()) {
         throw std::runtime_error("map() expects array and function.");
     }
+    const auto callback = fn.as_callable();
+    if (callback->min_arity() > 1 || (callback->arity() >= 0 && callback->arity() < 1)) {
+        throw std::runtime_error("map() callback cannot accept 1 argument.");
+    }
+    const auto items = *arr.as_array();
     auto res = std::make_shared<std::vector<Value>>();
-    for (const auto& item : *arr.as_array()) {
-        res->push_back(fn.as_callable()->call(get_interpreter(), {item}));
+    for (const auto& item : items) {
+        res->push_back(callback->call(get_interpreter(), {item}));
     }
     return Value(res);
 }
@@ -429,9 +439,14 @@ inline Value builtin_reduce(const Value& arr, const Value& fn, const Value& init
     if (!arr.is_array() || !fn.is_callable()) {
         throw std::runtime_error("reduce() expects array, function, and initial value.");
     }
+    const auto callback = fn.as_callable();
+    if (callback->min_arity() > 2 || (callback->arity() >= 0 && callback->arity() < 2)) {
+        throw std::runtime_error("reduce() callback cannot accept 2 arguments.");
+    }
+    const auto items = *arr.as_array();
     Value acc = initial;
-    for (const auto& item : *arr.as_array()) {
-        acc = fn.as_callable()->call(get_interpreter(), {acc, item});
+    for (const auto& item : items) {
+        acc = callback->call(get_interpreter(), {acc, item});
     }
     return acc;
 }
