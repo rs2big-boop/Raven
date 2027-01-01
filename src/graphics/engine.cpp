@@ -303,12 +303,27 @@ struct Canvas {
 };
 static_assert(sizeof(Color) == 4, "RGBA pixels must occupy four bytes");
 
+// Imported meshes have at most 65,536 vertices, so retained face
+// indices need only 16 bits, rather than size_t for every face.
+struct CompactMeshFace {std::array<std::uint16_t,3> indices;Color color;};
+static_assert(max_mesh_vertices<=std::size_t(std::numeric_limits<std::uint16_t>::max())+1);
+struct RetainedMesh3 {
+    std::vector<Vec3> vertices;
+    std::vector<CompactMeshFace> faces;
+    std::size_t bytes() const {
+        return vertices.capacity()*sizeof(Vec3)+faces.capacity()*sizeof(CompactMeshFace);
+    }
+};
+
 class Engine {
 public:
     std::mutex mutex;
     Sdl sdl;
     std::unordered_map<Handle, Canvas> canvases;
-    Handle next = 1;
+    std::unordered_map<Handle, RetainedMesh3> meshes;
+    std::vector<Vec3> mesh_view_scratch; // shared under the engine mutex
+    std::size_t mesh_bytes=0;
+    Handle next = 1; // shared ID space prevents canvas/mesh handle aliasing
     std::size_t total_pixels = 0;
     bool video = false;
     bool window_exists = false;
@@ -334,6 +349,11 @@ public:
         auto it = canvases.find(handle);
         if (it == canvases.end()) throw std::runtime_error("Invalid or closed graphics handle.");
         it->second.require_owner();
+        return it->second;
+    }
+    const RetainedMesh3& get_mesh(Handle handle) const {
+        const auto it=meshes.find(handle);
+        if(it==meshes.end())throw std::runtime_error("Invalid or closed retained mesh handle.");
         return it->second;
     }
     Canvas& get_write(Handle handle) {
@@ -446,8 +466,7 @@ void raster_triangle(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const Canv
     if(c.view.ortho_half_height>0)raster_triangle_impl<true>(c,a,b,d,color,tex);
     else raster_triangle_impl<false>(c,a,b,d,color,tex);
 }
-void draw_triangle(Canvas& c, Vertex a, Vertex b, Vertex d, Color color,const Canvas* tex=nullptr) {
-    a.p=view_space(c.view,a.p);b.p=view_space(c.view,b.p);d.p=view_space(c.view,d.p);
+void draw_triangle_view(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const Canvas* tex=nullptr){
     const double ratio=aspect(c);
     // Most small mesh triangles are fully visible. Avoid constructing and
     // reallocating the clipping polygon for faces entirely inside the frustum.
@@ -467,6 +486,11 @@ void draw_triangle(Canvas& c, Vertex a, Vertex b, Vertex d, Color color,const Ca
     const auto polygon=clip_triangle(c.view,ratio,a,b,d);
     for(size_t i=2;i<polygon.size();++i)
         raster_triangle(c,polygon[0],polygon[i-1],polygon[i],color,tex);
+}
+
+void draw_triangle(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const Canvas* tex=nullptr){
+    a.p=view_space(c.view,a.p);b.p=view_space(c.view,b.p);d.p=view_space(c.view,d.p);
+    draw_triangle_view(c,a,b,d,color,tex);
 }
 
 double near4(double distance) {
@@ -1251,6 +1275,43 @@ void mesh3(Handle id,std::span<const Vec3> vertices,std::span<const MeshFace> fa
     for(const auto& f:faces)
         draw_triangle(c,{vertices[f.indices[0]]},{vertices[f.indices[1]]},{vertices[f.indices[2]]},f.color);
 }
+Handle create_mesh3(std::vector<Vec3> vertices,std::vector<MeshFace> faces){
+    validate_mesh(std::span<const Vec3>(vertices),std::span<const MeshFace>(faces));
+    // A C++ caller might pass a small vector with huge reserved capacity.
+    // Do not retain that excess allocation in an asset.
+    if(vertices.capacity()>max_mesh_vertices){
+        std::vector<Vec3> compact(vertices.begin(),vertices.end());vertices.swap(compact);
+    }
+    RetainedMesh3 mesh;
+    mesh.vertices=std::move(vertices);mesh.faces.reserve(faces.size());
+    for(const auto& f:faces)
+        mesh.faces.push_back({{static_cast<std::uint16_t>(f.indices[0]),
+                               static_cast<std::uint16_t>(f.indices[1]),
+                               static_cast<std::uint16_t>(f.indices[2])},f.color});
+    const auto bytes=mesh.bytes();
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    if(e.meshes.size()>=max_retained_meshes||bytes>max_retained_mesh_bytes-e.mesh_bytes)
+        throw std::runtime_error("Retained mesh capacity exceeded.");
+    if(e.next==0||e.next>static_cast<Handle>(std::numeric_limits<int>::max()))
+        throw std::runtime_error("Graphics handle space exhausted.");
+    const auto id=e.next++;
+    e.meshes.emplace(id,std::move(mesh));e.mesh_bytes+=bytes;
+    return id;
+}
+void close_mesh3(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    const auto& m=e.get_mesh(id);
+    e.mesh_bytes-=m.bytes();e.meshes.erase(id);
+    if(e.meshes.empty())std::vector<Vec3>().swap(e.mesh_view_scratch);
+}
+Mesh3Stats mesh3_stats(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& m=e.get_mesh(id);
+    return {m.vertices.size(),m.faces.size(),m.bytes()};
+}
+MeshResourceStats mesh_resources(){
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    return {e.meshes.size(),e.mesh_bytes,e.mesh_view_scratch.capacity()*sizeof(Vec3)};
+}
 void textured_mesh3(Handle dst,Handle src,std::span<const Vec3> points,
                     std::span<const Vec2> uvs,std::span<const TexturedMeshFace> faces) {
     if(points.size()>max_mesh_vertices||uvs.size()>max_mesh_vertices||faces.size()>max_mesh_faces)
@@ -1325,23 +1386,45 @@ PlaneRotation plane_rotation(std::size_t a,std::size_t b,double radians) {
     if(!valid_component(radians))throw std::runtime_error("Transform angle must be finite and within +/-1e9.");
     return {a,b,std::cos(radians),std::sin(radians),radians!=0};
 }
+std::array<PlaneRotation,3> model_rotations(Vec3 scales,Vec3 radians,Vec3 translation){
+    validate(scales);validate(translation);validate(radians);
+    return {plane_rotation(1,2,radians.x),plane_rotation(2,0,radians.y),plane_rotation(0,1,radians.z)};
+}
+Vec3 model_point(Vec3 point,Vec3 scales,const std::array<PlaneRotation,3>& rotations,Vec3 translation){
+    std::array<double,4> v{point.x*scales.x,point.y*scales.y,point.z*scales.z,0};
+    for(const auto& rotation:rotations)rotation.apply(v);
+    const Vec3 transformed{v[0]+translation.x,v[1]+translation.y,v[2]+translation.z};
+    validate(transformed);
+    return transformed;
+}
 }
 std::vector<Vec3> transform3(std::span<const Vec3> vertices,Vec3 scales,Vec3 radians,Vec3 translation) {
     if(vertices.size()>max_mesh_vertices)throw std::runtime_error("Transform exceeds vertex capacity.");
-    validate(scales);validate(translation);validate(radians);
-    const std::array<PlaneRotation,3> rotations{
-        plane_rotation(1,2,radians.x),plane_rotation(2,0,radians.y),plane_rotation(0,1,radians.z)};
+    const auto rotations=model_rotations(scales,radians,translation);
     std::vector<Vec3> output;
     output.reserve(vertices.size());
     for(auto point:vertices){
         validate(point);
-        std::array<double,4> v{point.x*scales.x,point.y*scales.y,point.z*scales.z,0};
-        for(const auto& rotation:rotations)rotation.apply(v);
-        const Vec3 transformed{v[0]+translation.x,v[1]+translation.y,v[2]+translation.z};
-        validate(transformed);
-        output.push_back(transformed);
+        output.push_back(model_point(point,scales,rotations,translation));
     }
     return output;
+}
+void draw_mesh3(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 translation){
+    const auto rotations=model_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+    auto& scratch=e.mesh_view_scratch;
+    // The mesh's indices and input vertices were validated at creation.
+    // Complete all model transforms and bounds checks before any pixel or
+    // revision is changed, and transform each shared vertex once per draw.
+    if(scratch.capacity()<mesh.vertices.size())scratch.reserve(mesh.vertices.size());
+    scratch.resize(mesh.vertices.size());
+    for(std::size_t i=0;i<mesh.vertices.size();++i)
+        scratch[i]=view_space(canvas.view,model_point(mesh.vertices[i],scales,rotations,translation));
+    canvas.mark_external();
+    for(const auto& f:mesh.faces)
+        draw_triangle_view(canvas,{scratch[f.indices[0]]},{scratch[f.indices[1]]},
+                           {scratch[f.indices[2]]},f.color);
 }
 std::vector<Vec4> transform4(std::span<const Vec4> vertices,Vec4 scales,
                             const std::array<double,6>& radians,Vec4 translation) {

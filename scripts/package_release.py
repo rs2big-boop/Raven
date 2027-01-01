@@ -137,6 +137,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
     cases = (
         ("render_demo", "raven-scene.ppm", 320, 180, "true"),
         ("orthographic_scene", "raven-orthographic.ppm", 640, 420, "true"),
+        ("retained_mesh_preview", "raven-retained-mesh.ppm", 640, 420, "8 12\ntrue\n0"),
         ("tesseract4d_faces", "raven-tesseract-faces.ppm", 900, 470, "48\ntrue"),
         ("obj_textured", "raven-textured-obj.ppm", 800, 500, "12\ntrue"),
         ("physics_bounce", "raven-physics-bounce.ppm", 720, 440, "2\n0.5\n[0, 0, 0, -1]\ntrue"),

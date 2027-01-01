@@ -312,6 +312,34 @@ External OBJ files are ordinary runtime assets, not automatically embedded
 in standalone executables. Reads follow Raven's existing filesystem-read
 policy; no referenced files are loaded implicitly.
 
+### Retained colored 3D meshes
+
+For geometry drawn repeatedly, upload it once with
+`gfx_mesh3_create(vertices,faces)`. The native asset owns an immutable
+snapshot: editing the original Raven arrays cannot change it. The
+face format is the same as `gfx_mesh3`. Draw with
+`gfx_mesh3_draw(canvas,mesh,scale,angles,translation)`, using the same
+model transforms as `gfx_transform3`. The renderer validates transformed
+coordinates before modifying the target and transforms each shared vertex
+to camera space once per draw, in a reusable scratch buffer.
+
+`gfx_mesh3_stats(mesh)` exposes vertex count, face count and reserved asset
+storage bytes. `gfx_mesh3_resources()` exposes total retained count,
+storage bytes and separate scratch bytes. Face indices are stored in a
+compact 16-bit representation. Up to 64 assets and 16 MiB of reserved
+asset array storage are permitted per process, under the existing
+per-mesh vertex/face limits. Release assets with `gfx_mesh3_close(mesh)`;
+closing the last asset releases the shared scratch buffer. Canvas and
+mesh handles use distinct IDs. Textured and 4D assets still use their
+immediate mesh APIs.
+
+Try `raven --vm examples/graphics/retained_mesh_preview.rvn` to draw
+25 transformed instances of a single native mesh.
+For an output-checked script benchmark, run `raven --vm tests/benchmark/retained_mesh.rvn`
+and compare the SHA-256 of `mesh-immediate.ppm` and `mesh-retained.ppm`.
+It alternates five timing samples of 20 frames using identical geometry;
+these are CPU/script timings, not GPU frame rates.
+
 ### Textured OBJ meshes
 
 `gfx_mesh_tex3(dst,texture,vertices,uvs,uv_faces)` draws an indexed textured

@@ -2359,3 +2359,93 @@ TEST(GraphicsTest, OrthographicCameraBuiltinMatchesInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"[70, 20, 2]\n[70, 20, 8]\n[0, 0, 255]\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, RetainedMesh3MatchesImmediateTransformsAndOwnsData) {
+    std::vector<gfx::Vec3> points{{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0},{0,0,2}};
+    std::vector<gfx::MeshFace> faces{{{0,1,4},{255,50,80}},{{1,2,4},{60,180,200}},
+        {{2,3,4},{230,180,60}},{{3,0,4},{50,180,100}}};
+    const auto original_points=points;const auto original_faces=faces;
+    const auto initial=gfx::mesh_resources();
+    const auto mesh=gfx::create_mesh3(points,faces);
+    points[0]={100,100,100};faces[0].indices[0]=4; // upload owns its snapshot
+    const auto stats=gfx::mesh3_stats(mesh);
+    EXPECT_EQ(stats.vertices,5u);EXPECT_EQ(stats.faces,4u);
+    EXPECT_LT(stats.storage_bytes,5*sizeof(gfx::Vec3)+4*sizeof(gfx::MeshFace));
+    EXPECT_EQ(gfx::mesh_resources().count,initial.count+1);
+    auto retained=gfx::canvas(100,80),immediate=gfx::canvas(100,80);
+    constexpr gfx::Color black{0,0,0};
+    for(double span:{0.,5.}){
+        const gfx::Camera camera{{3,2,-6},{0,0,0},{0,1,0},60,.1,100,span};
+        gfx::set_camera(retained,camera);gfx::set_camera(immediate,camera);
+        for(int frame=0;frame<7;++frame){
+            gfx::Vec3 scale{1,.8,1.1},rotation{frame*.1,frame*.2,-.1},translation{.2,-.1,.3};
+            gfx::clear(retained,black);gfx::clear(immediate,black);
+            auto transformed=gfx::transform3(original_points,scale,rotation,translation);
+            gfx::mesh3(immediate,transformed,original_faces);
+            gfx::draw_mesh3(retained,mesh,scale,rotation,translation);
+            for(int y=0;y<80;++y)for(int x=0;x<100;++x)
+                ASSERT_EQ(gfx::get_pixel(retained,x,y),gfx::get_pixel(immediate,x,y));
+        }
+    }
+    EXPECT_GE(gfx::mesh_resources().scratch_bytes,5*sizeof(gfx::Vec3));
+    const auto before=gfx::validate_ui_canvas(retained,100,80);
+    EXPECT_THROW(gfx::draw_mesh3(retained,mesh,{1e9,1,1},{0,0,0},{1e9,0,0}),std::runtime_error);
+    EXPECT_EQ(gfx::validate_ui_canvas(retained,100,80),before);
+    EXPECT_THROW(gfx::draw_mesh3(mesh,mesh,{1,1,1},{0,0,0},{0,0,0}),std::runtime_error);
+    EXPECT_THROW(gfx::close(mesh),std::runtime_error); // cannot alias a canvas
+    gfx::close_mesh3(mesh);
+    EXPECT_THROW(gfx::mesh3_stats(mesh),std::runtime_error);
+    EXPECT_THROW(gfx::draw_mesh3(retained,mesh,{1,1,1},{0,0,0},{0,0,0}),std::runtime_error);
+    EXPECT_EQ(gfx::mesh_resources().count,initial.count);
+    EXPECT_EQ(gfx::mesh_resources().storage_bytes,initial.storage_bytes);
+    if(initial.count==0){EXPECT_EQ(gfx::mesh_resources().scratch_bytes,0u);}
+    gfx::close(retained);gfx::close(immediate);
+}
+
+TEST(GraphicsTest, RetainedMesh3HandlesAndLimits) {
+    using gfx::Vec3;using gfx::MeshFace;
+    const auto before=gfx::mesh_resources();
+    EXPECT_THROW(gfx::create_mesh3({{0,0,0}},{{{0,0,1},{1,2,3}}}),std::runtime_error);
+    EXPECT_THROW(gfx::create_mesh3({{NAN,0,0}},{}),std::runtime_error);
+    EXPECT_EQ(gfx::mesh_resources().count,before.count);
+    // The maximum zero-based vertex index fits the compact native format.
+    std::vector<Vec3> points(gfx::max_mesh_vertices,{0,0,0});
+    points[65533]={-1,-1,0};points[65534]={1,-1,0};points[65535]={0,1,0};
+    auto mesh=gfx::create_mesh3(std::move(points),{{{65533,65534,65535},{255,0,0}}});
+    auto canvas=gfx::canvas(32,32);
+    gfx::draw_mesh3(canvas,mesh,{1,1,1},{0,0,0},{0,0,0});
+    EXPECT_EQ(gfx::get_pixel(canvas,16,16),(gfx::Color{255,0,0}));
+    gfx::close_mesh3(mesh);gfx::close(canvas);
+    // Small assets still count toward the global asset cap.
+    std::vector<gfx::Handle> assets;
+    for(std::size_t i=before.count;i<gfx::max_retained_meshes;++i)
+        assets.push_back(gfx::create_mesh3({},{}));
+    EXPECT_THROW(gfx::create_mesh3({},{}),std::runtime_error);
+    for(auto id:assets)gfx::close_mesh3(id);
+    EXPECT_EQ(gfx::mesh_resources().count,before.count);
+    EXPECT_EQ(gfx::mesh_resources().storage_bytes,before.storage_bytes);
+}
+
+TEST(GraphicsTest, RetainedMesh3BuiltinMatchesInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let c=gfx_canvas(40,40);
+        let p=[[-1,-1,0],[1,-1,0],[0,1,0]];
+        let f=[[0,1,2,255,0,0]];
+        let m=gfx_mesh3_create(p,f);
+        p[0]=[100,100,100];
+        gfx_mesh3_draw(c,m,[1,1,1],[0,0,0],[0,0,0]);
+        println(gfx_get_pixel(c,20,20));
+        let s=gfx_mesh3_stats(m);
+        println(s.vertices,s.faces);
+        gfx_mesh3_close(m);
+        println(gfx_mesh3_resources().count);
+        gfx_close(c);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[255, 0, 0]\n3 1\n0\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

@@ -1318,6 +1318,33 @@ void Interpreter::register_builtins() {
         auto faces=gfx_faces(a[2]);
         graphics::mesh3(gfx_handle(a[0]),vertices,faces);return Value();
     });
+    def("gfx_mesh3_create",2,[gfx_vec3,gfx_faces](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[0].is_array()||a[0].as_array()->size()>graphics::max_mesh_vertices)
+            throw std::runtime_error("Mesh vertices require an array of at most 65536 points.");
+        std::vector<graphics::Vec3> vertices;vertices.reserve(a[0].as_array()->size());
+        for(const auto& p:*a[0].as_array())vertices.push_back(gfx_vec3(p));
+        auto faces=gfx_faces(a[1]);
+        return Value(static_cast<double>(graphics::create_mesh3(std::move(vertices),std::move(faces))));
+    });
+    def("gfx_mesh3_draw",5,[gfx_handle,gfx_vec3](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_mesh3(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]));
+        return Value();
+    });
+    def("gfx_mesh3_close",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::close_mesh3(gfx_handle(a[0]));return Value();
+    });
+    def("gfx_mesh3_stats",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value {
+        auto s=graphics::mesh3_stats(gfx_handle(a[0]));
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*m)["vertices"]=Value(static_cast<double>(s.vertices));(*m)["faces"]=Value(static_cast<double>(s.faces));
+        (*m)["storage_bytes"]=Value(static_cast<double>(s.storage_bytes));return Value(m);
+    });
+    def("gfx_mesh3_resources",0,[](Interpreter&,const std::vector<Value>&)->Value {
+        auto s=graphics::mesh_resources();
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*m)["count"]=Value(static_cast<double>(s.count));(*m)["storage_bytes"]=Value(static_cast<double>(s.storage_bytes));
+        (*m)["scratch_bytes"]=Value(static_cast<double>(s.scratch_bytes));return Value(m);
+    });
     def("gfx_mesh_tex3", 5, [gfx_handle,gfx_vec3,gfx_vec2,gfx_int,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
         if(!a[2].is_array()||a[2].as_array()->size()>graphics::max_mesh_vertices||
            !a[3].is_array()||a[3].as_array()->size()>graphics::max_mesh_vertices||

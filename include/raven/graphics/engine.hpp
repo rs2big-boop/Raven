@@ -62,6 +62,8 @@ struct TexturedMeshFace { std::array<std::size_t,3> indices, uv_indices; Color t
 inline constexpr std::size_t missing_uv=static_cast<std::size_t>(-1);
 inline constexpr std::size_t max_mesh_vertices=65536;
 inline constexpr std::size_t max_mesh_faces=32768;
+inline constexpr std::size_t max_retained_meshes=64;
+inline constexpr std::size_t max_retained_mesh_bytes=16u*1024u*1024u;
 
 struct Camera {
     Vec3 eye{0, 0, -5};
@@ -155,6 +157,14 @@ void line3(Handle, Vec3, Vec3, Color);
 void triangle3(Handle, Vec3, Vec3, Vec3, Color);
 // Indexed triangles; all vertices/indices are validated before drawing.
 void mesh3(Handle, std::span<const Vec3>, std::span<const MeshFace>);
+// Immutable native mesh assets; handles are distinct from canvas handles.
+Handle create_mesh3(std::vector<Vec3>,std::vector<MeshFace>);
+void close_mesh3(Handle mesh);
+void draw_mesh3(Handle destination,Handle mesh,Vec3 scale,Vec3 radians,Vec3 translation);
+struct Mesh3Stats {std::size_t vertices,faces,storage_bytes;};
+struct MeshResourceStats {std::size_t count,storage_bytes,scratch_bytes;};
+Mesh3Stats mesh3_stats(Handle mesh);
+MeshResourceStats mesh_resources();
 void textured_mesh3(Handle destination, Handle texture, std::span<const Vec3>,
                     std::span<const Vec2>, std::span<const TexturedMeshFace>);
 void textured_triangle3(Handle destination, Handle texture, Vec3 a, Vec3 b, Vec3 c,
