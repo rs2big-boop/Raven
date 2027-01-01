@@ -19,6 +19,7 @@
 #include <unordered_map>
 #include <vector>
 #include <variant>
+#include <type_traits>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -329,12 +330,22 @@ struct RetainedMesh3 {
     }
 };
 
+struct RetainedMesh4 {
+    std::vector<Vec4> vertices;
+    std::vector<CompactMeshFace> faces;
+    std::size_t bytes() const {
+        return vertices.capacity()*sizeof(Vec4)+faces.capacity()*sizeof(CompactMeshFace);
+    }
+};
+
 class Engine {
 public:
     std::mutex mutex;
     Sdl sdl;
     std::unordered_map<Handle, Canvas> canvases;
     std::unordered_map<Handle, RetainedMesh3> meshes;
+    std::unordered_map<Handle, RetainedMesh4> meshes4;
+    std::vector<Vec4> mesh4_scratch;
     std::vector<Vec3> mesh_view_scratch; // shared under the engine mutex
     std::size_t mesh_bytes=0;
     Handle next = 1; // shared ID space prevents canvas/mesh handle aliasing
@@ -368,6 +379,11 @@ public:
     const RetainedMesh3& get_mesh(Handle handle) const {
         const auto it=meshes.find(handle);
         if(it==meshes.end())throw std::runtime_error("Invalid or closed retained mesh handle.");
+        return it->second;
+    }
+    const RetainedMesh4& get_mesh4(Handle handle) const {
+        const auto it=meshes4.find(handle);
+        if(it==meshes4.end())throw std::runtime_error("Invalid or closed retained 4D mesh handle.");
         return it->second;
     }
     Canvas& get_write(Handle handle) {
@@ -1313,15 +1329,17 @@ std::array<std::uint16_t,3> compact_indices(const std::array<std::size_t,3>& ind
     return {static_cast<std::uint16_t>(indices[0]),static_cast<std::uint16_t>(indices[1]),
             static_cast<std::uint16_t>(indices[2])};
 }
-Handle store_mesh(RetainedMesh3 mesh){
+template<class Mesh> Handle store_mesh(Mesh mesh){
     const auto bytes=mesh.bytes();
     auto& e=engine();std::lock_guard lock(e.mutex);
-    if(e.meshes.size()>=max_retained_meshes||bytes>max_retained_mesh_bytes-e.mesh_bytes)
+    if(e.meshes.size()+e.meshes4.size()>=max_retained_meshes||bytes>max_retained_mesh_bytes-e.mesh_bytes)
         throw std::runtime_error("Retained mesh capacity exceeded.");
     if(e.next==0||e.next>static_cast<Handle>(std::numeric_limits<int>::max()))
         throw std::runtime_error("Graphics handle space exhausted.");
     const auto id=e.next++;
-    e.meshes.emplace(id,std::move(mesh));e.mesh_bytes+=bytes;
+    if constexpr(std::is_same_v<Mesh,RetainedMesh3>)e.meshes.emplace(id,std::move(mesh));
+    else e.meshes4.emplace(id,std::move(mesh));
+    e.mesh_bytes+=bytes;
     return id;
 }
 }
@@ -1361,7 +1379,8 @@ Mesh3Stats mesh3_stats(Handle id){
 }
 MeshResourceStats mesh_resources(){
     auto& e=engine();std::lock_guard lock(e.mutex);
-    return {e.meshes.size(),e.mesh_bytes,e.mesh_view_scratch.capacity()*sizeof(Vec3)};
+    return {e.meshes.size()+e.meshes4.size(),e.mesh_bytes,
+            e.mesh_view_scratch.capacity()*sizeof(Vec3)+e.mesh4_scratch.capacity()*sizeof(Vec4)};
 }
 void textured_mesh3(Handle dst,Handle src,std::span<const Vec3> points,
                     std::span<const Vec2> uvs,std::span<const TexturedMeshFace> faces) {
@@ -1492,24 +1511,58 @@ void draw_textured_mesh3(Handle dst,Handle texture_id,Handle id,Vec3 scales,Vec3
                            {scratch[f.indices[1]],textured->uvs[f.uv_indices[1]]},
                            {scratch[f.indices[2]],textured->uvs[f.uv_indices[2]]},f.tint,&texture);
 }
+namespace {
+std::array<PlaneRotation,6> model4_rotations(Vec4 scales,const std::array<double,6>& radians,Vec4 translation){
+    validate(scales);validate(translation);
+    return {plane_rotation(0,1,radians[0]),plane_rotation(0,2,radians[1]),plane_rotation(0,3,radians[2]),
+            plane_rotation(1,2,radians[3]),plane_rotation(1,3,radians[4]),plane_rotation(2,3,radians[5])};
+}
+Vec4 model4_point(Vec4 point,Vec4 scales,const std::array<PlaneRotation,6>& rotations,Vec4 translation){
+    std::array<double,4> v{point.x*scales.x,point.y*scales.y,point.z*scales.z,point.w*scales.w};
+    for(const auto& rotation:rotations)rotation.apply(v);
+    const Vec4 transformed{v[0]+translation.x,v[1]+translation.y,v[2]+translation.z,v[3]+translation.w};
+    validate(transformed);return transformed;
+}
+}
 std::vector<Vec4> transform4(std::span<const Vec4> vertices,Vec4 scales,
                             const std::array<double,6>& radians,Vec4 translation) {
     if(vertices.size()>max_mesh_vertices)throw std::runtime_error("Transform exceeds vertex capacity.");
-    validate(scales);validate(translation);
-    const std::array<PlaneRotation,6> rotations{
-        plane_rotation(0,1,radians[0]),plane_rotation(0,2,radians[1]),plane_rotation(0,3,radians[2]),
-        plane_rotation(1,2,radians[3]),plane_rotation(1,3,radians[4]),plane_rotation(2,3,radians[5])};
+    const auto rotations=model4_rotations(scales,radians,translation);
     std::vector<Vec4> output;
     output.reserve(vertices.size());
     for(auto point:vertices){
         validate(point);
-        std::array<double,4> v{point.x*scales.x,point.y*scales.y,point.z*scales.z,point.w*scales.w};
-        for(const auto& rotation:rotations)rotation.apply(v);
-        const Vec4 transformed{v[0]+translation.x,v[1]+translation.y,v[2]+translation.z,v[3]+translation.w};
-        validate(transformed);
-        output.push_back(transformed);
+        output.push_back(model4_point(point,scales,rotations,translation));
     }
     return output;
+}
+Handle create_mesh4(std::vector<Vec4> vertices,std::vector<MeshFace> faces){
+    validate_mesh(std::span<const Vec4>(vertices),std::span<const MeshFace>(faces));
+    limit_vertex_capacity(vertices);
+    RetainedMesh4 mesh;mesh.vertices=std::move(vertices);mesh.faces.reserve(faces.size());
+    for(const auto& f:faces)mesh.faces.push_back({compact_indices(f.indices),f.color});
+    return store_mesh(std::move(mesh));
+}
+void close_mesh4(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    const auto& mesh=e.get_mesh4(id);e.mesh_bytes-=mesh.bytes();e.meshes4.erase(id);
+    if(e.meshes4.empty())std::vector<Vec4>().swap(e.mesh4_scratch);
+}
+Mesh4Stats mesh4_stats(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& mesh=e.get_mesh4(id);
+    return {mesh.vertices.size(),mesh.faces.size(),mesh.bytes()};
+}
+void draw_mesh4(Handle destination,Handle id,Vec4 scales,const std::array<double,6>& radians,Vec4 translation,double distance){
+    const double max_w=distance-near4(distance);
+    const auto rotations=model4_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
+    auto& scratch=e.mesh4_scratch;scratch.resize(mesh.vertices.size());
+    for(std::size_t i=0;i<mesh.vertices.size();++i)
+        scratch[i]=model4_point(mesh.vertices[i],scales,rotations,translation);
+    canvas.mark_external();
+    for(const auto& f:mesh.faces)
+        draw_triangle4(canvas,scratch[f.indices[0]],scratch[f.indices[1]],scratch[f.indices[2]],distance,max_w,f.color);
 }
 std::optional<Vec3> project4(Vec4 p,double distance) {
     validate(p);

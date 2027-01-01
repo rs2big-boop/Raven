@@ -1,0 +1,49 @@
+// One immutable tesseract, many model transforms and two camera projections.
+let frame=gfx_canvas(640,420);
+gfx_clear(frame,15,23,42);
+gfx_camera_ortho(frame,[3,2,-7],[0,0,0],[0,1,0],8,0.1,100);
+let vertices=[];
+let i=0;
+while(i<16){
+    let p=[2*(i%2)-1,2*(int(i/2)%2)-1,2*(int(i/4)%2)-1,2*(int(i/8)%2)-1];
+    push(vertices,p);
+    i=i+1;
+}
+let strides=[1,2,4,8];
+let palette=[[66,143,187],[72,191,162],[232,160,83],[105,124,216],[200,110,159],[80,192,219]];
+let faces=[];
+let a=0;let color_index=0;
+while(a<4){
+    let b=a+1;
+    while(b<4){
+        let da=strides[a];let db=strides[b];let rgb=palette[color_index];
+        i=0;
+        while(i<16){
+            if(int(i/da)%2==0 && int(i/db)%2==0){
+                push(faces,[i,i+da,i+da+db,rgb[0],rgb[1],rgb[2]]);
+                push(faces,[i,i+da+db,i+db,rgb[0],rgb[1],rgb[2]]);
+            }
+            i=i+1;
+        }
+        color_index=color_index+1;b=b+1;
+    }
+    a=a+1;
+}
+let mesh=gfx_mesh4_create(vertices,faces);
+let x=0;
+while(x<3){
+    let y=0;
+    while(y<2){
+        gfx_mesh4_draw(frame,mesh,[0.55,0.55,0.55,0.55],[0,x*0.3,y*0.45,0.2,x*0.4,-0.1],[(x-1)*2.3,(y-0.5)*2.6,0,0],3.6);
+        y+=1;
+    }
+    x+=1;
+}
+gfx_text(frame,20,16,"RAVEN / RETAINED 4D",3,111,210,206);
+gfx_text(frame,20,47,"One tesseract / six transformed instances",2,177,195,218);
+let stats=gfx_mesh4_stats(mesh);
+println(stats.vertices,stats.faces);
+println(gfx_save_ppm(frame,"raven-retained-mesh4.ppm"));
+gfx_mesh4_close(mesh);
+println(gfx_mesh_resources().count);
+gfx_close(frame);

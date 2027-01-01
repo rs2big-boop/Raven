@@ -2547,3 +2547,96 @@ TEST(GraphicsTest, RetainedTexturedMeshBuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"[255, 0, 0]\n[0, 255, 0]\n3 1 3 true\n0\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, RetainedMesh4MatchesClippedImmediateAndOwnsData) {
+    std::vector<gfx::Vec4> points{{-1,-1,0,-1},{1,-1,0,-1},{1,1,0,1},{-1,1,0,3},{0,0,1,0}};
+    std::vector<gfx::MeshFace> faces{{{0,1,4},{230,80,90}},{{1,2,4},{60,180,200}},
+        {{2,3,4},{230,180,60}},{{3,0,4},{50,180,100}}};
+    const auto original=points;const auto original_faces=faces;
+    const auto before=gfx::mesh_resources();
+    auto mesh=gfx::create_mesh4(points,faces);
+    points[0]={100,100,100,100};faces[0].indices[0]=4;
+    auto stats=gfx::mesh4_stats(mesh);
+    EXPECT_EQ(stats.vertices,5u);EXPECT_EQ(stats.faces,4u);
+    EXPECT_LT(stats.storage_bytes,5*sizeof(gfx::Vec4)+4*sizeof(gfx::MeshFace));
+    auto a=gfx::canvas(100,80),b=gfx::canvas(100,80);
+    const gfx::Vec4 scale{1,.8,1.1,1},shift{.2,-.1,.3,0};
+    for(double span:{0.,5.}){
+        const gfx::Camera camera{{3,2,-6},{0,0,0},{0,1,0},60,.1,100,span};
+        gfx::set_camera(a,camera);gfx::set_camera(b,camera);
+        for(int frame=0;frame<7;++frame){
+            std::array<double,6> rotation{frame*.1,frame*.2,-.1,.2,-.3,.1};
+            for(double distance:{1.5,4.}){
+                gfx::clear(a,{0,0,0});gfx::clear(b,{0,0,0});
+                auto transformed=gfx::transform4(original,scale,rotation,shift);
+                gfx::mesh4(a,transformed,original_faces,distance);
+                gfx::draw_mesh4(b,mesh,scale,rotation,shift,distance);
+                for(int y=0;y<80;++y)for(int x=0;x<100;++x)
+                    ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+            }
+        }
+    }
+    auto revision=gfx::validate_ui_canvas(b,100,80);
+    EXPECT_THROW(gfx::draw_mesh4(b,mesh,{1e9,1,1,1},{},{1e9,0,0,0},4),std::runtime_error);
+    EXPECT_THROW(gfx::draw_mesh4(b,mesh,scale,{},shift,0),std::runtime_error);
+    EXPECT_EQ(gfx::validate_ui_canvas(b,100,80),revision);
+    EXPECT_THROW(gfx::close_mesh3(mesh),std::runtime_error);
+    EXPECT_THROW(gfx::close(mesh),std::runtime_error);
+    gfx::close_mesh4(mesh);
+    EXPECT_THROW(gfx::mesh4_stats(mesh),std::runtime_error);
+    EXPECT_THROW(gfx::draw_mesh4(b,mesh,scale,{},shift,4),std::runtime_error);
+    auto after=gfx::mesh_resources();
+    EXPECT_EQ(after.count,before.count);EXPECT_EQ(after.storage_bytes,before.storage_bytes);
+    if(before.count==0)EXPECT_EQ(after.scratch_bytes,0u);
+    gfx::close(a);gfx::close(b);
+}
+
+TEST(GraphicsTest, RetainedMesh4SharedLimitsAndTypedHandles) {
+    auto before=gfx::mesh_resources();
+    EXPECT_THROW(gfx::create_mesh4({{0,0,0,0}},{{{0,0,1},{1,2,3}}}),std::runtime_error);
+    EXPECT_THROW(gfx::create_mesh4({{0,0,0,NAN}},{}),std::runtime_error);
+    std::vector<gfx::Vec4> points(gfx::max_mesh_vertices,{0,0,0,0});
+    points[65533]={-1,-1,0,0};points[65534]={1,-1,0,0};points[65535]={0,1,0,0};
+    auto mesh=gfx::create_mesh4(std::move(points),{{{65533,65534,65535},{255,0,0}}});
+    auto c=gfx::canvas(32,32),m3=gfx::create_mesh3({},{});
+    gfx::draw_mesh4(c,mesh,{1,1,1,1},{},{0,0,0,0},4);
+    EXPECT_EQ(gfx::get_pixel(c,16,16),(gfx::Color{255,0,0}));
+    EXPECT_THROW(gfx::draw_mesh4(c,m3,{1,1,1,1},{},{0,0,0,0},4),std::runtime_error);
+    EXPECT_THROW(gfx::close_mesh4(m3),std::runtime_error);
+    gfx::close_mesh4(mesh);gfx::close(c);gfx::close_mesh3(m3);
+    std::vector<std::pair<gfx::Handle,bool>> assets;
+    for(std::size_t i=before.count;i<gfx::max_retained_meshes;++i){
+        bool is4=i%2==0;
+        assets.emplace_back(is4?gfx::create_mesh4({},{}):gfx::create_mesh3({},{}),is4);
+    }
+    EXPECT_THROW(gfx::create_mesh4({},{}),std::runtime_error);
+    EXPECT_THROW(gfx::create_mesh3({},{}),std::runtime_error);
+    EXPECT_THROW(gfx::create_textured_mesh3({},{},{}),std::runtime_error);
+    for(auto [id,is4]:assets){if(is4)gfx::close_mesh4(id);else gfx::close_mesh3(id);}
+    auto after=gfx::mesh_resources();
+    EXPECT_EQ(after.count,before.count);EXPECT_EQ(after.storage_bytes,before.storage_bytes);
+    if(before.count==0)EXPECT_EQ(after.scratch_bytes,0u);
+}
+
+TEST(GraphicsTest, RetainedMesh4BuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let c=gfx_canvas(40,40);
+        let p=[[-1,-1,0,0],[1,-1,0,0],[0,1,0,0]];
+        let m=gfx_mesh4_create(p,[[0,1,2,255,0,0]]);
+        p[0]=[100,100,100,100];
+        gfx_mesh4_draw(c,m,[1,1,1,1],[0,0,0,0,0,0],[0,0,0,0],4);
+        println(gfx_get_pixel(c,20,20));
+        let s=gfx_mesh4_stats(m);
+        println(s.vertices,s.faces,gfx_mesh_resources().count,gfx_mesh3_resources().count);
+        gfx_mesh4_close(m);
+        println(gfx_mesh_resources().count);
+        gfx_close(c);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[255, 0, 0]\n3 1 1 1\n0\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

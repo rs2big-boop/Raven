@@ -330,7 +330,7 @@ compact 16-bit representation. Up to 64 assets and 16 MiB of reserved
 asset array storage are permitted per process, under the existing
 per-mesh vertex/face limits. Release assets with `gfx_mesh3_close(mesh)`;
 closing the last asset releases the shared scratch buffer. Canvas and
-mesh handles use distinct IDs. 4D assets still use their immediate mesh API.
+mesh handles use distinct IDs. 4D assets share these asset limits.
 
 Textured 3D meshes use `gfx_mesh_tex3_create(vertices,uvs,uv_faces)`
 and `gfx_mesh_tex3_draw(canvas,texture,mesh,scale,angles,translation)`.
@@ -462,3 +462,20 @@ test runs the mixed-direction form on the chosen runtimes and again with
 each optional library deliberately unavailable, without adding the font
 or runtime DLLs/dylibs to Raven's distribution. Actual platform qualification
 requires the corresponding CI jobs to pass.
+
+### Retained 4D meshes
+
+`gfx_mesh4_create(vertices4,faces)` snapshots the same vertex and colored
+triangle arrays accepted by `gfx_mesh4`. Draw multiple instances with
+`gfx_mesh4_draw(canvas,mesh,scale4,angles6,translation4,distance)`.
+Angles follow the same XY/XZ/XW/YZ/YW/ZW order as `gfx_transform4`.
+Each shared vertex is transformed once, then triangles are clipped against
+the 4D near-W plane before projection through the active 3D camera
+(perspective or orthographic). The render target is changed only after
+all transformed vertices and projection distance are validated.
+`gfx_mesh4_stats(mesh)` returns vertices, faces and storage_bytes;
+`gfx_mesh4_close(mesh)` releases it. The last asset of each dimension
+releases that dimension's scratch buffer. `gfx_mesh_resources()` (also
+available as the original `gfx_mesh3_resources()`) reports total assets
+and bytes across colored/textured 3D and colored 4D meshes.
+Try `raven --vm examples/graphics/retained_mesh4_preview.rvn`.

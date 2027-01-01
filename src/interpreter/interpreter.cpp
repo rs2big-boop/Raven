@@ -1340,12 +1340,14 @@ void Interpreter::register_builtins() {
         (*m)["storage_bytes"]=Value(static_cast<double>(s.storage_bytes));
         (*m)["uvs"]=Value(static_cast<double>(s.uvs));(*m)["textured"]=Value(s.textured);return Value(m);
     });
-    def("gfx_mesh3_resources",0,[](Interpreter&,const std::vector<Value>&)->Value {
+    const auto gfx_mesh_resources=[](Interpreter&,const std::vector<Value>&)->Value {
         auto s=graphics::mesh_resources();
         auto m=std::make_shared<std::unordered_map<std::string,Value>>();
         (*m)["count"]=Value(static_cast<double>(s.count));(*m)["storage_bytes"]=Value(static_cast<double>(s.storage_bytes));
         (*m)["scratch_bytes"]=Value(static_cast<double>(s.scratch_bytes));return Value(m);
-    });
+    };
+    def("gfx_mesh3_resources",0,gfx_mesh_resources);
+    def("gfx_mesh_resources",0,gfx_mesh_resources);
     struct TexturedInput {
         std::vector<graphics::Vec3> vertices;
         std::vector<graphics::Vec2> uvs;
@@ -1401,6 +1403,31 @@ void Interpreter::register_builtins() {
         for(const auto& p:*a[1].as_array())vertices.push_back(gfx_vec4(p));
         auto faces=gfx_faces(a[2]);
         graphics::mesh4(gfx_handle(a[0]),vertices,faces,gfx_number(a[3]));return Value();
+    });
+
+    def("gfx_mesh4_create",2,[gfx_vec4,gfx_faces](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[0].is_array()||a[0].as_array()->size()>graphics::max_mesh_vertices)
+            throw std::runtime_error("Mesh vertices require an array of at most 65536 points.");
+        std::vector<graphics::Vec4> vertices;vertices.reserve(a[0].as_array()->size());
+        for(const auto& p:*a[0].as_array())vertices.push_back(gfx_vec4(p));
+        return Value(static_cast<double>(graphics::create_mesh4(std::move(vertices),gfx_faces(a[1]))));
+    });
+    def("gfx_mesh4_draw",6,[gfx_handle,gfx_vec4,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[3].is_array()||a[3].as_array()->size()!=6)
+            throw std::runtime_error("4D transform expects six rotation angles.");
+        std::array<double,6> angles{};
+        for(std::size_t i=0;i<angles.size();++i)angles[i]=gfx_number((*a[3].as_array())[i]);
+        graphics::draw_mesh4(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec4(a[2]),angles,gfx_vec4(a[4]),gfx_number(a[5]));
+        return Value();
+    });
+    def("gfx_mesh4_close",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::close_mesh4(gfx_handle(a[0]));return Value();
+    });
+    def("gfx_mesh4_stats",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value {
+        auto s=graphics::mesh4_stats(gfx_handle(a[0]));
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*m)["vertices"]=Value(static_cast<double>(s.vertices));(*m)["faces"]=Value(static_cast<double>(s.faces));
+        (*m)["storage_bytes"]=Value(static_cast<double>(s.storage_bytes));return Value(m);
     });
 
     // Dimension-independent collision primitives are headless and do not
