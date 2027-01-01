@@ -442,14 +442,36 @@ that rectangle, including overlapping parent panels. Layout changes,
 theme/font changes, new canvas, high coverage and forced renders use
 a full repaint. No additional per-widget records or per-pixel buffers.
 
-The opt-in assumes the retained tree owns the pixels; if an application
-draws to the same canvas outside the UI renderer, use
-`gfx_ui_render(tree,canvas,true)` to restore its complete appearance.
-A new canvas or a changed layout is automatically repainted fully.
-The SDL present path still transfers the complete canvas; damage
-repaint reduces software painting, not texture upload. Stats expose
+A canvas revision automatically invalidates the damage cache after
+other 2D/3D/4D draws, blits, camera/depth resets, or another tree's paint.
+On the next render the opt-in tree restores its full appearance; a
+stale partial paint is rejected before it changes pixels and retried
+as a full repaint. The legacy cache behavior remains unchanged when
+damage repaint is disabled. A new canvas or layout also repaints fully.
+Stats expose
 `partial_paints`, cumulative `paint_pixels` and
 `last_paint_pixels` (cleared area, not glyph/overdraw counts).
 The `ui_widgets_bench` Release target compares 100 updates to one
 of 256 controls with full vs damage repaint, excluding presentation.
 See `examples/graphics/ui_damage_preview.rvn`.
+
+### Partial texture presentation
+
+Native SDL presentation tracks pending canvas mutations until a
+successful `gfx_present(window)`. A partial retained UI paint adds
+its rectangle to the pending union; multiple partial paints before
+presenting are accumulated. The first frame, full paint, other drawing
+API calls, texture reset and a pending union covering over half the
+viewport require full upload. An unchanged canvas skips texture upload
+while still clearing/copying/presenting the retained texture (for
+example on an expose event). A renderer-device reset recreates the
+texture before the next present. Failed uploads do not discard pending
+damage. This reduces transfer volume without changing the canvas or
+the renderer's full presentation semantics.
+
+`gfx_present_stats(window)` returns `frames`, `full_uploads`,
+`partial_uploads`, `skipped_uploads`, `uploaded_pixels` and
+`last_upload_pixels` (RGBA pixels, four bytes each). On a headless
+canvas these counts remain zero. The optional SDL dummy Release
+`ui_present_bench` compares updating one of 256 widgets, including
+the full SDL clear/copy/present path but not a physical GPU/display.

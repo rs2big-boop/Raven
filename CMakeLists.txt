@@ -277,6 +277,8 @@ if(RAVEN_BUILD_TESTS)
 
     if(RAVEN_TEST_SDL2_ABI)
         find_package(SDL2 CONFIG REQUIRED)
+        add_executable(ui_present_bench EXCLUDE_FROM_ALL tests/benchmark/ui_present.cpp)
+        target_link_libraries(ui_present_bench PRIVATE raven_core SDL2::SDL2)
         add_executable(ui_idle_wait_bench EXCLUDE_FROM_ALL tests/benchmark/ui_idle_wait.cpp)
         target_link_libraries(ui_idle_wait_bench PRIVATE raven_core SDL2::SDL2)
         add_executable(ui_native_poll_bench EXCLUDE_FROM_ALL tests/benchmark/ui_native_poll.cpp)

@@ -500,3 +500,63 @@ TEST(GraphicsSDL2ABI, NativeUiWaitBuiltinsMatchInterpreterAndVM) {
     raven::Chunk chunk;raven::Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
     std::ostringstream vm_out;raven::VM vm(vm_out);ASSERT_EQ(vm.run(chunk),raven::InterpretResult::Ok);EXPECT_EQ(vm_out.str(),ast.str());
 }
+
+static_assert(sizeof(gfx::UiDamage)==sizeof(SDL_Rect));
+static_assert(offsetof(gfx::UiDamage,x)==offsetof(SDL_Rect,x)&&offsetof(gfx::UiDamage,y)==offsetof(SDL_Rect,y));
+static_assert(offsetof(gfx::UiDamage,width)==offsetof(SDL_Rect,w)&&offsetof(gfx::UiDamage,height)==offsetof(SDL_Rect,h));
+
+TEST(GraphicsSDL2ABI, PartialTextureUploadMatchesCanvasAndHandlesReset) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto window=gfx::open_window("Raven partial texture verification",120,80);
+    struct WindowGuard {gfx::Handle handle;~WindowGuard(){gfx::close(handle);}} guard{window};
+    ASSERT_STREQ(SDL_GetCurrentVideoDriver(),"dummy");
+    SDL_Window* native=nullptr;
+    for(Uint32 id=1;id<=4096&&!native;++id){
+        auto* candidate=SDL_GetWindowFromID(id);
+        if(candidate&&std::string_view(SDL_GetWindowTitle(candidate))=="Raven partial texture verification")native=candidate;
+    }
+    ASSERT_NE(native,nullptr);auto* renderer=SDL_GetRenderer(native);ASSERT_NE(renderer,nullptr);
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle handle;~TreeGuard(){ui::close(handle);}} tree_guard{t};
+    std::array<ui::NodeId,4> ids{};
+    for(auto& id:ids){id=ui::add(t,0,{D::Leaf,0,20,0,0,0});ui::widget(t,id,{K::TextField,"start",true,false});}
+    ui::layout(t,120,80);ui::damage_repaint(t,true);
+    auto verify=[&]{
+        // The dummy software renderer retains its framebuffer, allowing
+        // an actual readback of the SDL copy rather than just canvas data.
+        std::vector<gfx::Color> pixels(120*80);
+        ASSERT_EQ(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_RGBA32,pixels.data(),120*4),0);
+        for(int y=0;y<80;++y)for(int x=0;x<120;++x)
+            ASSERT_EQ(pixels[y*120+x],gfx::get_pixel(window,x,y))<<"x="<<x<<" y="<<y;
+    };
+    ui::render(t,window);gfx::present(window);verify();
+    auto stats=gfx::present_stats(window);EXPECT_EQ(stats.full_uploads,1u);EXPECT_EQ(stats.last_upload_pixels,9600u);
+    // Nonzero y offset, full canvas pitch, two consecutive renders before
+    // presenting must accumulate both regions.
+    ui::widget(t,ids[1],{K::TextField,"middle 1",true,false});ui::render(t,window);
+    ui::widget(t,ids[2],{K::TextField,"middle 2",true,false});ui::render(t,window);
+    gfx::present(window);verify();
+    stats=gfx::present_stats(window);EXPECT_EQ(stats.partial_uploads,1u);EXPECT_EQ(stats.last_upload_pixels,4800u);
+    gfx::present(window);verify();stats=gfx::present_stats(window);EXPECT_EQ(stats.skipped_uploads,1u);EXPECT_EQ(stats.last_upload_pixels,0u);
+    gfx::pixel(window,119,79,{22,33,44});gfx::present(window);verify();
+    stats=gfx::present_stats(window);EXPECT_EQ(stats.full_uploads,2u);EXPECT_EQ(stats.last_upload_pixels,9600u);
+    EXPECT_TRUE(ui::render(t,window)); // automatic canvas revision invalidation
+    EXPECT_EQ(ui::stats(t).last_paint_pixels,9600u);gfx::present(window);verify();
+    SDL_Event reset{};reset.type=SDL_RENDER_DEVICE_RESET;ASSERT_EQ(SDL_PushEvent(&reset),1);
+    gfx::poll(window);gfx::present(window);verify();
+    stats=gfx::present_stats(window);EXPECT_EQ(stats.full_uploads,4u);EXPECT_EQ(stats.last_upload_pixels,9600u);
+    EXPECT_EQ(stats.uploaded_pixels,4u*9600+4800);
+}
+
+TEST(GraphicsSDL2ABI, PresentStatsBuiltinMatchesInterpreterAndVM) {
+    auto window=gfx::open_window("Raven presentation stats",32,24);
+    struct WindowGuard {gfx::Handle handle;~WindowGuard(){gfx::close(handle);}} guard{window};
+    gfx::present(window);
+    const auto source="let s=gfx_present_stats("+std::to_string(window)+");"
+        "println(s.frames,s.full_uploads,s.uploaded_pixels,s.last_upload_pixels);";
+    raven::Lexer lexer(source);raven::Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;raven::Interpreter interp(ast);interp.interpret(statements);
+    raven::Chunk chunk;raven::Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream vm_out;raven::VM vm(vm_out);ASSERT_EQ(vm.run(chunk),raven::InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"1 1 768 768\n");EXPECT_EQ(vm_out.str(),ast.str());
+}

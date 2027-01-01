@@ -54,6 +54,7 @@ struct Tree {
     NodeId focus=no_node,hover=no_node,drag=no_node;
     int drag_x=0,drag_scroll=0; // last pointer x and scroll in the displayed frame
     Handle last_canvas=0;
+    std::uint64_t last_revision=0;
     bool redraw=true;
     bool dirty=true,pointer_caret_enabled=false,damage_enabled=false,full_damage=true;
     Rect damage{};
@@ -487,9 +488,12 @@ struct Tree {
     bool render(Handle canvas,bool force){
         require_layout();
         if(font_id)font::validate(font_id);
-        if(!force&&!redraw&&last_canvas==canvas){graphics::validate_ui_canvas(canvas,width,height);++paint_hits;return false;}
+        const bool same_canvas=last_canvas==canvas;
+        const auto revision=damage_enabled?graphics::validate_ui_canvas(canvas,width,height):0;
+        const bool surface_matches=same_canvas&&(!damage_enabled||revision==last_revision);
+        if(!force&&!redraw&&surface_matches){if(!damage_enabled)graphics::validate_ui_canvas(canvas,width,height);++paint_hits;return false;}
         const auto area=[](Rect b){return static_cast<std::uint64_t>(b.width)*b.height;};
-        const bool partial=damage_enabled&&!force&&!full_damage&&last_canvas==canvas&&area(damage)>0&&
+        const bool partial=damage_enabled&&!force&&!full_damage&&surface_matches&&area(damage)>0&&
             area(damage)<=area({0,0,width,height})/2;
         paint.clear();if(!partial)paint.reserve(widgets.size());
         for(const auto& w:widgets){
@@ -538,8 +542,13 @@ struct Tree {
         }
         // UI registry -> graphics registry is the only lock order. The
         // renderer never calls back into the UI registry. No text copies.
-        graphics::paint_ui(canvas,width,height,colors.background,colors.scale,paint,
-            partial?std::optional<UiDamage>{{damage.x,damage.y,damage.width,damage.height}}:std::nullopt);
+        const auto painted=graphics::paint_ui(canvas,width,height,colors.background,colors.scale,paint,
+            partial?std::optional<UiDamage>{{damage.x,damage.y,damage.width,damage.height}}:std::nullopt,
+            partial?std::optional<std::uint64_t>{last_revision}:std::nullopt);
+        // Another headless canvas writer may race the preflight. Retry
+        // full, never leave an incomplete partial frame.
+        if(!painted)return render(canvas,true);
+        last_revision=*painted;
         last_paint_pixels=partial?area(damage):area({0,0,width,height});
         paint_pixels+=last_paint_pixels;if(partial)++partial_paints;
         last_canvas=canvas;redraw=false;full_damage=false;damage={};++paint_passes;return true;
@@ -678,7 +687,8 @@ WindowPollResult wait_window(TreeHandle h,Handle window,int timeout_ms){
     {
         auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
         t.require_layout();width=t.width;height=t.height;
-        idle=!t.redraw&&t.last_canvas==window;
+        idle=!t.redraw&&t.last_canvas==window&&(!t.damage_enabled||
+            graphics::validate_ui_canvas(window,width,height)==t.last_revision);
     }
     // Don't keep the tree registry locked while waiting, either. A first
     // or dirty frame is processed immediately; only a clean form sleeps.

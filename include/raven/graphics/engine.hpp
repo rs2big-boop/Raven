@@ -73,6 +73,8 @@ Color get_pixel(Handle, int x, int y);
 void rectangle(Handle, int x, int y, int width, int height, Color);
 void line(Handle, int x0, int y0, int x1, int y1, Color);
 void present(Handle);
+struct PresentStats {std::uint64_t frames,full_uploads,partial_uploads,skipped_uploads,uploaded_pixels,last_upload_pixels;};
+PresentStats present_stats(Handle);
 Input poll(Handle);
 // Ordered-only native route; validates window dimensions before consuming input.
 Input poll_ui(Handle,int width,int height);
@@ -103,10 +105,12 @@ struct UiPaint {
     int text_scroll=0;
     std::uint16_t selection_begin=0,selection_end=0; // relative to text
 };
-void validate_ui_canvas(Handle,int width,int height);
+std::uint64_t validate_ui_canvas(Handle,int width,int height);
 struct UiDamage {int x,y,width,height;};
-void paint_ui(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>,
-              std::optional<UiDamage> damage=std::nullopt);
+// Returns the new canvas revision, or nullopt if an expected revision changed
+// before a partial repaint (no pixels are modified).
+std::optional<std::uint64_t> paint_ui(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>,
+              std::optional<UiDamage> damage=std::nullopt,std::optional<std::uint64_t> expected=std::nullopt);
 
 
 bool save_ppm(Handle, const std::string& path);

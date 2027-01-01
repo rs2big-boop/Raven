@@ -1840,3 +1840,43 @@ TEST(GraphicsTest, DamageBuiltinsMatchInterpreterAndVM) {
     std::ostringstream vm_out;VM vm(vm_out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"1 2000 12000\n");EXPECT_EQ(vm_out.str(),ast.str());
 }
+
+TEST(GraphicsTest, DamageCanvasRevisionRestoresExternalDrawingAndRejectsStalePartial) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto t=ui::create({D::Column,0,0,0,0,0});auto a=ui::add(t,0,{D::Leaf,0,20,0,0,0});
+    auto b=ui::add(t,0,{D::Leaf,0,60,0,0,0});
+    ui::widget(t,a,{K::Label,"one",true,false});ui::widget(t,b,{K::Label,"two",true,false});
+    auto c=gfx::canvas(80,80),tex=gfx::canvas(8,8);ui::layout(t,80,80);ui::damage_repaint(t,true);
+    ui::render(t,c);const auto revision=gfx::validate_ui_canvas(c,80,80);
+    EXPECT_FALSE(ui::render(t,c));EXPECT_EQ(gfx::validate_ui_canvas(c,80,80),revision);
+    const auto bg=gfx::get_pixel(c,79,79);
+    gfx::pixel(c,79,79,{1,2,3});EXPECT_TRUE(ui::render(t,c));
+    EXPECT_EQ(gfx::get_pixel(c,79,79),bg);EXPECT_EQ(ui::stats(t).last_paint_pixels,6400u);
+    auto check=[&](auto draw){
+        const auto previous=gfx::validate_ui_canvas(c,80,80);
+        draw();EXPECT_NE(gfx::validate_ui_canvas(c,80,80),previous);
+        EXPECT_TRUE(ui::render(t,c));EXPECT_EQ(ui::stats(t).last_paint_pixels,6400u);
+    };
+    check([&]{gfx::clear(c,{1,2,3});});check([&]{gfx::rectangle(c,0,0,4,4,{1,2,3});});
+    check([&]{gfx::line(c,0,0,10,10,{1,2,3});});check([&]{gfx::text(c,0,0,"x",1,{1,2,3});});
+    check([&]{gfx::blit(c,tex,0,0,255);});check([&]{gfx::set_camera(c,{});});
+    check([&]{gfx::line3(c,{0,0,0},{1,1,0},{1,2,3});});
+    check([&]{gfx::triangle3(c,{0,0,0},{1,0,0},{0,1,0},{1,2,3});});
+    const std::array vertices{gfx::Vec3{0,0,0},gfx::Vec3{1,0,0},gfx::Vec3{0,1,0}};
+    const std::array faces{gfx::MeshFace{{0,1,2},{1,2,3}}};
+    check([&]{gfx::mesh3(c,vertices,faces);});
+    const std::array uvs{gfx::Vec2{0,0},gfx::Vec2{1,0},gfx::Vec2{0,1}};
+    check([&]{gfx::textured_triangle3(c,tex,vertices[0],vertices[1],vertices[2],uvs[0],uvs[1],uvs[2],{255,255,255});});
+    const std::array textured_faces{gfx::TexturedMeshFace{{0,1,2},{0,1,2},{255,255,255}}};
+    check([&]{gfx::textured_mesh3(c,tex,vertices,uvs,textured_faces);});
+    const std::array v4{gfx::Vec4{0,0,0,0},gfx::Vec4{1,0,0,0},gfx::Vec4{0,1,0,0}};
+    check([&]{gfx::line4(c,v4[0],v4[1],3,{1,2,3});});check([&]{gfx::triangle4(c,v4[0],v4[1],v4[2],3,{1,2,3});});
+    check([&]{gfx::mesh4(c,v4,faces,3);});
+    const auto before=gfx::validate_ui_canvas(c,80,80);
+    gfx::pixel(c,0,0,{8,9,10});
+    const auto rejected=gfx::paint_ui(c,80,80,{0,0,0},2,{},gfx::UiDamage{0,0,5,5},before);
+    EXPECT_FALSE(rejected.has_value());EXPECT_EQ(gfx::get_pixel(c,0,0),(gfx::Color{8,9,10}));
+    ui::render(t,c);ui::widget(t,a,{K::Label,"new",true,false});EXPECT_TRUE(ui::render(t,c));
+    EXPECT_EQ(ui::stats(t).last_paint_pixels,1600u);
+    gfx::close(tex);gfx::close(c);ui::close(t);
+}

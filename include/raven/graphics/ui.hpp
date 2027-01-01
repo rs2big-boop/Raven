@@ -69,7 +69,7 @@ font::CaretPosition caret(TreeHandle,NodeId); // content-relative visual x
 bool edit(TreeHandle,std::span<const TextEdit>);
 void theme(TreeHandle,Theme);
 void set_font(TreeHandle,font::Handle); // 0 restores the bitmap font
-void damage_repaint(TreeHandle,bool enabled); // retained UI owns canvas until forced render
+void damage_repaint(TreeHandle,bool enabled); // auto-invalidates on canvas revision changes
 void pointer_caret(TreeHandle,bool enabled); // opt-in text field click-to-position
 // Tab direction -1/0/+1; keyboard activation is coalesced with pointer press.
 Event dispatch(TreeHandle,PointerInput,int tab_direction,bool activate);

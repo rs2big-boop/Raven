@@ -42,6 +42,7 @@ constexpr Uint32 SDL_RENDERER_ACCELERATED = 0x2;
 constexpr Uint32 SDL_RENDERER_PRESENTVSYNC = 0x4;
 constexpr int SDL_TEXTUREACCESS_STREAMING = 1;
 constexpr Uint32 SDL_QUIT_EVENT = 0x100;
+constexpr Uint32 SDL_RENDER_TARGETS_RESET_EVENT=0x2000, SDL_RENDER_DEVICE_RESET_EVENT=0x2001;
 // SDL_PIXELFORMAT_RGBA32: byte order R,G,B,A on both endian architectures.
 constexpr Uint32 SDL_RGBA8888 = 0x16462004;
 constexpr Uint32 SDL_ABGR8888 = 0x16762004;
@@ -253,7 +254,25 @@ struct Canvas {
     bool quit = false, text_enabled=false, ordered_ui=false;
     bool drag_events=false,drag_pressed=false,drag_cancel_pending=false;
     bool clipboard_events=false;
+    bool full_upload=true,recreate_texture=false;
+    std::optional<UiDamage> upload_damage;
+    std::uint64_t revision=0;
+    PresentStats upload_stats{};
     detail::InputTracker input;
+    void mark_external(){
+        ++revision;full_upload=true;upload_damage.reset();
+    }
+    void mark_ui(std::optional<UiDamage> region){
+        ++revision;
+        if(!region){full_upload=true;upload_damage.reset();return;}
+        if(full_upload)return;
+        if(!upload_damage){upload_damage=region;return;}
+        const auto a=*upload_damage,b=*region;
+        const int x=std::min(a.x,b.x),y=std::min(a.y,b.y);
+        upload_damage=UiDamage{x,y,std::max(a.x+a.width,b.x+b.width)-x,std::max(a.y+a.height,b.y+b.height)-y};
+        if(static_cast<std::uint64_t>(upload_damage->width)*upload_damage->height>
+           static_cast<std::uint64_t>(width)*height/2){full_upload=true;upload_damage.reset();}
+    }
     Canvas(int w, int h) : width(w), height(h),
         pixels(static_cast<std::size_t>(w) * h, Color{0,0,0,255}) {}
     void require_owner() const {
@@ -309,6 +328,9 @@ public:
         if (it == canvases.end()) throw std::runtime_error("Invalid or closed graphics handle.");
         it->second.require_owner();
         return it->second;
+    }
+    Canvas& get_write(Handle handle) {
+        auto& c=get(handle);c.mark_external();return c;
     }
     void destroy(Canvas& c) {
         if (c.texture) sdl.destroy_texture(c.texture);
@@ -513,11 +535,11 @@ void close(Handle id) {
     e.destroy(c); e.total_pixels-=c.pixels.size(); e.canvases.erase(id);
 }
 void clear(Handle id,Color color) {
-    auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id); std::fill(c.pixels.begin(),c.pixels.end(),color);
+    auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get_write(id); std::fill(c.pixels.begin(),c.pixels.end(),color);
     c.reset_depth();
 }
 void pixel(Handle id,int x,int y,Color color) {
-    auto& e=engine(); std::lock_guard lock(e.mutex); e.get(id).set(x,y,color);
+    auto& e=engine(); std::lock_guard lock(e.mutex); e.get_write(id).set(x,y,color);
 }
 Color get_pixel(Handle id,int x,int y) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);
@@ -538,10 +560,10 @@ void fill_rect(Canvas& c,int x,int y,int w,int h,Color color) {
 }
 }
 void rectangle(Handle id,int x,int y,int w,int h,Color color) {
-    auto& e=engine();std::lock_guard lock(e.mutex);fill_rect(e.get(id),x,y,w,h,color);
+    auto& e=engine();std::lock_guard lock(e.mutex);fill_rect(e.get_write(id),x,y,w,h,color);
 }
 void line(Handle id,int ax,int ay,int bx,int by,Color color) {
-    auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);
+    auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get_write(id);
     double x0=ax,y0=ay,x1=bx,y1=by;
     if(!clip(x0,y0,x1,y1,c.width,c.height))return;
     int x=std::clamp(static_cast<int>(std::lround(x0)),0,c.width-1);
@@ -555,10 +577,38 @@ void line(Handle id,int ax,int ay,int bx,int by,Color color) {
 void present(Handle id) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);
     if(!c.window)return;
-    if(e.sdl.update_texture(c.texture,nullptr,c.pixels.data(),c.width*4)!=0||
-       e.sdl.render_clear(c.renderer)!=0||e.sdl.render_copy(c.renderer,c.texture,nullptr,nullptr)!=0)
+    if(c.recreate_texture){
+        auto* replacement=e.sdl.create_texture(c.renderer,rgba32(),SDL_TEXTUREACCESS_STREAMING,c.width,c.height);
+        if(!replacement)throw e.sdl.failure("SDL2 texture recreation failed");
+        if(c.texture)e.sdl.destroy_texture(c.texture);
+        c.texture=replacement;c.recreate_texture=false;c.full_upload=true;c.upload_damage.reset();
+    }
+    const bool full=c.full_upload;
+    const auto region=c.upload_damage;
+    std::uint64_t uploaded=0;
+    int upload_result=0;
+    if(full){
+        upload_result=e.sdl.update_texture(c.texture,nullptr,c.pixels.data(),c.width*4);
+        uploaded=static_cast<std::uint64_t>(c.width)*c.height;
+    }else if(region){
+        const auto offset=static_cast<std::size_t>(region->y)*c.width+region->x;
+        // UiDamage is the SDL_Rect scalar ABI (x,y,w,h); pitch remains that
+        // of the complete source canvas, not the width of the subrectangle.
+        upload_result=e.sdl.update_texture(c.texture,&*region,c.pixels.data()+offset,c.width*4);
+        uploaded=static_cast<std::uint64_t>(region->width)*region->height;
+    }
+    if(upload_result!=0||e.sdl.render_clear(c.renderer)!=0||e.sdl.render_copy(c.renderer,c.texture,nullptr,nullptr)!=0)
         throw e.sdl.failure("SDL2 frame presentation failed");
     e.sdl.render_present(c.renderer);
+    c.full_upload=false;c.upload_damage.reset();
+    ++c.upload_stats.frames;
+    if(full)++c.upload_stats.full_uploads;
+    else if(region)++c.upload_stats.partial_uploads;
+    else ++c.upload_stats.skipped_uploads;
+    c.upload_stats.last_upload_pixels=uploaded;c.upload_stats.uploaded_pixels+=uploaded;
+}
+PresentStats present_stats(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);return e.get(id).upload_stats;
 }
 void text_input(Handle id,bool enabled){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
@@ -636,6 +686,11 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
     e.sdl.pump_events();
     c.quit=c.quit||e.sdl.has_event(SDL_QUIT_EVENT)!=0;
     result.quit=c.quit; result.mouse_buttons=e.sdl.mouse(&result.mouse_x,&result.mouse_y);
+    if(e.sdl.has_event(SDL_RENDER_DEVICE_RESET_EVENT)){
+        c.recreate_texture=true;c.full_upload=true;c.upload_damage.reset();result.exposed=true;
+    }else if(e.sdl.has_event(SDL_RENDER_TARGETS_RESET_EVENT)){
+        c.full_upload=true;c.upload_damage.reset();result.exposed=true;
+    }
     result.left_press_x=result.left_release_x=result.mouse_x;
     result.left_press_y=result.left_release_y=result.mouse_y;
     int count=0;const auto* keys=e.sdl.keyboard(&count);
@@ -874,21 +929,23 @@ void font_text_clipped(Canvas& c,font::Handle font_id,int x,int y,std::string_vi
 }
 }
 void text(Handle id,int x,int y,std::string_view str,int scale,Color color) {
-    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
     text_clipped(c,x,y,str,scale,color,0,0,c.width,c.height);
 }
 void font_text(Handle id,font::Handle font_id,int x,int y,std::string_view str,Color color){
-    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
     font_text_clipped(c,font_id,x,y,str,color,0,0,c.width,c.height);
 }
-void validate_ui_canvas(Handle id,int width,int height){
+std::uint64_t validate_ui_canvas(Handle id,int width,int height){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
+    return c.revision;
 }
-void paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage){
+std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage,std::optional<std::uint64_t> expected){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
     if(scale<1||scale>4)throw std::runtime_error("UI text scale must be 1..4.");
+    if(damage&&expected&&c.revision!=*expected)return std::nullopt;
     const auto region=damage.value_or(UiDamage{0,0,width,height});
     if(region.x<0||region.y<0||region.x>width||region.y>height||
        region.width<0||region.height<0||region.width>width-region.x||region.height>height-region.y)
@@ -908,7 +965,8 @@ void paint_ui(Handle id,int width,int height,Color background,int scale,std::spa
             throw std::runtime_error("UI selection must align with grapheme boundaries.");
         if(p.font&&p.font!=last_font){font::validate(p.font);last_font=p.font;}
     }
-    if(!region.width||!region.height)return;
+    if(!region.width||!region.height)return c.revision;
+    c.mark_ui(damage);
     if(!damage){std::fill(c.pixels.begin(),c.pixels.end(),background);c.reset_depth();}
     else for(int y=region.y;y<ry;++y){
         const auto offset=static_cast<std::size_t>(y)*width+region.x;
@@ -977,6 +1035,7 @@ void paint_ui(Handle id,int width,int height,Color background,int scale,std::spa
                 clipped_rect(cx,ty,1,std::min(p.font?line_height:7*scale,p.y+p.height-1-ty),p.accent);
         }
     }
+    return c.revision;
 }
 bool save_ppm(Handle id,const std::string& path) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);
@@ -1048,7 +1107,7 @@ Handle load_ppm(const std::string& path) {
 }
 void blit(Handle dst,Handle src,int x,int y,std::uint8_t opacity) {
     auto& e=engine();std::lock_guard lock(e.mutex);
-    auto& d=e.get(dst);const auto& s=e.get(src);
+    auto& d=e.get_write(dst);const auto& s=e.get(src);
     if(dst==src)throw std::runtime_error("Blit requires distinct canvases.");
     const auto x0=std::max<std::int64_t>(0,x),y0=std::max<std::int64_t>(0,y);
     const auto x1=std::min<std::int64_t>(d.width,static_cast<std::int64_t>(x)+s.width);
@@ -1064,7 +1123,7 @@ void blit(Handle dst,Handle src,int x,int y,std::uint8_t opacity) {
 
 void set_camera(Handle id,const Camera& camera) {
     View view=make_view(camera);
-    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
     c.view=view;c.reset_depth();
 }
 std::optional<Vec3> project3(Handle id,Vec3 point) {
@@ -1076,16 +1135,16 @@ std::optional<Vec3> project3(Handle id,Vec3 point) {
 }
 void line3(Handle id,Vec3 a,Vec3 b,Color color) {
     validate(a);validate(b);
-    auto& e=engine();std::lock_guard lock(e.mutex);draw_line3(e.get(id),a,b,color);
+    auto& e=engine();std::lock_guard lock(e.mutex);draw_line3(e.get_write(id),a,b,color);
 }
 void triangle3(Handle id,Vec3 a,Vec3 b,Vec3 c0,Color color) {
     validate(a);validate(b);validate(c0);
-    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
     draw_triangle(c,{a},{b},{c0},color);
 }
 void mesh3(Handle id,std::span<const Vec3> vertices,std::span<const MeshFace> faces) {
     validate_mesh(vertices,faces);
-    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
     for(const auto& f:faces)
         draw_triangle(c,{vertices[f.indices[0]]},{vertices[f.indices[1]]},{vertices[f.indices[2]]},f.color);
 }
@@ -1101,7 +1160,7 @@ void textured_mesh3(Handle dst,Handle src,std::span<const Vec3> points,
         if(face.uv_indices[i]>=uvs.size())throw std::runtime_error("Mesh UV index is missing or out of bounds.");
     }
     auto& e=engine();std::lock_guard lock(e.mutex);
-    auto& c=e.get(dst);const auto& texture=e.get(src);
+    auto& c=e.get_write(dst);const auto& texture=e.get(src);
     if(dst==src)throw std::runtime_error("Texture and destination must be distinct canvases.");
     for(const auto& f:faces)
         draw_triangle(c,{points[f.indices[0]],uvs[f.uv_indices[0]]},
@@ -1114,7 +1173,7 @@ void textured_triangle3(Handle dst,Handle src,Vec3 a,Vec3 b,Vec3 c0,
     for(auto uv:{ua,ub,uc})if(!valid_component(uv.x)||!valid_component(uv.y))
         throw std::runtime_error("Texture coordinates must be finite and within +/-1e9.");
     auto& e=engine();std::lock_guard lock(e.mutex);
-    auto& c=e.get(dst);const auto& tex=e.get(src);
+    auto& c=e.get_write(dst);const auto& tex=e.get(src);
     if(dst==src)throw std::runtime_error("Texture and destination must be distinct canvases.");
     draw_triangle(c,{a,ua},{b,ub},{c0,uc},tint,&tex);
 }
@@ -1208,7 +1267,7 @@ std::optional<Vec3> project4(Vec4 p,double distance) {
 void line4(Handle id,Vec4 a,Vec4 b,double distance,Color color) {
     validate(a);validate(b);
     const double max_w=distance-near4(distance);
-    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(id);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get_write(id);
     if(a.w>max_w&&b.w>max_w)return;
     if(a.w>max_w)a=intersect4(a,b,max_w);
     else if(b.w>max_w)b=intersect4(b,a,max_w);
@@ -1219,12 +1278,12 @@ void triangle4(Handle id,Vec4 a,Vec4 b,Vec4 c,double distance,Color color) {
     validate(a);validate(b);validate(c);
     const double max_w=distance-near4(distance);
     auto& e=engine();std::lock_guard lock(e.mutex);
-    draw_triangle4(e.get(id),a,b,c,distance,max_w,color);
+    draw_triangle4(e.get_write(id),a,b,c,distance,max_w,color);
 }
 void mesh4(Handle id,std::span<const Vec4> vertices,std::span<const MeshFace> faces,double distance) {
     const double max_w=distance-near4(distance);
     validate_mesh(vertices,faces);
-    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
     for(const auto& f:faces)
         draw_triangle4(c,vertices[f.indices[0]],vertices[f.indices[1]],vertices[f.indices[2]],distance,max_w,f.color);
 }

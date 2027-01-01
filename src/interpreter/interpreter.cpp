@@ -958,6 +958,16 @@ void Interpreter::register_builtins() {
     def("gfx_present", 1, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::present(gfx_handle(a[0])); return Value();
     });
+    def("gfx_present_stats",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto s=graphics::present_stats(gfx_handle(a[0]));
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*m)["frames"]=Value(static_cast<double>(s.frames));
+        (*m)["full_uploads"]=Value(static_cast<double>(s.full_uploads));
+        (*m)["partial_uploads"]=Value(static_cast<double>(s.partial_uploads));
+        (*m)["skipped_uploads"]=Value(static_cast<double>(s.skipped_uploads));
+        (*m)["uploaded_pixels"]=Value(static_cast<double>(s.uploaded_pixels));
+        (*m)["last_upload_pixels"]=Value(static_cast<double>(s.last_upload_pixels));return Value(m);
+    });
     def("gfx_ui_input",2,[gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::ordered_ui_input(gfx_handle(a[0]),ui_bool(a[1]));return Value();
     });
