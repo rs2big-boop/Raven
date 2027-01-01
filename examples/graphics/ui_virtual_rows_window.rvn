@@ -21,8 +21,12 @@ while running {
         let index=graphics_ui_virtual_activation(list,a[0]);
         if index>=0 {gfx_ui_widget(t,status,["label","Selected record "+str(index+1),true,false]);}
     }
-    if gfx_key_pressed(w,"Home") {graphics_ui_virtual_scroll_to(list,0,"start");}
-    if gfx_key_pressed(w,"End") {graphics_ui_virtual_scroll_to(list,999999,"end");}
+    let focused=graphics_ui_virtual_focused_index(list);
+    if focused<0 {focused=gfx_ui_virtual_range(t,column)[0];}
+    if gfx_key_pressed(w,"Home"){graphics_ui_virtual_focus(list,0,bind_record,"start");}
+    if gfx_key_pressed(w,"End"){graphics_ui_virtual_focus(list,list.count-1,bind_record,"end");}
+    if gfx_key_pressed(w,"Up"){graphics_ui_virtual_focus(list,max(0,focused-1),bind_record);}
+    if gfx_key_pressed(w,"Down"){graphics_ui_virtual_focus(list,min(list.count-1,focused+1),bind_record);}
     graphics_ui_virtual_refresh(list,bind_record);
     if(gfx_ui_render(t,w,false)||e.exposed){gfx_present(w);}
     frames+=1;

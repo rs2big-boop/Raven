@@ -163,7 +163,7 @@ fn graphics_ui_virtual_list(tree,column,count,row_height,pool_size) {
         let slot=gfx_ui_add(tree,column,["leaf",0,row_height,0,0,0]);
         gfx_ui_widget(tree,slot,["button","",false,false]);push(slots,slot);i+=1;
     }
-    return {tree:tree,column:column,slots:slots,first:-1};
+    return {tree:tree,column:column,slots:slots,first:-1,count:count,row_height:row_height};
 }
 fn graphics_ui_virtual_refresh(list,bind_row,force=false) {
     assert(type(bind_row)=="function","Virtual row binder must be a function");
@@ -198,4 +198,35 @@ fn graphics_ui_virtual_activation(list,node) {
 
 fn graphics_ui_virtual_scroll_to(list,index,alignment="nearest") {
     return gfx_ui_virtual_scroll_to(list.tree,list.column,index,alignment);
+}
+
+
+// Replace the logical model dimensions without adding retained slots.
+// Call layout and refresh after this operation, before polling input.
+fn graphics_ui_virtual_reconfigure(list,count,row_height) {
+    assert(type(row_height)=="number"&&row_height>=1&&floor(row_height)==row_height,
+        "Virtual row height must be a positive integer");
+    gfx_ui_virtual_rows(list.tree,list.column,count,row_height);
+    for slot in list.slots {gfx_ui_set_enabled(list.tree,slot,false);}
+    list.count=count;list.row_height=row_height;list.first=-1;
+}
+fn graphics_ui_virtual_focused_index(list) {
+    let node=gfx_ui_focused(list.tree);
+    if node<0 {return -1;}
+    return gfx_ui_virtual_index(list.tree,list.column,node);
+}
+// Consume prior activations before using this convenience function. Focus
+// is distinct from activating/selecting an application record.
+fn graphics_ui_virtual_focus(list,index,bind_row,alignment="nearest") {
+    if index<0||index>=list.count{return false;}
+    graphics_ui_virtual_scroll_to(list,index,alignment);
+    graphics_ui_virtual_refresh(list,bind_row);
+    for slot in list.slots {
+        if gfx_ui_virtual_index(list.tree,list.column,slot)==index {
+            if !gfx_ui_enabled(list.tree,slot){return false;}
+            gfx_ui_set_focus(list.tree,slot,false);
+            return gfx_ui_focused(list.tree)==slot;
+        }
+    }
+    return false;
 }

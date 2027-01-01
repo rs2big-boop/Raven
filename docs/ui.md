@@ -703,6 +703,17 @@ an oversized row is aligned to expose the nearest possible full viewport.
 The function changes only the column's offset, not the slot binding or
 application selection. Consume old events and refresh the pool before the
 next poll/render. Use ordinary ancestor reveal separately when needed.
+For changing data models, `graphics_ui_virtual_reconfigure(list,count,row_height)`
+updates the logical dimensions and disables the reusable slots until
+the subsequent layout and refresh. No extra row widgets are allocated.
+Call `graphics_ui_virtual_focus(list,index,bind_row,alignment="nearest")`
+to scroll, update the current bindings and focus a logical row without
+activating it. The result reports whether that row actually has focus;
+disabled or unavailable rows return false. Query
+`graphics_ui_virtual_focused_index(list)` for the zero-based index or -1.
+Consume previous events first. The sample window supports Home, End, Up and
+Down, and normal keyboard activation remains a separate event.
+
 
 The
 `ui_virtual_rows_bench` target compares a 1,000-row retained list with a small

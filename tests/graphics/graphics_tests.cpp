@@ -4149,3 +4149,32 @@ TEST(GraphicsTest, VirtualLogicalScrollBuiltinMatchesInterpreterAndVM) {
     EXPECT_EQ(bad_vm.run(bad_chunk),InterpretResult::RuntimeError);
     EXPECT_NE(bad_vm_out.str().find("Virtual row alignment"),std::string::npos);
 }
+
+TEST(GraphicsTest, StdlibVirtualModelResizeAndLogicalFocusWithoutAllocatingRows) {
+    const std::string source=R"RVN(
+        import "stdlib/graphics";
+        let t=gfx_ui_create(["column",0,0,0,0,2]);
+        let list=graphics_ui_virtual_list(t,0,3,20,8);
+        fn bind(tree,slot,index){gfx_ui_widget(tree,slot,["button",str(index),true,false]);}
+        gfx_ui_layout(t,100,100);graphics_ui_virtual_refresh(list,bind);
+        println(gfx_ui_enabled(t,list.slots[2]),gfx_ui_enabled(t,list.slots[3]));
+        graphics_ui_virtual_reconfigure(list,1000000,20);
+        println(gfx_ui_enabled(t,list.slots[0]),list.count);
+        gfx_ui_layout(t,100,100);
+        println(graphics_ui_virtual_focus(list,500000,bind,"center"),graphics_ui_virtual_focused_index(list));
+        let e=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[10,0,0,""]]});
+        println(len(e.activations),graphics_ui_virtual_activation(list,e.activations[0][0]));
+        fn disabled(tree,slot,index){gfx_ui_widget(tree,slot,["button",str(index),index!=999999,false]);}
+        println(graphics_ui_virtual_focus(list,999999,disabled,"end"));
+        graphics_ui_virtual_reconfigure(list,2,30);gfx_ui_layout(t,100,100);
+        println(graphics_ui_virtual_refresh(list,bind),gfx_ui_enabled(t,list.slots[2]),list.row_height);
+        println(graphics_ui_virtual_focus(list,1,bind),graphics_ui_virtual_focused_index(list));
+        graphics_ui_virtual_reconfigure(list,0,30);gfx_ui_layout(t,100,100);
+        graphics_ui_virtual_refresh(list,bind);
+        println(graphics_ui_virtual_focus(list,0,bind),graphics_ui_virtual_focused_index(list),gfx_ui_stats(t).nodes);
+        gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream out;Interpreter interp(out);interp.interpret(statements);
+    EXPECT_EQ(out.str(),"true false\nfalse 1000000\ntrue 500000\n1 500000\nfalse\ntrue false 30\ntrue 1\nfalse -1 9\n");
+}
