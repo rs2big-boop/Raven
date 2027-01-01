@@ -4036,3 +4036,58 @@ TEST(GraphicsTest, StdlibVirtualListConsumesMappingBeforeRefreshAndRetriesBinder
     std::ostringstream out;Interpreter interp(out);interp.interpret(statements);
     EXPECT_EQ(out.str(),"true false\n0\n0 0\nretry\nfalse\ntrue 19\n1 19\nfalse\ntrue 9\n");
 }
+
+TEST(GraphicsTest, CameraUnprojectionRoundTripsAndDepthSamples) {
+    const auto c=gfx::canvas(100,80);
+    for(double ortho:{0.0,4.0}){
+        gfx::set_camera(c,{{3,2,-7},{0,0,0},{0,1,0},55,.1,100,ortho});
+        for(int i=-10;i<=10;++i)for(int j=-10;j<=10;++j){
+            const gfx::Vec3 world{i*.3,j*.2,1.0+i*.07};
+            auto screen=gfx::project3(c,world);ASSERT_TRUE(screen);
+            auto back=gfx::unproject3(c,*screen);ASSERT_TRUE(back);
+            EXPECT_NEAR(back->x,world.x,1e-10);
+            EXPECT_NEAR(back->y,world.y,1e-10);
+            EXPECT_NEAR(back->z,world.z,1e-10);
+        }
+        EXPECT_FALSE(gfx::unproject3(c,{0,0,.01}));EXPECT_FALSE(gfx::unproject3(c,{0,0,101}));
+        EXPECT_FALSE(gfx::unproject3(c,{1e300,0,5}));
+        EXPECT_THROW(gfx::unproject3(c,{NAN,0,5}),std::runtime_error);
+        gfx::set_camera(c,{{0,0,0},{0,0,1},{0,1,0},60,1,10,ortho});
+        gfx::clear(c,{0,0,0});EXPECT_FALSE(gfx::depth_at(c,50,40));
+        gfx::triangle3(c,{-2,-2,8},{2,-2,8},{0,2,8},{255,0,0});
+        gfx::triangle3(c,{-2,-2,2},{2,-2,2},{0,2,2},{0,255,0});
+        auto z=gfx::depth_at(c,50,40);ASSERT_TRUE(z);EXPECT_NEAR(*z,2,1e-6);
+        auto world=gfx::unproject3(c,{50.5,40.5,*z});ASSERT_TRUE(world);
+        auto screen=gfx::project3(c,*world);ASSERT_TRUE(screen);
+        EXPECT_NEAR(screen->x,50.5,1e-10);EXPECT_NEAR(screen->y,40.5,1e-10);
+        EXPECT_FALSE(gfx::depth_at(c,-1,0));EXPECT_FALSE(gfx::depth_at(c,100,0));
+        gfx::pixel(c,50,40,{0,0,255});EXPECT_EQ(gfx::depth_at(c,50,40),z);
+        gfx::clear(c,{0,0,0});EXPECT_FALSE(gfx::depth_at(c,50,40));
+    }
+    gfx::triangle3(c,{-2,-2,2},{2,-2,2},{0,2,2},{0,255,0});
+    ASSERT_TRUE(gfx::depth_at(c,50,40));gfx::resize_canvas(c,110,90,true);
+    EXPECT_FALSE(gfx::depth_at(c,50,40));gfx::close(c);
+    EXPECT_THROW(gfx::unproject3(c,{0,0,2}),std::runtime_error);
+    EXPECT_THROW(gfx::depth_at(c,0,0),std::runtime_error);
+}
+
+TEST(GraphicsTest, UnprojectAndDepthBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let c=gfx_canvas(100,80);
+        gfx_camera_ortho(c,[0,0,0],[0,0,1],[0,1,0],4,1,10);
+        println(gfx_unproject3(c,gfx_project3(c,[1,1,2])));
+        println(gfx_depth_at(c,50,40));
+        gfx_triangle3(c,[-2,-2,2],[2,-2,2],[0,2,2],0,255,0);
+        println(gfx_depth_at(c,50,40));
+        println(gfx_unproject3(c,[50,40,gfx_depth_at(c,50,40)]));
+        println(gfx_unproject3(c,[50,40,11]),gfx_depth_at(c,-1,0));
+        gfx_close(c);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[1, 1, 2]\nnil\n2\n[0, 0, 2]\nnil nil\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

@@ -1324,6 +1324,14 @@ void Interpreter::register_builtins() {
         auto point=graphics::project3(gfx_handle(a[0]),gfx_vec3(a[1]));
         return point ? gfx_value3(*point) : Value();
     });
+    def("gfx_unproject3", 2, [gfx_handle,gfx_vec3,gfx_value3](Interpreter&, const std::vector<Value>& a) -> Value {
+        auto point=graphics::unproject3(gfx_handle(a[0]),gfx_vec3(a[1]));
+        return point ? gfx_value3(*point) : Value();
+    });
+    def("gfx_depth_at", 3, [gfx_handle,gfx_coord](Interpreter&, const std::vector<Value>& a) -> Value {
+        auto depth=graphics::depth_at(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]));
+        return depth ? Value(*depth) : Value();
+    });
     def("gfx_line3", 6, [gfx_handle,gfx_vec3,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::line3(gfx_handle(a[0]),gfx_vec3(a[1]),gfx_vec3(a[2]),gfx_color(a,3)); return Value();
     });

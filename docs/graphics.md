@@ -107,6 +107,8 @@ raven --vm examples/graphics/cube3d_window.rvn
 | `gfx_camera(handle,eye,target,up,fov_degrees,near,far)` | Set look-at camera, using 3-number arrays |
 | `gfx_camera_ortho(handle,eye,target,up,height,near,far)` | Set parallel look-at projection with vertical world span |
 | `gfx_project3(handle,[x,y,z])` | Screen `[x,y,view_z]`, or nil outside depth planes |
+| `gfx_unproject3(handle,[screen_x,screen_y,view_z])` | Inverse camera transform to world coordinates, or nil outside depth/world limits |
+| `gfx_depth_at(handle,x,y)` | Approximate view-space depth of nearest rasterized 3D/4D surface, or nil for empty/out-of-bounds pixels |
 | `gfx_triangle3(handle,a,b,c,r,g,b)` | Depth-tested solid triangle |
 | `gfx_line3(handle,a,b,r,g,b)` | Clipped, depth-tested line |
 | `gfx_rotate3(point,axis,radians)` | Right-handed rotation about X=0, Y=1, Z=2 |
@@ -544,3 +546,16 @@ polling and native retained-UI polling on a single tree.
 
 Try `raven --vm examples/graphics/ui_responsive_window.rvn`. This is
 logical-pixel software rendering; high-DPI rendering is not yet exposed.
+
+
+### Screen-to-world coordinates
+
+Use `gfx_unproject3` to place a 3D overlay or editor cursor at an explicit
+view-space depth in the current perspective or orthographic camera. Screen
+coordinates are continuous (not clamped to the viewport), and the y axis
+points downward. For triangle samples, `gfx_depth_at` reads the existing
+reciprocal float depth buffer; pass `[x+0.5,y+0.5,depth]` to unproject the
+pixel center. Values are approximate, and line samples need not lie at the
+pixel center. 2D drawing does not erase 3D depth; clearing the canvas,
+changing camera or resizing the canvas resets it. Both queries are read-only
+and do not allocate a depth buffer.

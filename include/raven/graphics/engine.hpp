@@ -188,6 +188,12 @@ void blit(Handle destination, Handle source, int x, int y, std::uint8_t opacity)
 // no value when the point is outside the near/far clipping planes.
 void set_camera(Handle, const Camera&);
 std::optional<Vec3> project3(Handle, Vec3);
+// Inverse of project3 at explicit view-space depth (screen coordinates are
+// continuous, including offscreen values). No value outside clipping/world limits.
+std::optional<Vec3> unproject3(Handle, Vec3 screen);
+// Read the nearest rasterized 3D/4D view depth; no value for a clear or
+// out-of-bounds pixel. 2D overlays do not modify the depth buffer.
+std::optional<double> depth_at(Handle,int x,int y);
 void line3(Handle, Vec3, Vec3, Color);
 void triangle3(Handle, Vec3, Vec3, Vec3, Color);
 // Indexed triangles; all vertices/indices are validated before drawing.

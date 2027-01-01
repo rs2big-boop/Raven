@@ -1,0 +1,22 @@
+// Editor cursor sample: the underlying 3D depth plus inverse camera transform.
+let c=gfx_canvas(480,320);
+gfx_clear(c,15,23,36);
+gfx_camera_ortho(c,[0,0,0],[0,0,1],[0,1,0],8,1,10);
+gfx_triangle3(c,[-4,-2,4],[4,-2,4],[4,2,4],50,100,145);
+gfx_triangle3(c,[-4,-2,4],[4,2,4],[-4,2,4],50,100,145);
+gfx_triangle3(c,[-1.5,-1.5,2],[1.5,-1.5,2],[1.5,1.5,2],48,160,155);
+gfx_triangle3(c,[-1.5,-1.5,2],[1.5,1.5,2],[-1.5,1.5,2],48,160,155);
+fn cursor(frame,x,y){
+    let d=gfx_depth_at(frame,x,y);
+    if d==nil {return nil;}
+    gfx_line(frame,x-12,y,x+12,y,252,223,135);
+    gfx_line(frame,x,y-12,x,y+12,252,223,135);
+    return gfx_unproject3(frame,[x,y,d]);
+}
+let front=cursor(c,240,160);let back=cursor(c,120,160);
+println(front);println(back);println(gfx_depth_at(c,10,60));
+gfx_text(c,16,16,"RAVEN / SCREEN TO WORLD",2,111,210,206);
+gfx_text(c,16,40,"Editor cursor - shared camera depth",1,177,195,218);
+gfx_text(c,16,256,"Front: "+str(front),2,177,195,218);
+gfx_text(c,16,280,"Back:  "+str(back),2,177,195,218);
+println(gfx_save_ppm(c,"raven-screen-to-world.ppm"));gfx_close(c);
