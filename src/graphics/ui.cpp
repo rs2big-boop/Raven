@@ -1,5 +1,6 @@
 #include "raven/graphics/ui.hpp"
 #include "raven/graphics/utf8.hpp"
+#include "raven/graphics/grapheme.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -26,10 +27,14 @@ struct Node {
     int measured_width=0,measured_height=0;
     Rect bounds{};
 };
+bool ascii_only(std::string_view text){
+    return std::all_of(text.begin(),text.end(),[](unsigned char c){return c<128;});
+}
 struct Widget {
     NodeId id;
     WidgetSpec spec;
     std::uint16_t cursor=0;
+    bool ascii=true; // text fields reject controls, so ASCII has one byte per cluster
 };
 struct Tree {
     std::vector<Node> nodes;
@@ -169,9 +174,13 @@ struct Tree {
         if(spec.kind==WidgetKind::TextField&&!detail::single_line_utf8(spec.label))
             throw std::runtime_error("UI text field requires valid single-line UTF-8.");
         const auto end=static_cast<std::uint16_t>(spec.label.size());
+        const bool ascii=spec.kind!=WidgetKind::TextField||ascii_only(spec.label);
         auto it=widget_at(id);
-        if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec),end});redraw=true;}
-        else if(it->spec!=spec){if(it->spec.label!=spec.label||it->spec.kind!=spec.kind)it->cursor=end;it->spec=std::move(spec);redraw=true;}
+        if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec),end,ascii});redraw=true;}
+        else if(it->spec!=spec){
+            if(it->spec.label!=spec.label||it->spec.kind!=spec.kind){it->cursor=end;it->ascii=ascii;}
+            it->spec=std::move(spec);redraw=true;
+        }
         if(focus==id&&!interactive(id)){focus=no_node;redraw=true;}
         if(hover==id&&!interactive(id)){hover=no_node;redraw=true;}
     }
@@ -229,19 +238,27 @@ struct Tree {
         auto& w=*widget_at(focus);
         if(w.spec.kind!=WidgetKind::TextField)return false;
         auto& s=w.spec.label;std::size_t cursor=w.cursor;bool changed=false;
+        auto left=[&]{return w.ascii?(cursor?cursor-1:0):grapheme::previous(s,cursor);};
+        auto right=[&]{return w.ascii?std::min(s.size(),cursor+1):grapheme::next(s,cursor);};
+        auto normalize_after_delete=[&]{
+            if(!w.ascii){w.ascii=ascii_only(s);if(!w.ascii)cursor=grapheme::at_or_after(s,cursor);}
+        };
         for(const auto& e:events){
             auto previous=cursor;
             switch(e.action){
                 case EditAction::Insert:
                     if(!e.text.empty()&&e.text.size()<=256-s.size()){
-                        s.insert(cursor,e.text);cursor+=e.text.size();changed=true;
+                        s.insert(cursor,e.text);cursor+=e.text.size();
+                        w.ascii=w.ascii&&ascii_only(e.text);
+                        if(!w.ascii)cursor=grapheme::at_or_after(s,cursor);
+                        changed=true;
                     }break;
                 case EditAction::Backspace:
-                    if(cursor){cursor=detail::previous_utf8(s,cursor);s.erase(cursor,previous-cursor);changed=true;}break;
+                    if(cursor){cursor=left();s.erase(cursor,previous-cursor);normalize_after_delete();changed=true;}break;
                 case EditAction::Delete:
-                    if(cursor<s.size()){s.erase(cursor,detail::utf8_width(s,cursor));changed=true;}break;
-                case EditAction::Left:cursor=detail::previous_utf8(s,cursor);break;
-                case EditAction::Right:cursor+=detail::utf8_width(s,cursor);break;
+                    if(cursor<s.size()){s.erase(cursor,right()-cursor);normalize_after_delete();changed=true;}break;
+                case EditAction::Left:cursor=left();break;
+                case EditAction::Right:cursor=right();break;
                 case EditAction::Home:cursor=0;break;
                 case EditAction::End:cursor=s.size();break;
             }

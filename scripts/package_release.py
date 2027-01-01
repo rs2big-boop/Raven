@@ -104,6 +104,7 @@ def graphics_smoke(bin_dir, examples, work, env):
         ("ui_controls_preview", "raven-ui-controls.ppm", 640, 360, "true\ntrue\nfalse\n7\ntrue"),
         ("ui_text_preview", "raven-ui-text.ppm", 480, 180, "Raven U!\ntrue\nfalse\ntrue"),
         ("ui_ordered_preview", "raven-ui-ordered.ppm", 480, 240, "First field\nSecond field\n3\ntrue\nfalse\ntrue"),
+        ("ui_grapheme_preview", "raven-ui-grapheme.ppm", 480, 230, "AB\nAB\ntrue\nfalse\ntrue"),
     )
     if env.get("RAVEN_TEST_FONT"):
         cases += (("font_preview", "raven-font-preview.ppm", 560, 340, "true\ntrue\nfalse\ntrue"),)
@@ -205,6 +206,7 @@ def main():
             shutil.copy2(root / name_to_copy, package / name_to_copy)
         licenses = package / "licenses"
         licenses.mkdir()
+        shutil.copy2(root / "licenses" / "UNICODE-LICENSE.txt", licenses / "UNICODE-LICENSE.txt")
         for index, license_file in enumerate(args.crypto_license, 1):
             shutil.copy2(license_file, licenses / f"OpenSSL-{index}-{license_file.name}.txt")
         editor = root / "editors" / "vscode"
@@ -257,6 +259,10 @@ def main():
                  extracted / name / "install.ps1"], cwd=work, env=installer_env)
         else:
             run(["/bin/bash", extracted / name / "install.sh"], cwd=work, env=installer_env)
+        license_dir = install_prefix / "licenses" if os_name == "windows" else install_prefix / "share" / "raven" / "licenses"
+        installed_unicode = license_dir / "UNICODE-LICENSE.txt"
+        if not installed_unicode.is_file() or sha256(installed_unicode) != sha256(root / "licenses" / "UNICODE-LICENSE.txt"):
+            raise RuntimeError("Installed Unicode data license is missing or changed")
         smoke(install_prefix / "bin", work, env, version)
         graphics_smoke(install_prefix / "bin", extracted / name / "examples" / "graphics",
                        temp / "installed graphics", env)

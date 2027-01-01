@@ -119,6 +119,7 @@ add_library(raven_core
     src/graphics/engine.cpp
     src/graphics/font.cpp
     src/graphics/shaping.cpp
+    src/graphics/grapheme.cpp
     src/graphics/ui.cpp
     src/graphics/obj.cpp
     src/physics/collision.cpp
@@ -241,6 +242,8 @@ add_executable(ui_layout_bench EXCLUDE_FROM_ALL tests/benchmark/ui_layout.cpp)
 target_link_libraries(ui_layout_bench PRIVATE raven_core)
 add_executable(ui_widgets_bench EXCLUDE_FROM_ALL tests/benchmark/ui_widgets.cpp)
 target_link_libraries(ui_widgets_bench PRIVATE raven_core)
+add_executable(ui_text_edits_bench EXCLUDE_FROM_ALL tests/benchmark/ui_text_edits.cpp)
+target_link_libraries(ui_text_edits_bench PRIVATE raven_core)
 
 # Tests
 option(RAVEN_BUILD_TESTS "Build Raven test suite" ON)

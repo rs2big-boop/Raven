@@ -115,7 +115,7 @@ work.
 Create a leaf widget with `gfx_ui_widget(tree,node,["text","Initial",true,false])`.
 The value is limited to 256 bytes of valid single-line UTF-8; malformed
 sequences, control characters and line breaks are rejected. The insertion
-caret moves on Unicode codepoint boundaries, not grapheme clusters.
+caret moves on Unicode 17 extended grapheme-cluster boundaries (logical order).
 Read the field with `gfx_ui_value(tree,node)`. Changing its initial value
 through widget configuration resets the caret to the end.
 
@@ -149,8 +149,8 @@ The legacy two-stage dispatch/edit API coalesces mouse/Tab focus and text
 edits per poll; input uses the focus selected by dispatch. For correct
 ordered routing across multiple focus transitions, use the API below. Text fields
 do not emit button activation on click/Enter. Click-to-position, selection,
-clipboard, grapheme segmentation, IME preedit, bidirectional text and font
-shaping remain future work. Non-ASCII codepoints are preserved in values,
+clipboard and IME preedit remain future work. The built-in bitmap font alone
+does not shape complex scripts; optional shaped fonts are described below. Non-ASCII codepoints are preserved in values,
 but the current ASCII bitmap renderer draws fallback glyphs instead.
 See `examples/graphics/ui_text.rvn` and `ui_text_preview.rvn`.
 
@@ -212,10 +212,27 @@ Select a shaped font with `gfx_font_load_shaped` and `gfx_ui_font` after
 checking `gfx_font_shaping_available()`. The same layout is used for
 labels, buttons and text fields. The caret is positioned from the complete
 shaped line and scrolled into view, including pure RTL and mixed-direction
-fields. Text storage and edit operations remain logical UTF-8 codepoints;
-Left/Right navigate logical order, and deleting a combining mark can still
-split a grapheme. A shaping cluster can contain a ligature or combining
-marks; interior caret positions snap to the cluster's leading edge. Full
-grapheme segmentation, visual caret affinity, click-to-position, selection
-and IME preedit remain separate work. Fonts with missing script coverage
+fields. Text storage remains logical UTF-8 and ordinary Left/Right, Backspace
+and Delete operate on default extended grapheme clusters (Unicode 17,
+UAX #29). That preserves combining marks, emoji ZWJ sequences, flags and
+Indic conjuncts. Navigation is logical rather than visual; a shaping cluster
+may contain multiple graphemes, for example a ligature, and an interior
+position snaps to the shaping cluster's leading edge. Visual caret affinity,
+click-to-position, selection and IME preedit remain separate work. Fonts with missing script coverage
 still use their missing glyph.
+
+### Grapheme-safe editing
+
+The default Unicode 17 grapheme rules use a generated compact property table
+(`scripts/generate_grapheme_tables.py`, Unicode License V3), independent of
+font dependencies. ASCII text fields keep a constant-time byte-edit fast
+path; non-ASCII boundary scans are linear, allocation-free and limited by
+the 256-byte field cap. Inserting or deleting text can join neighboring
+clusters; in that case the caret snaps forward to the next valid cluster
+boundary. The 766 official Unicode grapheme conformance cases are included
+in the regression suite. See `examples/graphics/ui_grapheme_preview.rvn`.
+
+The optional `ui_text_edits_bench` target measures paired logical
+Left/Right operations at the end of equal 240-byte ASCII and Hebrew-marked
+fields, separately. It reports median time for 100,000 pairs, excluding
+painting, SDL input and display presentation.

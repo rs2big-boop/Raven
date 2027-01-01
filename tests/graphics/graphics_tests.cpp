@@ -10,6 +10,7 @@
 #include "raven/graphics/engine.hpp"
 #include "raven/graphics/ui.hpp"
 #include "raven/graphics/shaping.hpp"
+#include "raven/graphics/grapheme.hpp"
 #include "raven/graphics/obj.hpp"
 #include "raven/graphics/input_state.hpp"
 #include "raven/graphics/sdl2_events.hpp"
@@ -1254,4 +1255,96 @@ TEST(GraphicsTest, OptionalShapingBuiltinsMatchInterpreterAndVM) {
     std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"true true 0\ntrue\n");
     EXPECT_EQ(bytecode.str(),ast.str());
+}
+
+namespace {
+std::string grapheme_scalar(unsigned cp){
+    if(cp<0x80)return std::string(1,static_cast<char>(cp));
+    if(cp<0x800)return {static_cast<char>(0xc0|(cp>>6)),static_cast<char>(0x80|(cp&63))};
+    if(cp<0x10000)return {static_cast<char>(0xe0|(cp>>12)),static_cast<char>(0x80|((cp>>6)&63)),static_cast<char>(0x80|(cp&63))};
+    return {static_cast<char>(0xf0|(cp>>18)),static_cast<char>(0x80|((cp>>12)&63)),
+            static_cast<char>(0x80|((cp>>6)&63)),static_cast<char>(0x80|(cp&63))};
+}
+}
+
+TEST(GraphicsTest, Unicode17ExtendedGraphemeConformance) {
+    namespace g=gfx::grapheme;
+    std::ifstream file("tests/graphics/data/GraphemeBreakTest-17.0.0.txt");
+    ASSERT_TRUE(file);
+    std::string line,token;unsigned cases=0;
+    while(std::getline(file,line)){
+        std::istringstream input(line.substr(0,line.find('#')));
+        std::string text;std::vector<std::size_t> expected;
+        while(input>>token){
+            if(token=="\xc3\xb7")expected.push_back(text.size());
+            else if(token!="\xc3\x97")text+=grapheme_scalar(static_cast<unsigned>(std::stoul(token,nullptr,16)));
+        }
+        if(expected.empty())continue;
+        SCOPED_TRACE(line);++cases;
+        ASSERT_EQ(g::boundaries(text),expected);
+        for(std::size_t i=0;i<expected.size();++i){
+            const auto byte=expected[i];
+            EXPECT_EQ(g::previous(text,byte),i?expected[i-1]:0);
+            EXPECT_EQ(g::next(text,byte),i+1<expected.size()?expected[i+1]:text.size());
+            EXPECT_EQ(g::at_or_after(text,byte),byte);
+        }
+    }
+    EXPECT_EQ(cases,766u);
+    EXPECT_EQ(g::boundaries(""),(std::vector<std::size_t>{0}));
+    EXPECT_THROW(g::boundaries("\xed\xa0\x80"),std::runtime_error);
+    EXPECT_THROW(g::boundaries("\xc0\x80"),std::runtime_error);
+}
+
+TEST(GraphicsTest, TextFieldEditsExtendedGraphemeClusters) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::EditAction;
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    auto field=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,field,{K::TextField,"",true,false});ui::layout(t,120,30);ui::dispatch(t,{},1,false);
+    const std::array<std::string,5> clusters={
+        grapheme_scalar(0x05e9)+grapheme_scalar(0x05b8)+grapheme_scalar(0x05c1), // Hebrew marks
+        "e"+grapheme_scalar(0x301), // accent
+        grapheme_scalar(0x1f469)+grapheme_scalar(0x200d)+grapheme_scalar(0x1f467), // emoji family
+        grapheme_scalar(0x1f1ee)+grapheme_scalar(0x1f1f1), // flag
+        grapheme_scalar(0x915)+grapheme_scalar(0x94d)+grapheme_scalar(0x937) // Indic conjunct
+    };
+    for(const auto& cluster:clusters){
+        ui::widget(t,field,{K::TextField,"A"+cluster+"B",true,false});
+        EXPECT_TRUE(ui::edit(t,std::array{gfx::TextEdit{A::Left,""},gfx::TextEdit{A::Backspace,""}}));
+        EXPECT_EQ(ui::value(t,field),"AB");
+        ui::widget(t,field,{K::TextField,"A"+cluster+"B",true,false});
+        EXPECT_TRUE(ui::edit(t,std::array{gfx::TextEdit{A::Home,""},gfx::TextEdit{A::Right,""},gfx::TextEdit{A::Delete,""}}));
+        EXPECT_EQ(ui::value(t,field),"AB");
+    }
+    // Insertion can merge graphemes across the previous caret. The new
+    // caret snaps forward to the end of the merged cluster.
+    const auto woman=grapheme_scalar(0x1f469),girl=grapheme_scalar(0x1f467);
+    ui::widget(t,field,{K::TextField,woman+girl,true,false});
+    ui::edit(t,std::array{gfx::TextEdit{A::Home,""},gfx::TextEdit{A::Right,""},
+                          gfx::TextEdit{A::Insert,grapheme_scalar(0x200d)},gfx::TextEdit{A::Backspace,""}});
+    EXPECT_EQ(ui::value(t,field),"");
+    ui::widget(t,field,{K::TextField,"a",true,false});
+    ui::edit(t,std::array{gfx::TextEdit{A::Insert,grapheme_scalar(0x301)},gfx::TextEdit{A::Backspace,""}});
+    EXPECT_EQ(ui::value(t,field),"");
+    // Restore the ASCII fast path after removing the final non-ASCII cluster.
+    ui::edit(t,std::array{gfx::TextEdit{A::Insert,"ASCII"},gfx::TextEdit{A::Backspace,""}});
+    EXPECT_EQ(ui::value(t,field),"ASCI");
+    ui::close(t);
+}
+
+TEST(GraphicsTest, GraphemeEditingBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let t=gfx_ui_create(["row",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,a,["text","A)" "\xd7\xa9\xd6\xb8" R"(B",true,false]);
+        gfx_ui_layout(t,80,30);
+        gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""],[3,0,0,""],[1,0,0,""]]});
+        println(gfx_ui_value(t,a));
+        gfx_ui_close(t);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"AB\n");EXPECT_EQ(bytecode.str(),ast.str());
 }

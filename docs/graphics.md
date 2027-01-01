@@ -394,7 +394,7 @@ Caret offsets are logical UTF-8 byte positions. Within a shaping cluster
 (interior of a ligature or combining-mark cluster), the caret snaps to
 its leading visual edge; at ambiguous run boundaries the next logical
 cluster's leading edge is selected. This is not yet full visual-arrow
-navigation, grapheme-aware editing, font fallback, multiline bidi,
-selection, clipboard or IME preedit. The basic and shaped handles can
+navigation, ligature-internal caret affinity, font fallback, multiline bidi,
+selection, clipboard or IME preedit. Retained text fields separately implement logical Unicode 17 extended-grapheme editing. The basic and shaped handles can
 coexist. See `examples/graphics/bidi_preview.rvn` and `bidi_window.rvn`;
 set `RAVEN_TEST_FONT` to a font that includes the scripts being displayed.

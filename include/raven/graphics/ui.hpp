@@ -61,7 +61,7 @@ void widget(TreeHandle,NodeId,WidgetSpec);
 bool checked(TreeHandle,NodeId);
 std::string value(TreeHandle,NodeId);
 // Applies an ordered batch to the currently focused enabled text field.
-// Text and caret are limited to UTF-8 codepoint boundaries, not graphemes.
+// Text and logical caret follow Unicode 17 default extended grapheme boundaries.
 bool edit(TreeHandle,std::span<const TextEdit>);
 void theme(TreeHandle,Theme);
 void set_font(TreeHandle,font::Handle); // 0 restores the bitmap font
