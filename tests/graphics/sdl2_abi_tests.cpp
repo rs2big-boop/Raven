@@ -951,3 +951,83 @@ TEST(GraphicsSDL2ABI, SpriteBatchUsesExactPartialPresentationWithoutNoopDamage) 
     gfx::blit_sprites(w,src,std::array{gfx::Sprite{0,0,2,2,0,0,4,4,0}});gfx::present(w);
     EXPECT_EQ(gfx::canvas_revision(w),revision);EXPECT_EQ(gfx::present_stats(w).skipped_uploads,after.skipped_uploads+1);
 }
+
+TEST(GraphicsSDL2ABI, VirtualGamepadsPreserveWindowEventsAndStableHotplugIdentity) {
+#if SDL_VERSION_ATLEAST(2,0,14)
+    SDL_SetMainReady();
+    ASSERT_EQ(SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER),0);
+    struct SubsystemGuard{~SubsystemGuard(){SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);}} subsystem;
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
+    ASSERT_TRUE(gfx::gamepads_available());
+    ASSERT_TRUE(gfx::gamepads_open());
+    struct PadGuard{~PadGuard(){gfx::gamepads_close();}} padguard;
+    EXPECT_FALSE(gfx::gamepads_open());
+    if(gfx::gamepads_poll().count)GTEST_SKIP()<<"Virtual-only test requires no attached physical controllers.";
+    const auto window=gfx::open_window("SDL gamepad ABI test",32,24);
+    struct WindowGuard{gfx::Handle h;~WindowGuard(){gfx::close(h);}} windowguard{window};
+    struct Virtuals {
+        std::vector<std::pair<SDL_JoystickID,SDL_Joystick*>> devices;
+        SDL_JoystickID add(){
+            int index=SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,SDL_CONTROLLER_AXIS_MAX,SDL_CONTROLLER_BUTTON_MAX,1);
+            if(index<0)throw std::runtime_error(SDL_GetError());
+            auto* joy=SDL_JoystickOpen(index);
+            if(!joy){SDL_JoystickDetachVirtual(index);throw std::runtime_error(SDL_GetError());}
+            const auto id=SDL_JoystickInstanceID(joy);devices.emplace_back(id,joy);return id;
+        }
+        void remove(SDL_JoystickID id){
+            for(auto it=devices.begin();it!=devices.end();++it)if(it->first==id){
+                SDL_JoystickClose(it->second);devices.erase(it);
+                for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_JoystickGetDeviceInstanceID(i)==id){SDL_JoystickDetachVirtual(i);break;}
+                return;
+            }
+        }
+        ~Virtuals(){while(!devices.empty())remove(devices.back().first);}
+    } virtuals;
+    const auto first=virtuals.add();
+    const auto get=[&](const gfx::GamepadSnapshot& snapshot,SDL_JoystickID id){
+        const auto it=std::find_if(snapshot.pads.begin(),snapshot.pads.begin()+snapshot.count,[&](const auto& pad){return pad.id==id;});
+        if(it==snapshot.pads.begin()+snapshot.count)throw std::runtime_error("Missing virtual controller.");
+        return *it;
+    };
+    auto a=get(gfx::gamepads_poll(),first);
+    EXPECT_EQ(a.buttons,0u);EXPECT_EQ(a.pressed,0u);
+    auto* joy=virtuals.devices.front().second;
+    ASSERT_EQ(SDL_JoystickSetVirtualAxis(joy,SDL_CONTROLLER_AXIS_LEFTX,-12345),0);
+    ASSERT_EQ(SDL_JoystickSetVirtualAxis(joy,SDL_CONTROLLER_AXIS_LEFTY,23456),0);
+    ASSERT_EQ(SDL_JoystickSetVirtualButton(joy,SDL_CONTROLLER_BUTTON_A,1),0);
+    ASSERT_EQ(SDL_JoystickSetVirtualButton(joy,SDL_CONTROLLER_BUTTON_DPAD_RIGHT,1),0);
+    SDL_Event key{};key.type=SDL_KEYDOWN;key.key.type=SDL_KEYDOWN;key.key.state=SDL_PRESSED;key.key.keysym.scancode=SDL_SCANCODE_SPACE;
+    ASSERT_EQ(SDL_PushEvent(&key),1);
+    auto b=get(gfx::gamepads_poll(),first);
+    constexpr std::uint32_t mask=(1u<<SDL_CONTROLLER_BUTTON_A)|(1u<<SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+    EXPECT_EQ(b.axes[0],-12345);EXPECT_EQ(b.axes[1],23456);
+    EXPECT_EQ(b.buttons,mask);EXPECT_EQ(b.pressed,mask);EXPECT_EQ(b.released,0u);
+    EXPECT_EQ(get(gfx::gamepads_poll(),first).pressed,0u);
+    gfx::poll(window);EXPECT_TRUE(gfx::key_pressed(window,"Space"));
+    ASSERT_EQ(SDL_JoystickSetVirtualButton(joy,SDL_CONTROLLER_BUTTON_A,0),0);
+    const auto c=get(gfx::gamepads_poll(),first);
+    EXPECT_EQ(c.released,1u<<SDL_CONTROLLER_BUTTON_A);EXPECT_EQ(c.pressed,0u);
+    EXPECT_EQ(get(gfx::gamepads_poll(),first).released,0u);
+    const auto src="let found=false;for p in gfx_gamepads_poll().pads{if p[0]=="+std::to_string(first)+
+        "{println(p[1][0],p[1][1],p[2],p[3],p[4]);found=true;}}println(found);";
+    raven::Lexer lex(src);raven::Parser parser(lex.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;{raven::Interpreter interpreter(ast);interpreter.interpret(statements);}
+    raven::Chunk chunk;raven::Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements))<<compiler.error_message();
+    std::ostringstream bytecode;raven::VM vm(bytecode);ASSERT_EQ(vm.run(chunk),raven::InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"-12345 23456 16384 0 0\ntrue\n");EXPECT_EQ(bytecode.str(),ast.str());
+    std::array<SDL_JoystickID,4> more{};for(auto& id:more)id=virtuals.add();
+    auto full=gfx::gamepads_poll();EXPECT_EQ(full.count,gfx::max_gamepads);EXPECT_TRUE(full.overflow);
+    EXPECT_TRUE(std::is_sorted(full.pads.begin(),full.pads.begin()+full.count,[](const auto& x,const auto& y){return x.id<y.id;}));
+    virtuals.remove(first);
+    auto replaced=gfx::gamepads_poll();EXPECT_EQ(replaced.count,gfx::max_gamepads);
+    EXPECT_TRUE(std::none_of(replaced.pads.begin(),replaced.pads.begin()+replaced.count,[&](const auto& p){return p.id==first;}));
+    for(auto id:more)EXPECT_EQ(get(replaced,id).id,id);
+    bool rejected=false;std::thread worker([&]{try{gfx::gamepads_poll();}catch(const std::runtime_error&){rejected=true;}});
+    worker.join();EXPECT_TRUE(rejected);
+    EXPECT_TRUE(gfx::gamepads_close());EXPECT_FALSE(gfx::gamepads_close());EXPECT_TRUE(SDL_WasInit(SDL_INIT_GAMECONTROLLER));
+    EXPECT_THROW(gfx::gamepads_poll(),std::runtime_error);
+    gfx::poll(window); // The independent video subsystem remains usable.
+#else
+    GTEST_SKIP()<<"SDL virtual controllers require development headers >= 2.0.14.";
+#endif
+}

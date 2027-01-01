@@ -1082,6 +1082,31 @@ void Interpreter::register_builtins() {
     def("gfx_ui_render",3,[ui_handle,gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::render(ui_handle(a[0]),gfx_handle(a[1]),ui_bool(a[2])));
     });
+    def("gfx_gamepads_available",0,[gfx_require_window_permission](Interpreter& interp,const std::vector<Value>&)->Value{
+        gfx_require_window_permission(interp,"gfx_gamepads_available");return Value(graphics::gamepads_available());
+    });
+    def("gfx_gamepads_open",0,[gfx_require_window_permission](Interpreter& interp,const std::vector<Value>&)->Value{
+        gfx_require_window_permission(interp,"gfx_gamepads_open");return Value(graphics::gamepads_open());
+    });
+    def("gfx_gamepads_close",0,[gfx_require_window_permission](Interpreter& interp,const std::vector<Value>&)->Value{
+        gfx_require_window_permission(interp,"gfx_gamepads_close");return Value(graphics::gamepads_close());
+    });
+    def("gfx_gamepads_poll",0,[gfx_require_window_permission](Interpreter& interp,const std::vector<Value>&)->Value{
+        gfx_require_window_permission(interp,"gfx_gamepads_poll");
+        const auto input=graphics::gamepads_poll();
+        auto list=std::make_shared<std::vector<Value>>();list->reserve(input.count);
+        for(std::size_t i=0;i<input.count;++i){
+            const auto& pad=input.pads[i];
+            auto axes=std::make_shared<std::vector<Value>>();axes->reserve(pad.axes.size());
+            for(const auto axis:pad.axes)axes->emplace_back(static_cast<int>(axis));
+            auto row=std::make_shared<std::vector<Value>>();
+            row->reserve(5);row->emplace_back(static_cast<double>(pad.id));row->emplace_back(axes);
+            row->emplace_back(static_cast<double>(pad.buttons));row->emplace_back(static_cast<double>(pad.pressed));
+            row->emplace_back(static_cast<double>(pad.released));list->emplace_back(row);
+        }
+        auto result=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*result)["pads"]=Value(list);(*result)["overflow"]=Value(input.overflow);return Value(result);
+    });
     def("gfx_available", 0, [gfx_require_window_permission](Interpreter& interp, const std::vector<Value>&) -> Value {
         gfx_require_window_permission(interp,"gfx_available");
         return Value(graphics::window_available());

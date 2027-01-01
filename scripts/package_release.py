@@ -124,13 +124,14 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
     source = work / "graphics module.rvn"
     source.write_text('import "stdlib/graphics";\n'
                       'println(gfx_available());\n'
+                      'println(gfx_gamepads_available());\n'
                       'println(gfx_font_available());\n'
                       'println(gfx_font_shaping_available());\n'
                       'let f=graphics_canvas(1,1);\n'
                       'graphics_clear(f,[1,2,3]);\n'
                       'println(gfx_get_pixel(f,0,0));\n'
                       'graphics_close(f);\n', encoding="utf-8")
-    run([raven, "run", source], cwd=work, env=no_font, expected="false\nfalse\nfalse\n[1, 2, 3]")
+    run([raven, "run", source], cwd=work, env=no_font, expected="false\nfalse\nfalse\nfalse\n[1, 2, 3]")
     # Copy the archive's own source and external OBJ assets into a clean project.
     project = work / "graphics examples"
     shutil.copytree(examples, project / "examples" / "graphics")

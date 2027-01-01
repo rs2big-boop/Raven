@@ -86,6 +86,23 @@ struct Camera {
 // The software canvas is always available. Window presentation dynamically
 // loads SDL2, so headless programs have no graphics-library dependency.
 bool window_available();
+// Explicit, optional game-controller polling. No SDL dependency for
+// headless drawing, no device enumeration until opened on the main thread.
+inline constexpr std::size_t max_gamepads=4,gamepad_axes=6,gamepad_buttons=15;
+struct GamepadState {
+    std::int32_t id=-1;
+    std::array<std::int16_t,gamepad_axes> axes{};
+    std::uint32_t buttons=0,pressed=0,released=0;
+};
+struct GamepadSnapshot {
+    std::array<GamepadState,max_gamepads> pads{};
+    std::size_t count=0;
+    bool overflow=false; // extra devices or leftover controller events
+};
+bool gamepads_available();
+bool gamepads_open();
+bool gamepads_close();
+GamepadSnapshot gamepads_poll();
 Handle canvas(int width, int height);
 struct CanvasSize {int width,height;};
 CanvasSize canvas_size(Handle);

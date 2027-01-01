@@ -34,9 +34,12 @@ namespace {
 struct SDL_Window;
 struct SDL_Renderer;
 struct SDL_Texture;
+struct SDL_GameController;
+struct SDL_Joystick;
 using Uint32 = std::uint32_t;
 using Uint8 = std::uint8_t;
 constexpr Uint32 SDL_INIT_VIDEO = 0x20;
+constexpr Uint32 SDL_INIT_GAMECONTROLLER=0x2000;
 constexpr Uint32 SDL_WINDOW_SHOWN = 0x4, SDL_WINDOW_RESIZABLE=0x20;
 constexpr int SDL_WINDOWPOS_CENTERED = 0x2fff0000;
 constexpr Uint32 SDL_RENDERER_SOFTWARE = 0x1;
@@ -97,6 +100,21 @@ public:
     Uint32 (*mouse)(int*, int*) = nullptr;
     void (*get_version)(detail::Sdl2Version*) = nullptr;
     detail::Sdl2Version version{};
+    int (*num_joysticks)()=nullptr;
+    int (*is_controller)(int)=nullptr;
+    std::int32_t (*device_instance)(int)=nullptr;
+    SDL_GameController* (*open_controller)(int)=nullptr;
+    void (*close_controller)(SDL_GameController*)=nullptr;
+    int (*controller_attached)(SDL_GameController*)=nullptr;
+    SDL_Joystick* (*controller_joystick)(SDL_GameController*)=nullptr;
+    std::int32_t (*joystick_instance)(SDL_Joystick*)=nullptr;
+    std::int16_t (*controller_axis)(SDL_GameController*,int)=nullptr;
+    Uint8 (*controller_button)(SDL_GameController*,int)=nullptr;
+    void (*controller_update)()=nullptr;
+    bool controllers_available()const{
+        return num_joysticks&&is_controller&&device_instance&&open_controller&&close_controller&&
+            controller_attached&&controller_joystick&&joystick_instance&&controller_axis&&controller_button&&controller_update;
+    }
 
     ~Sdl() { unload(); }
     bool load() {
@@ -141,6 +159,17 @@ public:
             bind(get_clipboard_text,"SDL_GetClipboardText");
             bind(set_clipboard_text,"SDL_SetClipboardText");
             if(bind(get_version,"SDL_GetVersion"))get_version(&version);
+            bind(num_joysticks,"SDL_NumJoysticks");
+            bind(is_controller,"SDL_IsGameController");
+            bind(device_instance,"SDL_JoystickGetDeviceInstanceID");
+            bind(open_controller,"SDL_GameControllerOpen");
+            bind(close_controller,"SDL_GameControllerClose");
+            bind(controller_attached,"SDL_GameControllerGetAttached");
+            bind(controller_joystick,"SDL_GameControllerGetJoystick");
+            bind(joystick_instance,"SDL_JoystickInstanceID");
+            bind(controller_axis,"SDL_GameControllerGetAxis");
+            bind(controller_button,"SDL_GameControllerGetButton");
+            bind(controller_update,"SDL_GameControllerUpdate");
         }
         return ok;
     }
@@ -369,9 +398,69 @@ public:
     // Once a second window is opened, retain routing until SDL video shuts
     // down so events already queued for the surviving window are not lost.
     bool multiwindow=false,text_active=false;
+    struct PadSlot{SDL_GameController* controller=nullptr;std::int32_t id=-1;std::uint32_t previous=0;};
+    std::array<PadSlot,max_gamepads> pads{};
+    bool gamepads_active=false;
 
     ~Engine() {
+        close_gamepads();
         for (auto& [_, c] : canvases) destroy(c);
+    }
+    void close_gamepads(){
+        if(!gamepads_active)return;
+        for(auto& pad:pads)if(pad.controller){sdl.close_controller(pad.controller);pad={};}
+        sdl.quit(SDL_INIT_GAMECONTROLLER);gamepads_active=false;
+    }
+    static void require_gamepad_owner(){
+        if(std::this_thread::get_id()!=main_thread)throw std::runtime_error("Gamepad operations must run on Raven's main thread.");
+    }
+    GamepadSnapshot poll_gamepads(){
+        GamepadSnapshot result;
+        sdl.controller_update();
+        for(auto& pad:pads)if(pad.controller&&!sdl.controller_attached(pad.controller)){
+            sdl.close_controller(pad.controller);pad={};
+        }
+        const int devices=sdl.num_joysticks();
+        if(devices<0)throw sdl.failure("SDL2 controller enumeration failed");
+        constexpr int max_devices=128;
+        result.overflow=devices>max_devices;
+        for(int i=0;i<std::min(devices,max_devices);++i){
+            if(!sdl.is_controller(i))continue;
+            const auto id=sdl.device_instance(i);
+            if(id<0)continue;
+            if(std::any_of(pads.begin(),pads.end(),[&](const auto& pad){return pad.controller&&pad.id==id;}))continue;
+            auto free=std::find_if(pads.begin(),pads.end(),[](const auto& pad){return !pad.controller;});
+            if(free==pads.end()){result.overflow=true;continue;}
+            auto* controller=sdl.open_controller(i);if(!controller)continue;
+            auto* joystick=sdl.controller_joystick(controller);
+            if(!joystick||sdl.joystick_instance(joystick)!=id||!sdl.controller_attached(controller)){
+                sdl.close_controller(controller);continue;
+            }
+            *free={controller,id,0};
+        }
+        for(auto& pad:pads)if(pad.controller){
+            auto& out=result.pads[result.count++];out.id=pad.id;
+            for(std::size_t i=0;i<gamepad_axes;++i)out.axes[i]=sdl.controller_axis(pad.controller,static_cast<int>(i));
+            for(std::size_t i=0;i<gamepad_buttons;++i)if(sdl.controller_button(pad.controller,static_cast<int>(i)))
+                out.buttons|=std::uint32_t{1}<<i;
+            out.pressed=out.buttons&~pad.previous;out.released=pad.previous&~out.buttons;pad.previous=out.buttons;
+        }
+        for(std::size_t i=1;i<result.count;++i)
+            for(std::size_t j=i;j>0&&result.pads[j-1].id>result.pads[j].id;--j)
+                std::swap(result.pads[j-1],result.pads[j]);
+        // Snapshot polling does not consume window or text input. Discard
+        // only the joystick/controller event range, without changing SDL's
+        // process-wide event-state options (which may flush unrelated events).
+        std::array<detail::Sdl2Event,64> events{};
+        constexpr Uint32 first=0x600,last=0x6ff;
+        for(int batch=0;batch<16;++batch){
+            const auto n=sdl.peep_events(events.data(),static_cast<int>(events.size()),detail::sdl_getevent,first,last);
+            if(n<0)throw sdl.failure("SDL2 controller event retrieval failed");
+            if(n<static_cast<int>(events.size()))break;
+            // The final full batch may have an unconsumed suffix.
+            if(batch==15)result.overflow=true;
+        }
+        return result;
     }
 
     static std::size_t pixel_count(int w,int h){
@@ -722,6 +811,27 @@ bool clip(double& x0, double& y0, double& x1, double& y1, int w, int h) {
 } // namespace
 
 bool window_available() { auto& e=engine(); std::lock_guard lock(e.mutex); return e.sdl.load(); }
+bool gamepads_available(){
+    auto& e=engine();std::lock_guard lock(e.mutex);return e.sdl.load()&&e.sdl.controllers_available();
+}
+bool gamepads_open(){
+    auto& e=engine();std::lock_guard lock(e.mutex);Engine::require_gamepad_owner();
+    if(e.gamepads_active)return false;
+    if(!e.sdl.load()||!e.sdl.controllers_available())throw std::runtime_error("SDL2 game controller API unavailable.");
+    e.sdl.set_main_ready();
+    if(e.sdl.init(SDL_INIT_GAMECONTROLLER)!=0)throw e.sdl.failure("SDL2 game controller initialization failed");
+    e.gamepads_active=true;return true;
+}
+bool gamepads_close(){
+    auto& e=engine();std::lock_guard lock(e.mutex);Engine::require_gamepad_owner();
+    if(!e.gamepads_active)return false;
+    e.close_gamepads();return true;
+}
+GamepadSnapshot gamepads_poll(){
+    auto& e=engine();std::lock_guard lock(e.mutex);Engine::require_gamepad_owner();
+    if(!e.gamepads_active)throw std::runtime_error("Open game controllers before polling.");
+    return e.poll_gamepads();
+}
 Handle canvas(int w,int h) { auto& e=engine(); std::lock_guard lock(e.mutex); return e.create(w,h); }
 CanvasSize canvas_size(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);

@@ -114,6 +114,10 @@ TEST(GraphicsTest, SandboxRejectsDynamicWindowLoadingButAllowsHeadlessDrawing) {
     // Both availability probing and window creation may load native code.
     // Deny them before consulting SDL or any environment-provided library.
     EXPECT_THROW(call("gfx_available",{}),RuntimeError);
+    EXPECT_THROW(call("gfx_gamepads_available",{}),RuntimeError);
+    EXPECT_THROW(call("gfx_gamepads_open",{}),RuntimeError);
+    EXPECT_THROW(call("gfx_gamepads_poll",{}),RuntimeError);
+    EXPECT_THROW(call("gfx_gamepads_close",{}),RuntimeError);
     EXPECT_THROW(call("gfx_open",{Value("sandbox"),Value(8.0),Value(8.0)}),RuntimeError);
     EXPECT_THROW(call("gfx_open_resizable",{Value("sandbox"),Value(8.0),Value(8.0)}),RuntimeError);
     EXPECT_THROW(call("gfx_window_set_size",{Value(1.0),Value(8.0),Value(8.0)}),RuntimeError);

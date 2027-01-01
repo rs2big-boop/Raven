@@ -1,0 +1,31 @@
+// Move the square with a standard controller's left stick.
+// Press A / cross to toggle its color; Escape closes the game window.
+if gfx_available() && gfx_gamepads_available() {
+    let window=gfx_open("Raven controller demo",640,360);
+    gfx_gamepads_open();
+    let x=320.0;
+    let y=180.0;
+    let alternate=false;
+    let quit=false;
+    while !quit {
+        let input=gfx_poll(window);
+        if input.quit || gfx_key(window,"Escape") {quit=true;}
+        let controller=gfx_gamepads_poll();
+        if len(controller.pads)>0 {
+            let pad=controller.pads[0];
+            let vx=pad[1][0];
+            let vy=pad[1][1];
+            if abs(vx)>2500 {x=clamp(x+vx/32768*7,12,628);}
+            if abs(vy)>2500 {y=clamp(y+vy/32768*7,12,348);}
+            if pad[3]%2==1 {alternate=!alternate;}
+        }
+        gfx_clear(window,16,24,42);
+        gfx_text(window,18,18,"Left stick to move | A to change color",2,220,234,249);
+        if alternate {gfx_rect(window,round(x)-10,round(y)-10,20,20,250,187,91);}
+        else {gfx_rect(window,round(x)-10,round(y)-10,20,20,84,205,180);}
+        gfx_present(window);
+        sleep(16);
+    }
+    gfx_gamepads_close();
+    gfx_close(window);
+} else {println("SDL2 graphics/controller API unavailable");}

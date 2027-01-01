@@ -627,3 +627,30 @@ pixel center. Values are approximate, and line samples need not lie at the
 pixel center. 2D drawing does not erase 3D depth; clearing the canvas,
 changing camera or resizing the canvas resets it. Both queries are read-only
 and do not allocate a depth buffer.
+
+### Game controllers
+
+Controller input is optional and independent of the window subsystem. Open it
+explicitly on Raven's main thread, poll it in the game loop, then close it:
+`gfx_gamepads_available()` probes the SDL2 APIs (not attached hardware),
+`gfx_gamepads_open()` and `gfx_gamepads_close()` return whether the lifecycle
+changed. A poll before open is an error. Native controller operations follow
+the existing FFI sandbox policy.
+
+`gfx_gamepads_poll()` returns a map with `pads` and `overflow`. Each pad is
+`[id, axes, buttons, pressed, released]` with a stable SDL instance ID
+until disconnect. Rows are sorted by ID. The six axes are left X/Y, right X/Y,
+left/right trigger; thumbsticks are signed -32768..32767 and triggers are
+0..32767. The 15 button bits, numbered from zero, are A, B, X, Y, Back, Guide,
+Start, left/right stick, left/right shoulder, D-pad up/down/left/right.
+`pressed` and `released` describe edges between snapshots (a complete
+press/release between polls is not captured). A new pad reports its held
+buttons as pressed; a disconnected pad is absent. Apply a dead zone when
+using stick values.
+
+The C++ snapshot uses fixed storage for four controllers and enumerates at
+most 128 SDL devices per poll. Overflow means extra mapped controllers or
+the bounded controller-only event drain may have a suffix. The poll never
+drains keyboard, mouse or window events. Devices without a game-controller
+mapping are not opened. See `examples/graphics/gamepad_demo.rvn` for a
+simple controller-driven game loop.
