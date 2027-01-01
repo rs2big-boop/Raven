@@ -186,6 +186,29 @@ fourth coordinate. For an editor working on a known 4D slice, supply its w to
 batch form preserves original order and absent points, does not mutate input,
 and validates all vertices before projecting.
 
+### Genuine three-dimensional cross-sections of a tesseract
+
+`gfx_tesseract_slice4(half_extents,angles,translation,w)` intersects the
+rotated and translated solid four-dimensional box with a constant world-w
+hyperplane. It returns a map with `vertices` (xyz), `faces` (colored indexed
+triangles in the format accepted by `gfx_mesh3` and `gfx_mesh3_create`), and
+`facets` (one original cubic-facet ID per triangle; negative/positive
+X,Y,Z,W are IDs 0..7). This operation is a section, not a perspective
+projection or general 4D volume renderer. Each extent is positive
+(1e-6..1e9); largest-to-smallest ratio at most 1e6; angles are in the same
+six-plane order as `gfx_transform4`. Boundary sections with real 3D volume
+are included; disjoint or lower-dimensional tangent sections produce empty
+arrays. Near-degenerate intersections within floating-point tolerance may
+also be empty. Coordinates must remain within the usual world bounds.
+
+```raven
+let section=gfx_tesseract_slice4([1,1,1,1],[0,0,0.65,0,0.4,0],[0,0,0,0],0);
+gfx_mesh3(canvas,section.vertices,section.faces);
+```
+
+Run `raven --vm examples/graphics/tesseract_section_preview.rvn` for three
+parallel sections of a rotated 4D box rendered on a 3D camera.
+
 ## Image assets, sprites and lit textures
 
 `gfx_load_ppm(path)` loads an 8-bit binary P6 RGB image (maxval 255) into

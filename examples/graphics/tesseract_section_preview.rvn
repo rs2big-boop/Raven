@@ -1,0 +1,17 @@
+// Three parallel w-plane sections of a rotated tesseract.
+// Unlike the perspective projection, each picture is a true 3D polyhedron.
+let frame=gfx_canvas(660,300);gfx_clear(frame,14,21,34);
+gfx_text(frame,20,16,"RAVEN / TRUE 4D SECTIONS",2,83,200,212);
+gfx_text(frame,20,37,"Rotated tesseract intersected with w = constant",1,202,218,236);
+let extents=[1,1,1,1];let angles=[0.21,0.36,0.65,0.1,-0.38,0.35];let origin=[0,0,0,0];
+let w_values=[-1,0,1];let i=0;
+while i<3 {
+    let w=w_values[i];let mesh=gfx_tesseract_slice4(extents,angles,origin,w);
+    let c=gfx_canvas(200,205);gfx_clear(c,24,38,58);
+    gfx_camera_ortho(c,[3.5,2.2,-6],[0,0,0],[0,1,0],4.1,0.1,100);
+    gfx_mesh3(c,mesh.vertices,mesh.faces);
+    let x=20+210*i;gfx_blit(frame,c,x,62,255);
+    gfx_text(frame,x+8,273,"w = "+str(w)+" | "+str(len(mesh.vertices))+" vertices",1,210,228,244);
+    println(w,len(mesh.vertices),len(mesh.faces));gfx_close(c);i+=1;
+}
+println(gfx_save_ppm(frame,"raven-tesseract-section.ppm"));gfx_close(frame);

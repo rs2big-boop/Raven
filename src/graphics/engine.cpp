@@ -955,8 +955,29 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
             if(event.scancode()==43)append_ui((event.key_mod()&3u)?UiAction::TabBackward:UiAction::TabForward);
             else if(event.scancode()==40||event.scancode()==44||event.scancode()==88)append_ui(UiAction::Activate);
         }
-        if(!c.text_enabled)return;
         const auto mods=event.key_mod();const bool shift=(mods&3u)!=0;
+        // Slider navigation is not text input. Up/Down and PageUp/PageDown
+        // are always range-only; when IME is disabled, route the remaining
+        // navigation keys without allowing edits to text fields.
+        if(c.ordered_ui){
+            switch(event.scancode()){
+                case 81:append_ui(shift?UiAction::RangePageDecrease:UiAction::RangeDecrease);return;
+                case 82:append_ui(shift?UiAction::RangePageIncrease:UiAction::RangeIncrease);return;
+                case 78:append_ui(UiAction::RangePageDecrease);return;
+                case 75:append_ui(UiAction::RangePageIncrease);return;
+                default:break;
+            }
+            if(!c.text_enabled){
+                switch(event.scancode()){
+                    case 80:append_ui(shift?UiAction::RangePageDecrease:UiAction::RangeDecrease);return;
+                    case 79:append_ui(shift?UiAction::RangePageIncrease:UiAction::RangeIncrease);return;
+                    case 74:append_ui(UiAction::RangeMinimum);return;
+                    case 77:append_ui(UiAction::RangeMaximum);return;
+                    default:break;
+                }
+            }
+        }
+        if(!c.text_enabled)return;
         if(ui_only&&c.clipboard_events&&(mods&0x0cc0u)&&!(mods&0x0300u)&&
            (event.scancode()==6||event.scancode()==27||event.scancode()==25)){
             if(!event.key_repeat())append_ui(event.scancode()==6?UiAction::Copy:
@@ -1829,6 +1850,128 @@ std::vector<std::optional<Vec3>> project4_batch(std::span<const Vec4> points,dou
     for(auto point:points){
         if(point.w>clip)result.emplace_back(std::nullopt);
         else result.emplace_back(project4_unchecked(point,distance));
+    }
+    return result;
+}
+// Slice the affine 4D box in model-relative normalized coordinates. Each
+// crossing vertex remembers its incident cubic facets; each facet yields
+// one convex polygon in the three-dimensional section.
+TesseractSlice tesseract_slice4(Vec4 extents,const std::array<double,6>& radians,Vec4 translation,double w){
+    const auto rotations=model4_rotations(extents,radians,translation);
+    if(!valid_component(w))throw std::runtime_error("Slice w must be finite and within +/-1e9.");
+    const std::array<double,4> lengths{extents.x,extents.y,extents.z,extents.w};
+    const double largest=*std::max_element(lengths.begin(),lengths.end());
+    const double smallest=*std::min_element(lengths.begin(),lengths.end());
+    if(smallest<1e-6||largest>1e9||smallest/largest<1e-6)
+        throw std::runtime_error("Tesseract half extents require 1e-6..1e9 and an aspect ratio at most 1e6.");
+    // A local basis gives both the normalized 4D vertices and each
+    // outward facet normal. Translation must not affect intersection precision.
+    std::array<std::array<double,4>,4> basis{};
+    for(int axis=0;axis<4;++axis){
+        basis[axis][axis]=1;
+        for(const auto& r:rotations)r.apply(basis[axis]);
+    }
+    struct Corner {Vec3 p{};double height=0;unsigned mask=0;};
+    std::array<Corner,16> corners{};
+    constexpr double tol=64*std::numeric_limits<double>::epsilon();
+    const double target=(w-translation.w)/largest;
+    double support=0;
+    for(int axis=0;axis<4;++axis)support+=std::abs(basis[axis][3])*lengths[axis]/largest;
+    if(std::abs(target)>support+tol)return {};
+    for(unsigned id=0;id<16;++id){
+        auto& c=corners[id];c.height=-target;
+        for(unsigned axis=0;axis<4;++axis){
+            const bool high=(id&(1u<<axis))!=0;
+            const double d=(high?1.0:-1.0)*lengths[axis]/largest;
+            const auto& b=basis[axis];
+            c.p=plus(c.p,{d*b[0],d*b[1],d*b[2]});c.height+=d*b[3];
+            c.mask|=1u<<(2*axis+static_cast<unsigned>(high));
+        }
+        if(std::abs(c.height)<=tol)c.height=0;
+    }
+    // At most 32 edge intersections, plus exact corner hits. Each corner
+    // is inserted once; endpoints of in-plane edges do not create duplicates.
+    std::vector<Corner> points;points.reserve(32);
+    for(const auto& c:corners)if(c.height==0)points.push_back(c);
+    for(unsigned id=0;id<16;++id)for(unsigned axis=0;axis<4;++axis){
+        const auto bit=1u<<axis;if(id&bit)continue;
+        const auto& a=corners[id];const auto& b=corners[id|bit];
+        if((a.height<0&&b.height>0)||(a.height>0&&b.height<0)){
+            const double t=a.height/(a.height-b.height);
+            points.push_back({plus(a.p,scale(minus(b.p,a.p),t)),0,a.mask&b.mask});
+        }
+    }
+    if(points.size()<4)return {};
+    Vec3 center{};for(const auto& p:points)center=plus(center,p.p);
+    center=scale(center,1.0/points.size());
+    constexpr std::array<Color,8> palette{{{72,161,219},{96,193,222},{71,183,151},{95,213,162},
+        {199,127,204},{226,139,157},{234,163,85},{244,198,101}}};
+    TesseractSlice result;
+    std::vector<std::vector<std::size_t>> seen;
+    double volume6=0;
+    for(unsigned facet=0;facet<8;++facet){
+        std::vector<std::size_t> ids;
+        for(std::size_t i=0;i<points.size();++i)if(points[i].mask&(1u<<facet))ids.push_back(i);
+        if(ids.size()<3)continue;
+        // In the exact boundary case w is constant on a cubic facet. That
+        // facet is the entire slice, not a surface polygon; adjacent facets
+        // still produce its six boundary faces.
+        const auto& b=basis[facet/2];const double sign=facet%2?1.0:-1.0;
+        Vec3 normal{sign*b[0],sign*b[1],sign*b[2]};
+        const double n=std::hypot(normal.x,normal.y,normal.z);
+        if(n<=tol)continue;
+        normal=scale(normal,1/n);
+        if(std::find(seen.begin(),seen.end(),ids)!=seen.end())continue;
+        seen.push_back(ids);
+        Vec3 mid{};for(auto i:ids)mid=plus(mid,points[i].p);mid=scale(mid,1.0/ids.size());
+        const Vec3 axis=std::abs(normal.x)<0.8?Vec3{1,0,0}:Vec3{0,1,0};
+        auto u=cross(axis,normal);u=scale(u,1/std::hypot(u.x,u.y,u.z));
+        const auto v=cross(normal,u);
+        auto angle=[&](std::size_t i){const auto d=minus(points[i].p,mid);return std::atan2(dot(d,v),dot(d,u));};
+        std::sort(ids.begin(),ids.end(),[&](auto a,auto b){const auto x=angle(a),y=angle(b);return x==y?a<b:x<y;});
+        for(std::size_t i=1;i+1<ids.size();++i){
+            const auto a=minus(points[ids[0]].p,center),q=minus(points[ids[i]].p,center),
+                c=minus(points[ids[i+1]].p,center);
+            const auto e1=minus(q,a),e2=minus(c,a);
+            const double area=dot(cross(e1,e2),normal);
+            if(!(area>0))continue;
+            volume6+=dot(a,cross(q,c));
+            result.faces.push_back({{ids[0],ids[i],ids[i+1]},palette[facet]});
+            result.facets.push_back(facet);
+        }
+    }
+    // Lower-dimensional tangent sections do not produce a solid mesh.
+    // Use a relative bounding-box volume bound rather than an absolute
+    // physical measurement, which would erase small legitimate boxes.
+    Vec3 lo=points.front().p,hi=lo;
+    for(const auto& p:points){
+        lo={std::min(lo.x,p.p.x),std::min(lo.y,p.p.y),std::min(lo.z,p.p.z)};
+        hi={std::max(hi.x,p.p.x),std::max(hi.y,p.p.y),std::max(hi.z,p.p.z)};
+    }
+    const auto size=minus(hi,lo);
+    if(!(volume6>tol*size.x*size.y*size.z)||result.faces.size()<4)return {};
+    // A triangle mesh must be closed. Near-degenerate numerical cases are
+    // treated as empty rather than returning broken topology.
+    std::array<std::array<unsigned,48>,48> adjacency{};
+    for(const auto& f:result.faces)for(unsigned edge=0;edge<3;++edge){
+        const auto a=f.indices[edge],b=f.indices[(edge+1)%3];
+        ++adjacency[a][b];
+    }
+    for(std::size_t a=0;a<points.size();++a){
+        bool used=false;
+        for(std::size_t b=0;b<points.size();++b){
+            if(adjacency[a][b]!=adjacency[b][a]||adjacency[a][b]>1)return {};
+            used=used||adjacency[a][b]!=0;
+        }
+        if(!used)return {};
+    }
+    result.vertices.reserve(points.size());
+    for(const auto& p:points){
+        auto xyz=plus(scale(p.p,largest),{translation.x,translation.y,translation.z});
+        validate(xyz);
+        for(auto prior:result.vertices)if(prior.x==xyz.x&&prior.y==xyz.y&&prior.z==xyz.z)
+            throw std::runtime_error("Slice vertices collapse at this translation and scale.");
+        result.vertices.push_back(xyz);
     }
     return result;
 }

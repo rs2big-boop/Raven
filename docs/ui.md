@@ -591,9 +591,14 @@ programmatically, including when disabled.
 An enabled horizontal slider can be clicked or dragged with ordered
 input and drag enabled. The left/right track endpoints map to 0/1000;
 capture stays with the slider until release, cancellation, focus change
-or an edit. With committed text input enabled, Left/Right adjust 10,
-Shift+Left/Right adjust 100, Home/End choose the endpoints; the same
-explicit edit IDs work headlessly. Values clamp at the endpoints,
+or an edit. Ordered input supports Left/Right and Down/Up (step 10),
+Shift+arrows and PageDown/PageUp (step 100), Home/End (endpoints),
+even when native text input is off. Range-only action IDs 27–32 are
+decrease, increase, page decrease, page increase, minimum and maximum;
+their synthetic event shape is [action,x,y,""]. These actions never edit
+text fields or activate buttons. With native text input enabled, the
+existing Left/Right, Shift+Left/Right and Home/End edit actions continue
+to work on both text fields and sliders. Values clamp at the endpoints,
 and other edit/clipboard/activation commands are ignored. The optional
 ordered result field `changes` contains `[node,value]` for each
 actual slider value change in input order (no duplicate unchanged

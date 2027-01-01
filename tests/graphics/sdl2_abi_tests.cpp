@@ -846,3 +846,24 @@ TEST(GraphicsSDL2ABI, ResizableNativeUiBuiltinsMatchAstAndVm) {
     EXPECT_EQ(ast.str(),"true false 100 60\n[0, 0, 100, 60] [100, 60]\ntrue\n6000\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsSDL2ABI, SliderNavigationDoesNotRequireNativeTextInput) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto w=gfx::open_window("Raven keyboard range",100,80);
+    struct WindowGuard {gfx::Handle id;~WindowGuard(){gfx::close(id);}} guard{w};
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle id;~TreeGuard(){ui::close(id);}} tree{t};
+    auto s=ui::add(t,0,{D::Leaf,0,40,0,0,0}),f=ui::add(t,0,{D::Leaf,0,40,0,0,0});
+    ui::widget(t,s,{K::Slider,"Volume",true,false});ui::widget(t,f,{K::TextField,"abc",true,false});ui::layout(t,100,80);
+    gfx::poll(w);gfx::ordered_ui_input(w,true);gfx::text_input(w,false);ui::set_focus(t,s,false);
+    const auto key=[](SDL_Scancode code,Uint16 mod=0){SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=code;e.key.keysym.mod=mod;return SDL_PushEvent(&e);};
+    ASSERT_EQ(key(SDL_SCANCODE_RIGHT),1);ASSERT_EQ(key(SDL_SCANCODE_UP),1);
+    ASSERT_EQ(key(SDL_SCANCODE_PAGEUP),1);ASSERT_EQ(key(SDL_SCANCODE_LEFT,KMOD_SHIFT),1);
+    ASSERT_EQ(key(SDL_SCANCODE_END),1);ASSERT_EQ(key(SDL_SCANCODE_PAGEDOWN),1);
+    ASSERT_EQ(key(SDL_SCANCODE_TAB),1);ASSERT_EQ(key(SDL_SCANCODE_HOME),1);
+    auto r=ui::poll_window(t,w);
+    const std::array<int,6> expected{10,20,120,20,1000,900};
+    ASSERT_EQ(r.ui.changes.size(),expected.size());
+    for(size_t i=0;i<expected.size();++i)EXPECT_EQ(r.ui.changes[i].value,expected[i]);
+    EXPECT_TRUE(r.ui.activations.empty());EXPECT_EQ(r.ui.focus,f);EXPECT_EQ(ui::caret(t,f).byte,3u);
+}

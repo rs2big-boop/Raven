@@ -1038,9 +1038,10 @@ void Interpreter::register_builtins() {
             if(!entry.is_array()||entry.as_array()->size()<4||entry.as_array()->size()>5||!(*entry.as_array())[3].is_string())
                 throw std::runtime_error("Ordered UI event requires [action,x,y,text] or wheel with delta.");
             const auto& e=*entry.as_array();
-            const auto action=static_cast<graphics::UiAction>(gfx_int(e[0],"UI action",0,26));
+            const auto action=static_cast<graphics::UiAction>(gfx_int(e[0],"UI action",0,32));
             const bool wheel=action==graphics::UiAction::Wheel;
-            if((action>graphics::UiAction::PointerCancel&&!wheel)||e.size()!=(wheel?5u:4u))
+            const bool range=action>=graphics::UiAction::RangeDecrease&&action<=graphics::UiAction::RangeMaximum;
+            if((action>graphics::UiAction::PointerCancel&&!wheel&&!range)||e.size()!=(wheel?5u:4u))
                 throw std::runtime_error("Invalid synthetic UI action or event shape.");
             if(e[3].as_string().size()>256)throw std::runtime_error("UI event text exceeds 256 bytes.");
             const int delta=wheel?gfx_int(e[4],"UI wheel delta",-graphics::max_ui_scroll_delta,graphics::max_ui_scroll_delta):0;
@@ -1419,6 +1420,26 @@ void Interpreter::register_builtins() {
         auto output=std::make_shared<std::vector<Value>>();output->reserve(projected.size());
         for(const auto& point:projected)output->push_back(point?gfx_value3(*point):Value());
         return Value(output);
+    });
+    def("gfx_tesseract_slice4",4,[gfx_vec4,gfx_number,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[1].is_array()||a[1].as_array()->size()!=6)
+            throw std::runtime_error("Tesseract slice expects six rotation angles.");
+        std::array<double,6> angles{};
+        for(std::size_t i=0;i<angles.size();++i)angles[i]=gfx_number((*a[1].as_array())[i]);
+        const auto section=graphics::tesseract_slice4(gfx_vec4(a[0]),angles,gfx_vec4(a[2]),gfx_number(a[3]));
+        auto points=std::make_shared<std::vector<Value>>();
+        auto faces=std::make_shared<std::vector<Value>>();
+        auto facets=std::make_shared<std::vector<Value>>();
+        points->reserve(section.vertices.size());faces->reserve(section.faces.size());facets->reserve(section.facets.size());
+        for(auto p:section.vertices)points->push_back(gfx_value3(p));
+        for(const auto& f:section.faces)faces->push_back(Value(std::make_shared<std::vector<Value>>(
+            std::initializer_list<Value>{Value(static_cast<double>(f.indices[0])),Value(static_cast<double>(f.indices[1])),
+                Value(static_cast<double>(f.indices[2])),Value(static_cast<double>(f.color.r)),
+                Value(static_cast<double>(f.color.g)),Value(static_cast<double>(f.color.b))})));
+        for(auto facet:section.facets)facets->push_back(Value(static_cast<double>(facet)));
+        auto result=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*result)["vertices"]=Value(points);(*result)["faces"]=Value(faces);(*result)["facets"]=Value(facets);
+        return Value(result);
     });
     def("gfx_line4", 7, [gfx_handle,gfx_vec4,gfx_number,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::line4(gfx_handle(a[0]),gfx_vec4(a[1]),gfx_vec4(a[2]),gfx_number(a[3]),gfx_color(a,4));

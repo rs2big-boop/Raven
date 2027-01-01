@@ -25,7 +25,8 @@ struct TextEdit { EditAction action; std::string text; };
 inline constexpr std::size_t max_text_events=128;
 // IDs 0..6 align with logical EditAction, 7..10 focus/activation, 11..12 physical arrows.
 enum class UiAction { Insert=0, Backspace, Delete, Left, Right, Home, End,
-                      Press, TabForward, TabBackward, Activate, VisualLeft, VisualRight, SelectLeft, SelectRight, SelectVisualLeft, SelectVisualRight, SelectHome, SelectEnd, SelectAll, PointerMove, PointerRelease, PointerCancel, Copy, Cut, Paste, Wheel };
+                      Press, TabForward, TabBackward, Activate, VisualLeft, VisualRight, SelectLeft, SelectRight, SelectVisualLeft, SelectVisualRight, SelectHome, SelectEnd, SelectAll, PointerMove, PointerRelease, PointerCancel, Copy, Cut, Paste, Wheel,
+                      RangeDecrease, RangeIncrease, RangePageDecrease, RangePageIncrease, RangeMinimum, RangeMaximum };
 inline constexpr int max_ui_scroll_delta=4096;
 // Delta fits the old alignment padding on common 64-bit targets. The
 // constructor preserves the original action/x/y/text call convention.
@@ -227,6 +228,14 @@ std::optional<Vec3> project4(Vec4, double distance);
 std::optional<Vec4> unproject4(Vec3 projected,double w,double distance);
 // Same clipping as project4, preserving order and absent points.
 std::vector<std::optional<Vec3>> project4_batch(std::span<const Vec4>,double distance);
+// True w-plane section of a rotated, translated tesseract. Facet IDs
+// 0..7 identify negative/positive X,Y,Z,W cubic facets. No projection.
+struct TesseractSlice {
+    std::vector<Vec3> vertices;
+    std::vector<MeshFace> faces;
+    std::vector<unsigned> facets;
+};
+TesseractSlice tesseract_slice4(Vec4 half_extents,const std::array<double,6>& radians,Vec4 translation,double w);
 void line4(Handle, Vec4, Vec4, double distance, Color);
 // Clip the original 4D face before projecting to the 3D depth buffer.
 void triangle4(Handle, Vec4, Vec4, Vec4, double distance, Color);

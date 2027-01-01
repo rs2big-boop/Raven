@@ -138,6 +138,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("render_demo", "raven-scene.ppm", 320, 180, "true"),
         ("orthographic_scene", "raven-orthographic.ppm", 640, 420, "true"),
         ("screen_to_world_preview", "raven-screen-to-world.ppm", 480, 320, "[0, 0, 2]\n[-3, 0, 4]\nnil\ntrue"),
+        ("tesseract_section_preview", "raven-tesseract-section.ppm", 660, 300, "-1 6 8\n0 12 20\n1 6 8\ntrue"),
         ("four_dimensional_slice_preview", "raven-four-dimensional-slice.ppm", 480, 320, "16 [4, 0, 0] nil\n[3, 0, 0, 1]\ntrue"),
         ("retained_mesh_preview", "raven-retained-mesh.ppm", 640, 420, "8 12\ntrue\n0"),
         ("retained_mesh4_preview", "raven-retained-mesh4.ppm", 640, 420, "16 48\ntrue\n0"),

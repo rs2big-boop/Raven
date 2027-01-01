@@ -1275,7 +1275,8 @@ struct Tree {
         // Validate the complete batch before changing any state.
         for(const auto& e:events){
             const bool valid=e.action>=UiAction::Insert&&
-                (e.action<=UiAction::PointerCancel||e.action==UiAction::Wheel||
+                (e.action<=UiAction::PointerCancel||
+                 (e.action>=UiAction::Wheel&&e.action<=UiAction::RangeMaximum)||
                  (clipboard_window&&e.action>=UiAction::Copy&&e.action<=UiAction::Paste));
             if(!valid||e.delta < -max_ui_scroll_delta||e.delta>max_ui_scroll_delta||
                (e.action!=UiAction::Wheel&&e.delta!=0)||e.text.size()>256||
@@ -1306,6 +1307,21 @@ struct Tree {
                 if(edit(std::span<const TextEdit>(&edit_event,1))&&focus!=no_node){
                     const auto& w=*widget_at(focus);
                     if(w.spec.kind==WidgetKind::Slider)result.changes.push_back({w.id,w.cursor});
+                }
+            }else if(e.action>=UiAction::RangeDecrease&&e.action<=UiAction::RangeMaximum){
+                if(interactive(focus)&&widget_at(focus)->spec.kind==WidgetKind::Slider){
+                    drag=scroll_drag=no_node;
+                    auto& w=*widget_at(focus);int value=w.cursor;
+                    switch(e.action){
+                        case UiAction::RangeDecrease:value-=10;break;
+                        case UiAction::RangeIncrease:value+=10;break;
+                        case UiAction::RangePageDecrease:value-=100;break;
+                        case UiAction::RangePageIncrease:value+=100;break;
+                        case UiAction::RangeMinimum:value=0;break;
+                        case UiAction::RangeMaximum:value=ui_range_max;break;
+                        default:break;
+                    }
+                    if(set_range(w,std::clamp(value,0,ui_range_max)))result.changes.push_back({w.id,w.cursor});
                 }
             }else if(e.action==UiAction::Press){
                 drag=no_node;

@@ -7,6 +7,8 @@
 #include <limits>
 #include <sstream>
 #include <random>
+#include <map>
+#include <numbers>
 
 #include "raven/graphics/engine.hpp"
 #include "raven/graphics/ui.hpp"
@@ -4221,4 +4223,104 @@ TEST(GraphicsTest, FourDimensionalProjectionBuiltinsMatchInterpreterAndVM) {
     std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[[4, 0, 0], nil, [-4, 8, 0]]\n[3, 0, 0, 1]\nnil\n[]\n");
     EXPECT_EQ(bytecode.str(),ast.str());
+}
+
+TEST(GraphicsTest, TesseractWSectionHasClosedOutwardMeshAndExactBoxVolume) {
+    const auto volume=[](const gfx::TesseractSlice& mesh){
+        double v=0;
+        std::map<std::pair<std::size_t,std::size_t>,int> edges;
+        for(const auto& f:mesh.faces){
+            const auto a=mesh.vertices.at(f.indices[0]),b=mesh.vertices.at(f.indices[1]),c=mesh.vertices.at(f.indices[2]);
+            v+=a.x*(b.y*c.z-b.z*c.y)+a.y*(b.z*c.x-b.x*c.z)+a.z*(b.x*c.y-b.y*c.x);
+            for(int i=0;i<3;++i)++edges[{f.indices[i],f.indices[(i+1)%3]}];
+        }
+        for(const auto& [edge,n]:edges){EXPECT_EQ(n,1);EXPECT_EQ(edges.at({edge.second,edge.first}),1);}
+        EXPECT_EQ(mesh.faces.size(),mesh.facets.size());
+        return v/6;
+    };
+    std::array<double,6> zero{};
+    for(double w:{-4.,0.,4.}){
+        const auto slice=gfx::tesseract_slice4({1,2,3,4},zero,{0,0,0,0},w);
+        EXPECT_EQ(slice.vertices.size(),8);EXPECT_EQ(slice.faces.size(),12);EXPECT_NEAR(volume(slice),48,1e-10);
+    }
+    EXPECT_TRUE(gfx::tesseract_slice4({1,2,3,4},zero,{0,0,0,0},5).vertices.empty());
+    const auto diagonal=gfx::tesseract_slice4({1,1,1,1},{0,0,std::numbers::pi/4,0,0,0},{0,0,0,0},0);
+    EXPECT_EQ(diagonal.vertices.size(),8);EXPECT_EQ(diagonal.faces.size(),12);EXPECT_NEAR(volume(diagonal),8*std::sqrt(2.),1e-10);
+    EXPECT_TRUE(gfx::tesseract_slice4({1,1,1,1},{0,0,std::numbers::pi/4,0,0,0},{0,0,0,0},std::sqrt(2.)).vertices.empty());
+    EXPECT_THROW(gfx::tesseract_slice4({1,0,1,1},zero,{0,0,0,0},0),std::runtime_error);
+    EXPECT_THROW(gfx::tesseract_slice4({1,1,1,1},zero,{0,0,0,0},NAN),std::runtime_error);
+    std::mt19937 rng(455);std::uniform_real_distribution<double> d(-1,1),x(.2,3);
+    int checked=0;
+    for(int i=0;i<1000;++i){
+        std::array<double,6> r;for(auto& a:r)a=d(rng)*3;
+        const gfx::Vec4 e{x(rng),x(rng),x(rng),x(rng)};const double w=d(rng)*1.8;
+        const auto section=gfx::tesseract_slice4(e,r,{0,0,0,0},w);
+        if(section.vertices.empty())continue;
+        ++checked;EXPECT_GT(volume(section),0);EXPECT_LE(section.vertices.size(),32);
+        for(auto p:section.vertices){
+            gfx::Vec4 q{p.x,p.y,p.z,w};int index=5;
+            for(auto pair:{std::pair{2,3},{1,3},{1,2},{0,3},{0,2},{0,1}})
+                q=gfx::rotate4(q,pair.first,pair.second,-r[index--]);
+            std::array<double,4> a{q.x/e.x,q.y/e.y,q.z/e.z,q.w/e.w};
+            int facets=0;
+            for(double s:a){EXPECT_LE(std::abs(s),1+1e-10);if(std::abs(std::abs(s)-1)<1e-10)++facets;}
+            EXPECT_GE(facets,3);
+        }
+    }
+    EXPECT_GT(checked,800);
+}
+
+TEST(GraphicsTest, TesseractSectionBuiltinProducesRenderableMeshInASTAndVM) {
+    const std::string source=R"RVN(
+        let s=gfx_tesseract_slice4([1,2,3,4],[0,0,0,0,0,0],[0,0,0,0],0);
+        let c=gfx_canvas(100,100);gfx_camera(c,[3,2,-8],[0,0,0],[0,1,0],55,0.1,100);
+        gfx_mesh3(c,s.vertices,s.faces);
+        println(len(s.vertices),len(s.faces),len(s.facets),gfx_depth_at(c,50,50)!=nil);
+        let empty=gfx_tesseract_slice4([1,2,3,4],[0,0,0,0,0,0],[0,0,0,0],5);
+        println(len(empty.vertices),len(empty.faces));gfx_close(c);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"8 12 12 true\n0 0\n");EXPECT_EQ(out.str(),ast.str());
+}
+
+TEST(GraphicsTest, RangeOnlyNavigationDoesNotEditTextOrActivateControls) {
+    namespace ui=gfx::ui;using A=gfx::UiAction;using D=ui::Direction;using K=ui::WidgetKind;
+    static_assert(static_cast<int>(A::Wheel)==26&&static_cast<int>(A::RangeDecrease)==27&&static_cast<int>(A::RangeMaximum)==32);
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    auto slider=ui::add(t,0,{D::Leaf,0,40,0,0,0}),text=ui::add(t,0,{D::Leaf,0,40,0,0,0});
+    ui::widget(t,slider,{K::Slider,"Volume",true,false});ui::widget(t,text,{K::TextField,"abc",true,false});
+    ui::layout(t,100,80);ui::set_focus(t,slider,false);
+    auto result=ui::dispatch_events(t,0,0,std::array{
+        gfx::UiInputEvent{A::RangeIncrease},gfx::UiInputEvent{A::RangePageIncrease},
+        gfx::UiInputEvent{A::RangeDecrease},gfx::UiInputEvent{A::RangeMaximum},
+        gfx::UiInputEvent{A::RangePageDecrease},gfx::UiInputEvent{A::RangeMinimum},
+        gfx::UiInputEvent{A::TabForward},gfx::UiInputEvent{A::RangeMinimum},
+        gfx::UiInputEvent{A::RangeIncrease}});
+    const std::array<int,6> expected{10,110,100,1000,900,0};
+    ASSERT_EQ(result.changes.size(),expected.size());
+    for(size_t i=0;i<expected.size();++i){EXPECT_EQ(result.changes[i].id,slider);EXPECT_EQ(result.changes[i].value,expected[i]);}
+    EXPECT_TRUE(result.activations.empty());EXPECT_EQ(result.focus,text);
+    EXPECT_EQ(ui::value(t,text),"abc");EXPECT_EQ(ui::caret(t,text).byte,3u);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, RangeOnlySyntheticActionsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        let slider=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+        let field=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+        gfx_ui_widget(t,slider,["slider","Volume",true,false]);
+        gfx_ui_widget(t,field,["text","abc",true,false]);
+        gfx_ui_layout(t,100,80);gfx_ui_set_focus(t,slider,false);
+        let r=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[28,0,0,""],[30,0,0,""],[32,0,0,""],[8,0,0,""],[31,0,0,""]]});
+        println(r.changes,len(r.activations),gfx_ui_value(t,field));gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[[1, 10], [1, 110], [1, 1000]] 0 abc\n");EXPECT_EQ(ast.str(),out.str());
 }
