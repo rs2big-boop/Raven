@@ -786,6 +786,9 @@ void Interpreter::register_builtins() {
         return Value(graphics::ui::set_scroll(ui_handle(a[0]),ui_node(a[1]),
             gfx_int(a[2],"UI scroll offset",-graphics::max_ui_geometry,graphics::max_ui_geometry)));
     });
+    def("gfx_ui_reveal",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::reveal(ui_handle(a[0]),ui_node(a[1])));
+    });
     def("gfx_ui_scrollbar",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::ui::scrollbar(ui_handle(a[0]),ui_node(a[1]),ui_bool(a[2]));return Value();
     });

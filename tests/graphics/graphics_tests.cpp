@@ -2833,3 +2833,145 @@ TEST(GraphicsTest, RetainedUIScrollbarPaintStorageTracksVisibleBars) {
     EXPECT_LE(ui::stats(t).paint_capacity_bytes,16*sizeof(gfx::UiPaint));
     ui::close(t);gfx::close(canvas);
 }
+
+TEST(GraphicsTest, RetainedUIRevealNestedViewportsInOneLayout) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto make=[](){
+        auto t=ui::create({D::Column,0,0,0,2,3});
+        ui::scrollable(t,0,true);ui::scrollbar(t,0,true);
+        ui::add(t,0,{D::Leaf,0,60,0,0,0});
+        auto inner=ui::add(t,0,{D::Column,0,40,0,1,2});
+        ui::scrollable(t,inner,true);ui::scrollbar(t,inner,true);
+        for(int i=0;i<12;++i){
+            auto row=ui::add(t,inner,{D::Leaf,0,20,0,0,0});
+            ui::widget(t,row,{K::Button,"Row "+std::to_string(i),true,false});
+        }
+        ui::add(t,0,{D::Leaf,0,100,0,0,0});
+        ui::layout(t,100,60);return t;
+    };
+    auto t=make(),ref=make();
+    constexpr ui::NodeId inner=2,target=11; // row 8
+    EXPECT_EQ(ui::visible_rect(t,target),ui::Rect{});
+    const auto before=ui::stats(t);
+    ASSERT_TRUE(ui::reveal(t,target));
+    EXPECT_EQ(ui::stats(t).layout_passes,before.layout_passes+1);
+    EXPECT_EQ(ui::stats(t).capacity_bytes,before.capacity_bytes);
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,158);
+    EXPECT_EQ(ui::scroll_info(t,0).offset,46);
+    EXPECT_EQ(ui::visible_rect(t,target),(ui::Rect{3,38,70,20}));
+    EXPECT_EQ(ui::hit(t,5,40),target);
+    const auto passes=ui::stats(t).layout_passes;
+    EXPECT_FALSE(ui::reveal(t,target));
+    EXPECT_EQ(ui::stats(t).layout_passes,passes);
+    EXPECT_THROW(ui::reveal(t,9000),std::runtime_error);
+
+    std::mt19937 rng(85724);
+    for(int i=0;i<100;++i){
+        const auto id=static_cast<ui::NodeId>(3+rng()%12);
+        const int outer=static_cast<int>(rng()%250),inside=static_cast<int>(rng()%300);
+        for(auto tree:{t,ref}){ui::set_scroll(tree,0,outer);ui::set_scroll(tree,inner,inside);}
+        // Oracle performs separate real layouts from the innermost ancestor,
+        // using the fresh target rectangle before computing the outer offset.
+        for(auto parent:{inner,ui::NodeId(0)}){
+            const auto node=ui::rect(ref,id),view=ui::rect(ref,parent);
+            const int pad=parent==inner?1:2;
+            const int y0=view.y+pad,y1=view.y+view.height-pad;
+            int delta=0;
+            if(node.y<y0)delta=node.y-y0;
+            else if(node.y+node.height>y1)delta=node.y+node.height-y1;
+            ui::set_scroll(ref,parent,ui::scroll_info(ref,parent).offset+delta);
+        }
+        const auto count=ui::stats(t).layout_passes;
+        const auto changed=ui::reveal(t,id);
+        EXPECT_EQ(ui::stats(t).layout_passes,count+(changed?1u:0u));
+        EXPECT_EQ(ui::scroll_info(t,inner).offset,ui::scroll_info(ref,inner).offset);
+        EXPECT_EQ(ui::scroll_info(t,0).offset,ui::scroll_info(ref,0).offset);
+        EXPECT_EQ(ui::rect(t,id),ui::rect(ref,id));
+        EXPECT_EQ(ui::visible_rect(t,id),ui::rect(t,id));
+        EXPECT_EQ(ui::hit(t,5,ui::rect(t,id).y),id);
+    }
+    auto a=gfx::canvas(100,60),b=gfx::canvas(100,60);
+    ASSERT_TRUE(ui::render(t,a));ASSERT_TRUE(ui::render(ref,b));
+    for(int y=0;y<60;++y)for(int x=0;x<100;++x)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    ui::close(t);ui::close(ref);gfx::close(a);gfx::close(b);
+}
+
+TEST(GraphicsTest, RetainedUIRevealOversizedAndImpossibleTargets) {
+    namespace ui=gfx::ui;using D=ui::Direction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    ui::scrollable(t,0,true);
+    ui::add(t,0,{D::Leaf,0,30,0,0,0});
+    auto inner=ui::add(t,0,{D::Column,0,80,0,0,0});
+    ui::scrollable(t,inner,true);
+    auto target=ui::add(t,inner,{D::Leaf,0,100,0,0,0});
+    ui::add(t,inner,{D::Leaf,0,100,0,0,0});
+    ui::add(t,0,{D::Leaf,0,100,0,0,0});
+    ui::layout(t,80,50);
+    ASSERT_TRUE(ui::set_scroll(t,inner,20));
+    ASSERT_TRUE(ui::reveal(t,target));
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,0);
+    EXPECT_EQ(ui::scroll_info(t,0).offset,30);
+    EXPECT_EQ(ui::visible_rect(t,target),(ui::Rect{0,0,80,50}));
+    EXPECT_FALSE(ui::reveal(t,target));
+    // Zero-size outer viewport: inner viewport has a feasible offset change,
+    // but preflight must NOT apply it, because the outer clip is empty.
+    ui::layout(t,80,0);
+    ASSERT_TRUE(ui::set_scroll(t,inner,60));
+    const auto old=ui::stats(t).layout_passes;
+    EXPECT_FALSE(ui::reveal(t,target));
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,60);
+    EXPECT_EQ(ui::scroll_info(t,0).offset,30);
+    EXPECT_EQ(ui::stats(t).layout_passes,old);
+    ui::layout(t,80,50);
+    ui::add(t,0,{D::Leaf,0,0,0,0,0});
+    EXPECT_THROW(ui::reveal(t,target),std::runtime_error); // layout now dirty
+    ui::close(t);
+    auto plain=ui::create({D::Column,0,0,0,0,0});
+    auto leaf=ui::add(plain,0,{D::Leaf,0,20,0,0,0});
+    ui::layout(plain,40,20);
+    EXPECT_FALSE(ui::reveal(plain,leaf));
+    ui::close(plain);
+}
+
+TEST(GraphicsTest, RetainedUIRevealCompactParentsAtNodeCapacity) {
+    namespace ui=gfx::ui;using D=ui::Direction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    ui::scrollable(t,0,true);
+    ui::add(t,0,{D::Leaf,0,100,0,0,0});
+    ui::NodeId last=0;
+    for(std::size_t i=0;i<ui::max_nodes-3;++i)
+        last=ui::add(t,last,{D::Column,0,0,0,0,0});
+    auto leaf=ui::add(t,last,{D::Leaf,0,20,0,0,0});
+    ASSERT_EQ(leaf,ui::max_nodes-1);
+    EXPECT_THROW(ui::add(t,last,{D::Leaf,0,1,0,0,0}),std::runtime_error);
+    ui::layout(t,60,10);
+    EXPECT_EQ(ui::stats(t).nodes,ui::max_nodes);
+    EXPECT_EQ(ui::stats(t).capacity_bytes,ui::max_nodes*64);
+    ASSERT_TRUE(ui::reveal(t,leaf));
+    EXPECT_EQ(ui::scroll_info(t,0).offset,100);
+    EXPECT_EQ(ui::visible_rect(t,leaf),(ui::Rect{0,0,60,10}));
+    EXPECT_FALSE(ui::reveal(t,leaf));
+    ui::close(t);
+}
+
+TEST(GraphicsTest, RetainedUIRevealBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        gfx_ui_scrollable(t,0,true);
+        let a=gfx_ui_add(t,0,["leaf",0,100,0,0,0]);
+        let b=gfx_ui_add(t,0,["leaf",0,25,0,0,0]);
+        gfx_ui_layout(t,60,50);
+        println(gfx_ui_reveal(t,b));
+        println(gfx_ui_scroll_info(t,0));
+        println(gfx_ui_visible_rect(t,b));
+        println(gfx_ui_reveal(t,b));
+        gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true\n[75, 75]\n[0, 25, 60, 25]\nfalse\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

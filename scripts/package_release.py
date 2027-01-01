@@ -151,6 +151,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("ui_range_preview", "raven-range.ppm", 480, 260, "990 640\ntrue\nfalse\ntrue"),
         ("ui_scroll_preview", "raven-scroll.ppm", 480, 260, "[0, 274]\ntrue\n[93, 274]\ntrue\ntrue"),
         ("ui_scrollbar_preview", "raven-scrollbar.ppm", 480, 260, "[0, 274]\n[101, 274]\ntrue\ntrue"),
+        ("ui_reveal_preview", "raven-reveal.ppm", 480, 260, "[0, 274]\ntrue\n[160, 274]\ntrue\ntrue"),
         ("ui_damage_preview", "raven-damage.ppm", 480, 180, "true\n1 33600\nfalse\ntrue"),
         ("ui_drag_preview", "raven-drag.ppm", 480, 180, "[0, 5]\ntrue\nfalse\ntrue\nCorvus graphics [6, 6]"),
         ("ui_selection_preview", "raven-selection.ppm", 480, 180, "[0, 14]\ntrue\nfalse\ntrue\nRaven desktop [13, 13]"),

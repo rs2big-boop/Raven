@@ -49,6 +49,9 @@ struct ScrollInfo {int offset,maximum;};
 ScrollInfo scroll_info(TreeHandle,NodeId);
 // Re-layout the current viewport immediately; returns true on a change.
 bool set_scroll(TreeHandle,NodeId,int offset);
+// Reveal a node through its scrollable ancestors in one layout pass.
+// Returns true only if offsets changed; an impossible reveal leaves them unchanged.
+bool reveal(TreeHandle,NodeId);
 // Optional vertical scrollbar. Reserve a gutter only when content overflows.
 // Geometry is in viewport coordinates before ancestor clipping.
 void scrollbar(TreeHandle,NodeId,bool enabled);

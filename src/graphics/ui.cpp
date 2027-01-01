@@ -18,15 +18,20 @@ void validate(Spec s){
     for(int value:{s.min_width,s.min_height,s.weight,s.padding,s.gap})
         if(value<0||value>max_dimension)throw std::runtime_error("UI dimensions and weights require 0..4096.");
 }
+constexpr std::uint16_t no_parent=std::numeric_limits<std::uint16_t>::max();
+static_assert(max_nodes<=no_parent);
 struct Node {
     Spec spec;
     // Intrusive sibling links keep the tree in one contiguous vector; no
     // per-node child allocations and no recursive traversal.
     NodeId first=no_node,last=no_node,next=no_node;
-    std::uint32_t children=0;
+    // Both counts fit in 16 bits with the enforced 8192-node limit.
+    // Parent navigation consumes the existing count slot, not another word.
+    std::uint16_t children=0,parent=no_parent;
     int measured_width=0,measured_height=0;
     Rect bounds{};
 };
+static_assert(sizeof(Node)==64,"Retained UI nodes must remain 64 bytes.");
 bool ascii_only(std::string_view text){
     return std::all_of(text.begin(),text.end(),[](unsigned char c){return c<128;});
 }
@@ -171,6 +176,7 @@ struct Tree {
         if(nodes.size()>=max_nodes)throw std::runtime_error("UI tree node capacity exceeded.");
         const auto child=static_cast<NodeId>(nodes.size());
         nodes.push_back(Node{s});
+        nodes.back().parent=static_cast<std::uint16_t>(parent);
         auto& p=nodes[parent];
         if(p.last!=no_node)nodes[p.last].next=child;
         else p.first=child;
@@ -304,6 +310,58 @@ struct Tree {
             if(focus!=no_node&&!interactive(focus))focus=no_node;
         }
         invalidate_all();++passes;return true;
+    }
+    struct RevealPlan {bool possible=false,changed=false;};
+    // Walk the actual parent chain, carrying the fragment still visible
+    // through inner viewports. Inner scroll changes translate that fragment
+    // but not the outer ancestor bounds in the existing layout.
+    RevealPlan calculate_reveal(NodeId id,bool apply){
+        const auto b=nodes[id].bounds;
+        if(!b.width||!b.height)return {};
+        std::int64_t left=b.x,right=left+b.width,top=b.y,bottom=top+b.height;
+        bool changed=false;
+        for(auto parent=nodes[id].parent;parent!=no_parent;parent=nodes[parent].parent){
+            const auto& n=nodes[parent];const auto raw=n.bounds;
+            Rect viewport=raw;
+            if(auto* s=scroll_state(parent)){
+                const int px=std::min(n.spec.padding,raw.width/2),py=std::min(n.spec.padding,raw.height/2);
+                const int cw=raw.width-2*px,ch=raw.height-2*py;
+                viewport={raw.x+px,raw.y+py,cw-gutter(*s,cw,ch),ch};
+                if(!viewport.width||!viewport.height)return {};
+                const std::int64_t view_top=viewport.y,view_bottom=view_top+viewport.height;
+                std::int64_t delta=0;
+                if(bottom-top>viewport.height||top<view_top)delta=top-view_top;
+                else if(bottom>view_bottom)delta=bottom-view_bottom;
+                const int next=static_cast<int>(std::clamp<std::int64_t>(
+                    static_cast<std::int64_t>(s->offset)+delta,0,s->maximum));
+                const auto displacement=static_cast<std::int64_t>(next)-s->offset;
+                if(displacement){
+                    changed=true;top-=displacement;bottom-=displacement;
+                    if(apply)s->offset=next;
+                }
+            }
+            // A non-scrollable ancestor may intrinsically clip the node.
+            // In either case, only the fragment surviving this ancestor
+            // can be revealed by the next outer scroll viewport.
+            left=std::max(left,static_cast<std::int64_t>(viewport.x));
+            right=std::min(right,static_cast<std::int64_t>(viewport.x)+viewport.width);
+            top=std::max(top,static_cast<std::int64_t>(viewport.y));
+            bottom=std::min(bottom,static_cast<std::int64_t>(viewport.y)+viewport.height);
+            if(left>=right||top>=bottom)return {};
+        }
+        return {true,changed};
+    }
+    bool reveal(NodeId id){
+        require_layout();get(id);
+        if(scroll_states.empty())return false;
+        // Preflight the complete ancestor path without allocation or
+        // mutation; an intrinsically clipped target cannot move a subset
+        // of viewports. Only after a feasible change do the second walk
+        // and perform one normal layout (including capture invalidation).
+        const auto plan=calculate_reveal(id,false);
+        if(!plan.possible||!plan.changed)return false;
+        calculate_reveal(id,true);
+        dirty=true;layout(width,height);return true;
     }
     template<bool WithScroll> NodeId query_hit(int x,int y) const {
         if(!contains(nodes[0].bounds,x,y))return no_node;
@@ -947,6 +1005,9 @@ bool set_scroll(TreeHandle h,NodeId id,int offset){
     offset=std::clamp(offset,0,s->maximum);
     if(offset==s->offset)return false;
     s->offset=offset;t.dirty=true;t.layout(t.width,t.height);return true;
+}
+bool reveal(TreeHandle h,NodeId id){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).reveal(id);
 }
 void scrollbar(TreeHandle h,NodeId id,bool enabled){
     auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure_scrollbar(id,enabled);

@@ -590,3 +590,24 @@ nested bar only accepts presses in its visible region.
 Run `raven run examples/graphics/ui_scrollbar_window.rvn` for an
 interactive list, or `raven --vm examples/graphics/ui_scrollbar_preview.rvn`
 for a deterministic software-rendered preview.
+
+### Reveal a retained node
+
+After layout, `gfx_ui_reveal(tree,node)` brings a node into view through
+its scrollable ancestors. For a node that fits a viewport it makes the
+smallest necessary pixel offset change; if the visible fragment is taller
+than a viewport it aligns the top as far as the scroll limits allow.
+Inner viewports are handled before outer ones. The operation clips the
+target fragment through intervening ancestors (including padded scroll
+content and reserved scrollbar gutters), then applies the feasible offsets
+together in **one** layout pass. It returns true only if an offset changed.
+
+A target that is completely clipped by non-scrollable geometry or a
+zero-sized viewport cannot be revealed; the previous offsets are retained.
+Partially clipped or oversized targets are revealed as far as these
+constraints permit. An already visible, fitting target needs no re-layout.
+Revealing a node does not itself focus or activate the widget; subsequent
+ordered input uses the new geometry.
+
+Try `raven --vm examples/graphics/ui_reveal_preview.rvn` to jump to an
+offscreen item in a retained list.
