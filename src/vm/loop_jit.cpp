@@ -53,6 +53,8 @@ struct LoopJit::Trace {
             return false;
         const char* predicate = nullptr;
         switch (op(begin+4)) {
+            case OpCode::Equal: predicate = "oeq"; break;
+            case OpCode::NotEqual: predicate = "une"; break;
             case OpCode::Less: predicate = "olt"; break;
             case OpCode::LessEqual: predicate = "ole"; break;
             case OpCode::Greater: predicate = "ogt"; break;
@@ -102,6 +104,9 @@ struct LoopJit::Trace {
                         return false;
                     operands.push_back(literal(chunk.constants[index].as_number()));
                 }
+            } else if (instruction == OpCode::Negate) {
+                if (operands.empty()) return false;
+                operands.back() = emit("fneg double " + operands.back());
             } else if (instruction == OpCode::SetLocal) {
                 if (stop - i < 2 || op(i+1) != OpCode::Pop || operands.size() != 1)
                     return false;
@@ -118,6 +123,16 @@ struct LoopJit::Trace {
                     case OpCode::Add: operation = "fadd"; break;
                     case OpCode::Subtract: operation = "fsub"; break;
                     case OpCode::Multiply: operation = "fmul"; break;
+                    case OpCode::Divide:
+                    case OpCode::Modulo: {
+                        // No stores have been emitted yet. On either signed zero
+                        // replay this iteration in the VM for its normal diagnostic.
+                        auto zero = emit("fcmp oeq double " + operands.back() + ", 0.0");
+                        auto label = "nonzero" + std::to_string(next);
+                        ir += "br i1 " + zero + ", label %exit, label %" + label + "\n" + label + ":\n";
+                        operation = instruction == OpCode::Divide ? "fdiv" : "frem";
+                        break;
+                    }
                     default: return false;
                 }
                 const auto rhs = operands.back();

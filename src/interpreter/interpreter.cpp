@@ -1,3 +1,4 @@
+#include "text_file.hpp"
 #include "text_ops.hpp"
 #include "raven/interpreter.hpp"
 
@@ -935,17 +936,20 @@ void Interpreter::register_builtins() {
         const std::string& delim = args[1].as_string();
         auto res = std::make_shared<std::vector<Value>>();
         if (delim.empty()) {
-            for (char c : s) res->push_back(Value(std::string(1, c)));
+            res->reserve(s.size());
+            for (char c : s) res->emplace_back(std::string(1, c));
             return Value(res);
         }
+        if (delim.size() == 1 && s.size() >= 1024)
+            res->reserve(1 + std::count(s.begin(), s.end(), delim.front()));
         size_t start = 0;
         size_t end = s.find(delim);
         while (end != std::string::npos) {
-            res->push_back(Value(s.substr(start, end - start)));
+            res->emplace_back(s.substr(start, end - start));
             start = end + delim.length();
             end = s.find(delim, start);
         }
-        res->push_back(Value(s.substr(start)));
+        res->emplace_back(s.substr(start));
         return Value(res);
     });
 
@@ -956,11 +960,18 @@ void Interpreter::register_builtins() {
         const auto& arr = *args[0].as_array();
         const std::string& delim = args[1].as_string();
         std::string res;
-        for (size_t i = 0; i < arr.size(); ++i) {
-            res += arr[i].to_string();
-            if (i + 1 < arr.size()) res += delim;
+        size_t bytes = 0;
+        for (const auto& item : arr) {
+            if (item.is_string()) bytes += item.as_string().size();
         }
-        return Value(res);
+        if (!arr.empty()) bytes += (arr.size() - 1) * delim.size();
+        res.reserve(bytes);
+        for (size_t i = 0; i < arr.size(); ++i) {
+            if (i) res += delim;
+            if (arr[i].is_string()) res += arr[i].as_string();
+            else res += arr[i].to_string();
+        }
+        return Value(std::move(res));
     });
 
     def("contains", 2, [](Interpreter&, const std::vector<Value>& args) -> Value {
@@ -1053,18 +1064,8 @@ void Interpreter::register_builtins() {
         const auto& path = args[0].as_string();
         std::ifstream f(path, std::ios::binary);
         if (!f.is_open()) return Value();
-        std::string result;
-        std::error_code ec;
-        const auto size = std::filesystem::file_size(path, ec);
-        // Reserve common file sizes, but do not preallocate arbitrarily
-        // large files or assume that a file cannot change while reading.
-        if (!ec && size <= 64u * 1024u * 1024u) result.reserve(static_cast<size_t>(size));
-        std::array<char, 64 * 1024> buffer;
-        while (f.read(buffer.data(), buffer.size()) || f.gcount() != 0) {
-            result.append(buffer.data(), static_cast<size_t>(f.gcount()));
-        }
-        if (f.bad() || !f.eof()) return Value();
-        return Value(std::move(result));
+        auto data = text::read_all(f, path);
+        return data ? Value(std::move(*data)) : Value();
     });
     def("write_file", 2, [](Interpreter& interp, const std::vector<Value>& args) -> Value {
         if (interp.sandbox().enabled && !interp.sandbox().allow_fs_write) {

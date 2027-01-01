@@ -140,3 +140,27 @@ jobs:
       - name: Run tests on macOS
         if: runner.os == 'macOS'
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+  llvm-text:
+    name: LLVM object and JIT checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build LLVM-enabled Raven
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-18-dev libgtest-dev libssl-dev
+          cmake -S . -B llvm-build -DCMAKE_BUILD_TYPE=Release -DRAVEN_LLVM_JIT=ON -DRAVEN_LLVM_CONFIG=/usr/bin/llvm-config-18
+          cmake --build llvm-build --parallel 2 --target ravenc rvm raven_text differential_tests
+      - name: Test JIT and native object behavior
+        run: |
+          ctest --test-dir llvm-build -R DifferentialTest --output-on-failure --no-tests=error
+          python3 tests/cli/llvm_object.py llvm-build/ravenc llvm-build/libraven_text.a g++
+      - name: Compare native log normalization with output verification
+        run: |
+          llvm-build/ravenc --emit-object tests/benchmark/logs/normalize.rvn -o llvm-build/logs.o
+          g++ llvm-build/logs.o llvm-build/libraven_text.a -o llvm-build/raven-native
+          g++ -std=c++20 -O3 tests/benchmark/logs/normalize.cpp -o llvm-build/cpp-logs
+          rustc -O tests/benchmark/logs/normalize.rs -o llvm-build/rust-logs
+          go build -o llvm-build/go-logs tests/benchmark/logs/normalize.go
+          python3 tests/benchmark/logs/compare.py llvm-build/rvm llvm-build/cpp-logs llvm-build/rust-logs llvm-build/go-logs llvm-build/raven-native

@@ -908,6 +908,99 @@ TEST(DifferentialTest, NumericIndexConversionsAreBoundedForRandomDoubleBits) {
     }
 }
 
+TEST(DifferentialTest, HotDivisionRemainderAndNegation) {
+    assert_differential_match(R"(
+        fn transform(n) {
+            let x = 1;
+            while (n != 0) {
+                x = -x / 2 + n % 11;
+                n = n - 1;
+            }
+            return x;
+        }
+        print(transform(6000));
+    )");
+    EXPECT_EQ(run_with_vm(R"(
+        fn divide(n) {
+            let total = 0;
+            while (n > 0) {
+                n = n - 1;
+                total = total + 1 / n;
+            }
+            return total;
+        }
+        print(divide(5000));
+    )"), "Runtime error: division by zero.\n");
+}
+
+TEST(DifferentialTest, SplitJoinPreservesEmptyAndMixedFields) {
+    const std::string line(1500, ',');
+    EXPECT_EQ(run_with_vm("print(join(split(\"" + line + "\", \",\"), \"|\"));"),
+              std::string(line.size(), '|'));
+    assert_differential_match(R"(
+        print(join(split("ab", ""), ":"));
+        print(join(["text", 42, true], "-"));
+        print(join([], ","));
+        print(join(split("::a::::b::", "::"), "/"));
+    )");
+}
+
+TEST(DifferentialTest, LargeStringsShareBytesAndKeepValueSemantics) {
+    for (size_t size : {4095u, 4096u, 4097u}) {
+        std::string data(size, 'A');
+        data[size / 2] = '\0';
+        Value original(data);
+        Value copy = original;
+        EXPECT_TRUE(copy.is_string());
+        EXPECT_EQ(copy, Value(data));
+        EXPECT_EQ(copy.as_string(), data);
+        if (size >= 4096) EXPECT_EQ(copy.as_string().data(), original.as_string().data());
+        original = Value("changed");
+        EXPECT_EQ(copy.as_string(), data);
+    }
+    const std::string large(8192, 'A');
+    const auto script = "let x = \"" + large + "\"; let y = x; x = to_lower(x); print(x == y); print(y);";
+    EXPECT_EQ(run_with_vm(script), "false" + large);
+    assert_differential_match(script);
+}
+
+#ifdef RAVEN_LLVM_JIT
+TEST(DifferentialTest, JitReplaysEntireIterationForZeroDivisor) {
+    // while (n != 0) { n = n - 1; x = -x / n % 3; }
+    Chunk chunk;
+    for (int n : {0, 1, 3}) chunk.add_constant(Value(n));
+    auto emit = [&](OpCode op) { chunk.write_op(op, 1); };
+    auto arg = [&](uint8_t byte) { chunk.write(byte, 1); };
+    emit(OpCode::GetLocal); arg(0);
+    emit(OpCode::Constant); arg(0);
+    emit(OpCode::NotEqual);
+    emit(OpCode::JumpIfFalse); arg(0); arg(24);
+    emit(OpCode::Pop);
+    emit(OpCode::GetLocal); arg(0);
+    emit(OpCode::Constant); arg(1);
+    emit(OpCode::Subtract);
+    emit(OpCode::SetLocal); arg(0);
+    emit(OpCode::Pop);
+    emit(OpCode::GetLocal); arg(1);
+    emit(OpCode::Negate);
+    emit(OpCode::GetLocal); arg(0);
+    emit(OpCode::Divide);
+    emit(OpCode::Constant); arg(2);
+    emit(OpCode::Modulo);
+    emit(OpCode::SetLocal); arg(1);
+    emit(OpCode::Pop);
+    auto end = chunk.code.size();
+    emit(OpCode::Loop); arg(0); arg(32);
+    emit(OpCode::Pop);
+    LoopJit jit;
+    std::vector<Value> stack{Value(3), Value(10)};
+    for (int i = 0; i < 4096; ++i) jit.backedge(chunk, 0, end, stack, 0);
+    ASSERT_TRUE(jit.compiled());
+    EXPECT_EQ(stack[0].as_number(), 1);
+    EXPECT_EQ(stack[1].as_number(), 2);
+}
+#endif
+
 TEST(DifferentialTest, HigherOrderCallbackErrorsStopExecution) {
     for (const std::string& source : {
         std::string("fn bad(x) { return 1 / (x - 1); } println(map([1, 2], bad));"),
