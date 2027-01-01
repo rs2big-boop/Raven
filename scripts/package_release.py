@@ -74,13 +74,52 @@ def smoke(bin_dir, work, env, version):
     run([standalone], cwd=work, env=env, expected="Raven")
 
 
-def graphics_smoke(bin_dir, examples, work, env):
+def text_test_environment(base):
+    """Optional CI dependency staging, separate from the isolated baseline."""
+    fixture = os.environ.get("RAVEN_TEST_FONT")
+    shaping = os.environ.get("RAVEN_TEST_SHAPING") == "1"
+    overrides = {
+        "RAVEN_TEST_FREETYPE_LIBRARY": "RAVEN_FREETYPE_LIBRARY",
+        "RAVEN_TEST_HARFBUZZ_LIBRARY": "RAVEN_HARFBUZZ_LIBRARY",
+        "RAVEN_TEST_FRIBIDI_LIBRARY": "RAVEN_FRIBIDI_LIBRARY",
+    }
+    runtime_dir = os.environ.get("RAVEN_TEST_RUNTIME_DIR")
+    if not fixture:
+        if shaping or runtime_dir or any(os.environ.get(key) for key in overrides):
+            raise RuntimeError("Optional text runtime tests require RAVEN_TEST_FONT")
+        return None
+    font = Path(fixture).resolve(strict=True)
+    if not font.is_file():
+        raise RuntimeError("RAVEN_TEST_FONT must identify a font file")
+    result = dict(base, RAVEN_TEST_FONT=str(font))
+    print(f"Text test fixture: {font} (SHA256 {sha256(font)})")
+    if shaping:
+        result["RAVEN_TEST_SHAPING"] = "1"
+    for source, destination in overrides.items():
+        if os.environ.get(source):
+            runtime = Path(os.environ[source]).resolve(strict=True)
+            if not runtime.is_file():
+                raise RuntimeError(f"{source} must identify a runtime library file")
+            result[destination] = str(runtime)
+            print(f"Text test runtime {destination}: {runtime}")
+    if runtime_dir:
+        runtime = Path(runtime_dir).resolve(strict=True)
+        if not runtime.is_dir():
+            raise RuntimeError("RAVEN_TEST_RUNTIME_DIR must identify a directory")
+        result["PATH"] = str(runtime) + os.pathsep + result["PATH"]
+        print(f"Optional text-only runtime search directory: {runtime}")
+    return result
+
+
+def graphics_smoke(bin_dir, examples, work, env, text_env=None):
     """Exercise the packaged game/runtime APIs without a display or SDL2."""
     work.mkdir()
     suffix = ".exe" if os.name == "nt" else ""
     raven, ravenc, rvm = (bin_dir / (name + suffix) for name in ("raven", "ravenc", "rvm"))
     # Test the optional dependency's absence even on a developer machine with SDL2.
     env = dict(env, RAVEN_SDL2_LIBRARY=str(work / "nonexistent SDL2 library"))
+    if text_env is not None:
+        text_env = dict(text_env, RAVEN_SDL2_LIBRARY=env["RAVEN_SDL2_LIBRARY"])
     no_font = dict(env, RAVEN_FREETYPE_LIBRARY=str(work / "nonexistent FreeType library"))
     source = work / "graphics module.rvn"
     source.write_text('import "stdlib/graphics";\n'
@@ -106,15 +145,43 @@ def graphics_smoke(bin_dir, examples, work, env):
         ("ui_ordered_preview", "raven-ui-ordered.ppm", 480, 240, "First field\nSecond field\n3\ntrue\nfalse\ntrue"),
         ("ui_grapheme_preview", "raven-ui-grapheme.ppm", 480, 230, "AB\nAB\ntrue\nfalse\ntrue"),
     )
-    if env.get("RAVEN_TEST_FONT"):
+    if text_env is not None:
         cases += (("font_preview", "raven-font-preview.ppm", 560, 340, "true\ntrue\nfalse\ntrue"),)
-    if env.get("RAVEN_TEST_SHAPING") == "1":
+    fallback_images = []
+    if text_env is not None and text_env.get("RAVEN_TEST_SHAPING") == "1":
         cases += (("bidi_preview", "raven-bidi-preview.ppm", 640, 360, "true\ntrue\nfalse\ntrue"),)
         shaping_probe = work / "shaping fallback.rvn"
         shaping_probe.write_text('println(gfx_font_available(),gfx_font_shaping_available());\n', encoding="utf-8")
-        missing_shape = dict(env, RAVEN_HARFBUZZ_LIBRARY=str(work / "nonexistent shaping library"))
+        missing_shape = dict(text_env, RAVEN_HARFBUZZ_LIBRARY=str(work / "nonexistent shaping library"))
         run([raven, "run", shaping_probe], cwd=work, env=missing_shape, expected="true false")
+        # Exercise the actual form with each optional runtime unavailable.
+        # Only this text-test subprocess receives the explicitly staged DLL/dylib paths.
+        missing_bidi = dict(text_env, RAVEN_FRIBIDI_LIBRARY=str(work / "nonexistent bidi library"))
+        missing_font = dict(text_env, RAVEN_FREETYPE_LIBRARY=str(work / "nonexistent font library"))
+        form = project / "examples" / "graphics" / "bidi_preview.rvn"
+        image = project / "raven-bidi-preview.ppm"
+        for fallback_env in (missing_shape, missing_bidi, missing_font):
+            reference = None
+            for mode in ("run", "--vm"):
+                image.unlink(missing_ok=True)
+                run([raven, mode, form], cwd=project, env=fallback_env, expected="false\ntrue\nfalse\ntrue")
+                data = image.read_bytes()
+                header = b"P6\n640 360\n255\n"
+                if not data.startswith(header) or len(data) != len(header) + 640*360*3:
+                    raise RuntimeError("Invalid optional shaping fallback image")
+                pixels = data[len(header):]
+                if pixels == pixels[:3] * (640 * 360):
+                    raise RuntimeError("Optional shaping fallback rendered only a flat color")
+                if reference is not None and data != reference:
+                    raise RuntimeError("Fallback image differs across AST and VM")
+                reference = data
+            fallback_images.append(reference)
+        if fallback_images[0] != fallback_images[1] or fallback_images[0] == fallback_images[2]:
+            raise RuntimeError("Expected consistent basic-font fallback and distinct bitmap fallback")
+        print("Shaping and font runtime absence: actual fallback images verified.")
+
     for name, filename, width, height, expected in cases:
+        case_env = text_env if name in ("font_preview", "bidi_preview") else env
         source = project / "examples" / "graphics" / (name + ".rvn")
         bytecode = project / "example.rvc"
         standalone = project / ("game executable" + suffix)
@@ -125,12 +192,12 @@ def graphics_smoke(bin_dir, examples, work, env):
             if mode == "AST":
                 command = [raven, "run", source]
             elif mode == "serialized VM":
-                run([ravenc, source, "-o", bytecode], cwd=project, env=env)
+                run([ravenc, source, "-o", bytecode], cwd=project, env=case_env)
                 command = [rvm, bytecode]
             else:
-                run([raven, "build", source, "-o", standalone], cwd=project, env=env)
+                run([raven, "build", source, "-o", standalone], cwd=project, env=case_env)
                 command = [standalone]
-            run(command, cwd=project, env=env, expected=expected)
+            run(command, cwd=project, env=case_env, expected=expected)
             data = image.read_bytes()
             header = f"P6\n{width} {height}\n255\n".encode("ascii")
             if not data.startswith(header) or len(data) != len(header) + width * height * 3:
@@ -141,6 +208,8 @@ def graphics_smoke(bin_dir, examples, work, env):
             if reference is not None and data != reference:
                 raise RuntimeError(f"{name} {mode}: image differs from interpreter")
             reference = data
+        if name == "bidi_preview" and reference in fallback_images:
+            raise RuntimeError("Shaped output matches an unavailable-runtime fallback")
         print(f"Graphics example {name}: identical AST, serialized VM and standalone images.")
 
 
@@ -172,18 +241,7 @@ def main():
         home.mkdir()
         work.mkdir()
         env = isolated_env(home)
-        # The optional test font is an explicitly selected fixture, never
-        # a runtime search-path override. Keep all other Raven vars isolated.
-        font_fixture = os.environ.get("RAVEN_TEST_FONT")
-        if font_fixture:
-            font_path = Path(font_fixture).resolve(strict=True)
-            if not font_path.is_file():
-                raise RuntimeError("RAVEN_TEST_FONT must identify a font file")
-            env["RAVEN_TEST_FONT"] = str(font_path)
-        if os.environ.get("RAVEN_TEST_SHAPING") == "1":
-            if not font_fixture:
-                raise RuntimeError("RAVEN_TEST_SHAPING requires RAVEN_TEST_FONT")
-            env["RAVEN_TEST_SHAPING"] = "1"
+        text_env = text_test_environment(env)
         banner = run([bin_source / tools[0], "--version"], cwd=work, env=env)
         match = re.match(r"^Raven (\d+\.\d+\.\d+)(?:\s|$)", banner)
         if not match:
@@ -244,7 +302,7 @@ def main():
                     raise RuntimeError(f"Package depends on the build machine's Homebrew libraries: {libraries}")
         smoke(extracted_bin, work, env, version)
         graphics_smoke(extracted_bin, extracted / name / "examples" / "graphics",
-                       temp / "archive graphics", env)
+                       temp / "archive graphics", env, text_env)
 
         install_prefix = temp / "installed Raven"
         installer_env = dict(env, RAVEN_INSTALL_PREFIX=str(install_prefix),
@@ -265,7 +323,7 @@ def main():
             raise RuntimeError("Installed Unicode data license is missing or changed")
         smoke(install_prefix / "bin", work, env, version)
         graphics_smoke(install_prefix / "bin", extracted / name / "examples" / "graphics",
-                       temp / "installed graphics", env)
+                       temp / "installed graphics", env, text_env)
         if args.include_editor:
             installed_editor = home / ".vscode" / "extensions" / "raven-lang"
             for relative in ("package.json", "language-configuration.json", "out/extension.js"):

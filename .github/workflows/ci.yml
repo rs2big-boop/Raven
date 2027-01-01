@@ -13,11 +13,16 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Fetch pinned text test font
+      run: python scripts/fetch_test_font.py --out "${{ runner.temp }}/raven-text-font/DejaVuSans.ttf"
 
     - name: Install Dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y cmake g++ libgtest-dev libssl-dev libsdl2-dev libfreetype-dev libharfbuzz-dev libfribidi-dev fonts-dejavu-core
+        sudo apt-get install -y cmake g++ libgtest-dev libssl-dev libsdl2-dev libfreetype-dev libharfbuzz-dev libfribidi-dev
 
     - name: Configure CMake
       run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON
@@ -27,7 +32,7 @@ jobs:
 
     - name: Run Full Test Suite
       env:
-        RAVEN_TEST_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+        RAVEN_TEST_FONT: ${{ runner.temp }}/raven-text-font/DejaVuSans.ttf
         RAVEN_TEST_SHAPING: "1"
       run: ctest --test-dir build --output-on-failure --no-tests=error
 
@@ -117,6 +122,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch pinned text test font
+        run: python scripts/fetch_test_font.py --out "${{ runner.temp }}/raven-text-font/DejaVuSans.ttf"
 
       - name: Install Windows dependencies
         if: runner.os == 'Windows'
@@ -147,9 +157,17 @@ jobs:
           if errorlevel 1 exit /b 1
           rem Standalone binaries still need the runtime's shared dependencies.
           set "PATH=%CD%\build\Release;%VCPKG_INSTALLATION_ROOT%\installed\x64-windows\bin;%PATH%"
-          set "RAVEN_TEST_FONT=%WINDIR%\Fonts\arial.ttf"
+          set "RAVEN_TEST_FONT=%RUNNER_TEMP%\raven-text-font\DejaVuSans.ttf"
+          set "RAVEN_TEST_SHAPING=1"
           ctest --test-dir build -C Release --output-on-failure --no-tests=error
 
       - name: Run tests on macOS
         if: runner.os == 'macOS'
-        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+        env:
+          RAVEN_TEST_FONT: ${{ runner.temp }}/raven-text-font/DejaVuSans.ttf
+          RAVEN_TEST_SHAPING: "1"
+        run: |
+          export RAVEN_FREETYPE_LIBRARY="$(brew --prefix freetype)/lib/libfreetype.6.dylib"
+          export RAVEN_HARFBUZZ_LIBRARY="$(brew --prefix harfbuzz)/lib/libharfbuzz.0.dylib"
+          export RAVEN_FRIBIDI_LIBRARY="$(brew --prefix fribidi)/lib/libfribidi.0.dylib"
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error

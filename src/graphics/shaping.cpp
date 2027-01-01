@@ -76,8 +76,8 @@ struct Api {
 #undef MEMBER
     bool load(){
 #ifdef _WIN32
-        const char* hb_names[]={"harfbuzz.dll","libharfbuzz-0.dll"};
-        const char* fb_names[]={"fribidi.dll","libfribidi-0.dll"};
+        const char* hb_names[]={"harfbuzz.dll","libharfbuzz-0.dll","harfbuzz-0.dll"};
+        const char* fb_names[]={"fribidi.dll","libfribidi-0.dll","fribidi-0.dll"};
 #elif defined(__APPLE__)
         const char* hb_names[]={"libharfbuzz.0.dylib","libharfbuzz.dylib","/opt/homebrew/lib/libharfbuzz.0.dylib","/usr/local/lib/libharfbuzz.0.dylib"};
         const char* fb_names[]={"libfribidi.0.dylib","libfribidi.dylib","/opt/homebrew/lib/libfribidi.0.dylib","/usr/local/lib/libfribidi.0.dylib"};

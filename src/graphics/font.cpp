@@ -56,7 +56,7 @@ public:
         if(library)return true;
         const auto* override_path=std::getenv("RAVEN_FREETYPE_LIBRARY");
 #ifdef _WIN32
-        const char* names[]={"freetype.dll","libfreetype-6.dll"};
+        const char* names[]={"freetype.dll","libfreetype-6.dll","freetype-6.dll"};
 #elif defined(__APPLE__)
         const char* names[]={"libfreetype.6.dylib","libfreetype.dylib",
             "/opt/homebrew/lib/libfreetype.6.dylib","/usr/local/lib/libfreetype.6.dylib"};

@@ -1204,6 +1204,10 @@ TEST(GraphicsTest, OptionalShapingVisualRunsAndCarets) {
     ASSERT_EQ(mark.glyphs.size(),2u);EXPECT_EQ(mark.glyphs[0].cluster,0u);EXPECT_EQ(mark.glyphs[1].cluster,0u);
     ASSERT_EQ(mark.clusters.size(),1u);EXPECT_EQ(mark.caret(2),mark.caret(0));
     EXPECT_EQ(mark.caret(4),0);
+    // A glyph cluster may contain two independently editable graphemes.
+    const auto ligature=shaper->layout("fi");
+    ASSERT_EQ(ligature.glyphs.size(),1u);
+    ASSERT_EQ(ligature.clusters.size(),1u);
     // Arabic lam-alef forms a contextual ligature in the DejaVu test face.
     auto arabic=shaper->layout("\xd8\xb3\xd9\x84\xd8\xa7\xd9\x85");
     EXPECT_TRUE(arabic.rtl);EXPECT_EQ(clusters(arabic),(std::vector<std::uint32_t>{6,2,0}));
@@ -1232,6 +1236,9 @@ TEST(GraphicsTest, OptionalShapingVisualRunsAndCarets) {
     EXPECT_TRUE(u::render(t,canvas));EXPECT_FALSE(u::render(t,canvas));
     u::edit(t,std::array{gfx::TextEdit{gfx::EditAction::Home,""}});
     EXPECT_TRUE(u::render(t,canvas));EXPECT_FALSE(u::render(t,canvas));
+    u::widget(t,id,{K::TextField,"fi",true,false});
+    EXPECT_TRUE(u::edit(t,std::array{gfx::TextEdit{gfx::EditAction::Backspace,""}}));
+    EXPECT_EQ(u::value(t,id),"f");
     u::close(t);gfx::close(canvas);gfx::font::close(font);
 }
 

@@ -398,3 +398,15 @@ navigation, ligature-internal caret affinity, font fallback, multiline bidi,
 selection, clipboard or IME preedit. Retained text fields separately implement logical Unicode 17 extended-grapheme editing. The basic and shaped handles can
 coexist. See `examples/graphics/bidi_preview.rvn` and `bidi_window.rvn`;
 set `RAVEN_TEST_FONT` to a font that includes the scripts being displayed.
+
+### Cross-platform package qualification
+
+The package matrix uses a hash-pinned DejaVu Sans 2.37 test fixture and
+explicitly selected optional dynamic font/shaping runtimes for the extracted
+and installed package tests. On Windows the dynamic x64 vcpkg DLLs are
+staged for these test subprocesses only, separately from the static build
+headers; on macOS the probes use the host Homebrew dylibs. The package smoke
+test runs the mixed-direction form on the chosen runtimes and again with
+each optional library deliberately unavailable, without adding the font
+or runtime DLLs/dylibs to Raven's distribution. Actual platform qualification
+requires the corresponding CI jobs to pass.
