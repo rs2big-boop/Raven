@@ -691,13 +691,22 @@ void Interpreter::register_builtins() {
             static_cast<uint8_t>(gfx_int(args[start+1], "green", 0, 255)),
             static_cast<uint8_t>(gfx_int(args[start+2], "blue", 0, 255)), 255};
     };
-    def("gfx_available", 0, [](Interpreter&, const std::vector<Value>&) -> Value {
+    const auto gfx_require_window_permission = [](Interpreter& interp,const char* name) {
+        // SDL2 probing itself can load a native library, including one selected
+        // by RAVEN_SDL2_LIBRARY. Apply the FFI policy before touching the loader.
+        if (interp.sandbox().enabled && !interp.sandbox().allow_ffi)
+            throw RuntimeError(Token{TokenType::Identifier,name,0,0},
+                               "Security violation: SDL2 native library loading is blocked by sandbox policy.");
+    };
+    def("gfx_available", 0, [gfx_require_window_permission](Interpreter& interp, const std::vector<Value>&) -> Value {
+        gfx_require_window_permission(interp,"gfx_available");
         return Value(graphics::window_available());
     });
     def("gfx_canvas", 2, [gfx_int](Interpreter&, const std::vector<Value>& a) -> Value {
         return Value(static_cast<double>(graphics::canvas(gfx_int(a[0],"width",1,4096),gfx_int(a[1],"height",1,4096))));
     });
-    def("gfx_open", 3, [gfx_int](Interpreter&, const std::vector<Value>& a) -> Value {
+    def("gfx_open", 3, [gfx_int,gfx_require_window_permission](Interpreter& interp, const std::vector<Value>& a) -> Value {
+        gfx_require_window_permission(interp,"gfx_open");
         if (!a[0].is_string()) throw std::runtime_error("gfx_open expects a title string.");
         return Value(static_cast<double>(graphics::open_window(a[0].as_string(),gfx_int(a[1],"width",1,4096),gfx_int(a[2],"height",1,4096))));
     });

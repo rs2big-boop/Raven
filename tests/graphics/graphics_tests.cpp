@@ -90,6 +90,31 @@ TEST(GraphicsTest, InterpreterAndCorvusDrawSamePixels) {
     EXPECT_EQ(bytecode.str(),expected);
 }
 
+TEST(GraphicsTest, SandboxRejectsDynamicWindowLoadingButAllowsHeadlessDrawing) {
+    std::ostringstream out;
+    Interpreter interp(out);
+    SandboxConfig sandbox;
+    sandbox.enabled=true;
+    sandbox.allow_ffi=false;
+    interp.set_sandbox(sandbox);
+    const auto call=[&](const char* name,std::vector<Value> args) {
+        return interp.globals()->get(Token{TokenType::Identifier,name,1,1})
+            .as_callable()->call(interp,args);
+    };
+    // Both availability probing and window creation may load native code.
+    // Deny them before consulting SDL or any environment-provided library.
+    EXPECT_THROW(call("gfx_available",{}),RuntimeError);
+    EXPECT_THROW(call("gfx_open",{Value("sandbox"),Value(8.0),Value(8.0)}),RuntimeError);
+    const auto frame=call("gfx_canvas",{Value(8.0),Value(8.0)});
+    call("gfx_clear",{frame,Value(1.0),Value(2.0),Value(3.0)});
+    const auto pixel=call("gfx_get_pixel",{frame,Value(0.0),Value(0.0)}).as_array();
+    ASSERT_EQ(pixel->size(),3u);
+    EXPECT_EQ((*pixel)[0].as_number(),1);
+    EXPECT_EQ((*pixel)[1].as_number(),2);
+    EXPECT_EQ((*pixel)[2].as_number(),3);
+    call("gfx_close",{frame});
+}
+
 TEST(GraphicsTest, OptionalSDL2DummyWindow) {
     const char* driver=std::getenv("SDL_VIDEODRIVER");
     if(!driver || std::string(driver)!="dummy") GTEST_SKIP() << "Set SDL_VIDEODRIVER=dummy to run display smoke.";

@@ -28,7 +28,13 @@ search path (Linux: libSDL2-2.0.so.0; Windows: SDL2.dll; macOS:
 libSDL2.dylib or SDL2.framework). To choose an explicit runtime library
 path, set `RAVEN_SDL2_LIBRARY`. Raven dynamically loads SDL2; it does not
 bundle SDL2 in its release archives. `gfx_available()` checks the library,
-not whether an interactive display is available.
+not whether an interactive display is available. The interpreter's FFI
+sandbox permission is required for both `gfx_available()` and
+`gfx_open()` because either can dynamically load native SDL2 code.
+Headless drawing does not require that permission. This is a capability
+check, not an isolation boundary: graphics handles are process-global,
+and untrusted programs should run in separate OS processes with appropriate
+resource and filesystem limits.
 
 ```sh
 raven run examples/graphics/window_smoke.rvn
