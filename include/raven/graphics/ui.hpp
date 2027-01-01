@@ -65,6 +65,7 @@ struct WidgetSpec {
     WidgetKind kind=WidgetKind::Label;
     std::string label;
     bool enabled=true,checked=false;
+    UiTextAlign text_align=UiTextAlign::Left;
     bool operator==(const WidgetSpec&) const = default;
 };
 struct Theme {

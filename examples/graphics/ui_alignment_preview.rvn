@@ -1,0 +1,28 @@
+// Dashboard with padded start, center and end labels, plus aligned controls.
+let w=480;let h=320;
+let t=gfx_ui_create(["column",0,0,0,16,8]);
+let header=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+let left=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+let center=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+let right=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+let controls=gfx_ui_add(t,0,["row",0,46,0,0,10]);
+let check=gfx_ui_add(t,controls,["leaf",0,0,1,0,0]);
+let done=gfx_ui_add(t,controls,["leaf",0,0,1,0,0]);
+let progress=gfx_ui_add(t,0,["leaf",0,44,0,0,0]);
+gfx_ui_theme(t,[[18,27,41],[25,40,54],[39,64,80],[47,86,98],[62,102,119],[48,58,70],[235,243,244],[121,210,194],2]);
+gfx_ui_widget(t,header,["label","Raven Workspace",true,false,"center"]);
+gfx_ui_widget(t,left,["label","Left: Projects",true,false,"left"]);
+gfx_ui_widget(t,center,["label","Center: Overview",true,false,"center"]);
+gfx_ui_widget(t,right,["label","Right: 3 ready",true,false,"right"]);
+gfx_ui_widget(t,check,["checkbox","Sync",true,true,"center"]);
+gfx_ui_widget(t,done,["button","Continue",true,false,"center"]);
+gfx_ui_widget(t,progress,["progress","Ready 72%",true,false,"right"]);
+gfx_ui_set_number(t,progress,720);
+gfx_ui_layout(t,w,h);gfx_ui_damage(t,true);
+let c=gfx_canvas(w,h);
+println(gfx_ui_render(t,c,false));
+println(gfx_ui_render(t,c,false));
+gfx_ui_widget(t,right,["label","Right: 4 ready",true,false,"right"]);
+println(gfx_ui_render(t,c,false));
+println(gfx_save_ppm(c,"raven-alignment.ppm"));
+gfx_ui_close(t);gfx_close(c);

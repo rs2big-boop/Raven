@@ -1214,6 +1214,8 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
              p.width<0||p.height<0||p.width>max_ui_geometry||p.height>max_ui_geometry);
         if(invalid_geometry||p.text.size()>256||
            p.selection_begin>p.selection_end||p.selection_end>p.text.size()||
+           p.text_align>UiTextAlign::Right||
+           (p.text_align!=UiTextAlign::Left&&(p.caret>=0||p.selection_begin!=p.selection_end||p.text_scroll))||
            p.range_kind>UiRangeKind::Progress||p.range_value>ui_range_max||
            (p.range_kind!=UiRangeKind::None&&(p.checkbox||p.caret>=0||p.selection_begin!=p.selection_end))||
            p.text_scroll<0||p.text_scroll>1048576||(p.font&&!detail::single_line_utf8(p.text)))
@@ -1262,6 +1264,15 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
             clipped_rect(bx,by,side,side,p.accent);
             if(!p.checked&&side>2)clipped_rect(bx+1,by+1,side-2,side-2,p.background);
             text_x=bx+side+4;
+        }
+        // Keep the default path identical and avoid measuring left-aligned
+        // text. Align relative to the raw widget (not its scissor), so a
+        // scroll or damage rectangle never changes the text's position.
+        if(p.text_align!=UiTextAlign::Left&&!p.text.empty()){
+            const int text_width=p.font?font::measure(p.font,p.text).width:text_size(p.text,scale).width;
+            const int available=std::max(0,p.x+p.width-std::min(8,p.width)-text_x);
+            const int extra=std::max(0,available-text_width);
+            text_x+=p.text_align==UiTextAlign::Center?extra/2:extra;
         }
         if(p.font&&p.font!=measured_font){measured_font=p.font;measured_line_height=font::measure(p.font,"").line_height;}
         const int line_height=p.font?measured_line_height:8*scale;

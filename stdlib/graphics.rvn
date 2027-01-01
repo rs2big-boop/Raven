@@ -92,6 +92,9 @@ fn graphics_ui_clicked(tree,node,input) {
 fn graphics_ui_widget(tree,node,kind,label,enabled,checked) {
     gfx_ui_widget(tree,node,[kind,label,enabled,checked]);
 }
+fn graphics_ui_widget_aligned(tree,node,kind,label,enabled,checked,alignment) {
+    gfx_ui_widget(tree,node,[kind,label,enabled,checked,alignment]);
+}
 fn graphics_ui_render(tree,canvas,force) { return gfx_ui_render(tree,canvas,force); }
 fn graphics_ui_dispatch(tree,input,tab,activate) {
     return gfx_ui_dispatch(tree,input,tab,activate);

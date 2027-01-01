@@ -3243,3 +3243,114 @@ TEST(GraphicsTest, WideScrollRoutingMatchesReverseGeometryOracle) {
     for(auto id:actual.scrolls)if(id!=target)EXPECT_EQ(ui::scroll_info(actual.tree,id).offset,0);
     ui::close(actual.tree);ui::close(reference.tree);
 }
+
+TEST(GraphicsTest, RetainedTextAlignmentExactBitmapAndDamageRepaint) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using T=gfx::UiTextAlign;
+    auto tree=ui::create({D::Column,0,0,0,0,0});
+    auto a=ui::add(tree,0,{D::Leaf,0,30,0,0,0}),
+         b=ui::add(tree,0,{D::Leaf,0,30,0,0,0}),
+         c=ui::add(tree,0,{D::Leaf,0,30,0,0,0});
+    ui::widget(tree,a,{K::Label,"X",true,false});
+    ui::widget(tree,b,{K::Label,"X",true,false,T::Center});
+    ui::widget(tree,c,{K::Label,"X",true,false,T::Right});
+    ui::layout(tree,100,90);ui::damage_repaint(tree,true);
+    const auto frame=gfx::canvas(100,90),reference=gfx::canvas(100,90);
+    const ui::Theme theme{};
+    gfx::clear(reference,theme.background);
+    gfx::text(reference,8,7,"X",2,theme.foreground);
+    gfx::text(reference,44,37,"X",2,theme.foreground);
+    gfx::text(reference,80,67,"X",2,theme.foreground);
+    ASSERT_TRUE(ui::render(tree,frame));
+    for(int y=0;y<90;++y)for(int x=0;x<100;++x)
+        ASSERT_EQ(gfx::get_pixel(frame,x,y),gfx::get_pixel(reference,x,y));
+    const auto before=ui::stats(tree);
+    EXPECT_FALSE(ui::render(tree,frame));
+    ui::widget(tree,b,{K::Label,"X",true,false,T::Right});
+    ASSERT_TRUE(ui::render(tree,frame));
+    const auto changed=ui::stats(tree);
+    EXPECT_EQ(changed.layout_passes,before.layout_passes);
+    EXPECT_EQ(changed.partial_paints,before.partial_paints+1);
+    EXPECT_EQ(changed.last_paint_pixels,3000u);
+    EXPECT_EQ(changed.widget_capacity_bytes,before.widget_capacity_bytes);
+    EXPECT_EQ(changed.paint_capacity_bytes,before.paint_capacity_bytes);
+    ASSERT_TRUE(ui::render(tree,reference,true));
+    for(int y=0;y<90;++y)for(int x=0;x<100;++x)
+        ASSERT_EQ(gfx::get_pixel(frame,x,y),gfx::get_pixel(reference,x,y));
+    EXPECT_THROW(ui::widget(tree,a,{K::TextField,"X",true,false,T::Center}),std::runtime_error);
+    EXPECT_THROW(ui::widget(tree,a,{K::Label,"X",true,false,static_cast<T>(3)}),std::runtime_error);
+    EXPECT_FALSE(ui::render(tree,reference)); // invalid requests did not mutate
+    ui::close(tree);gfx::close(frame);gfx::close(reference);
+}
+
+TEST(GraphicsTest, TextAlignmentClippingAndOverflowKeepRawGeometry) {
+    using T=gfx::UiTextAlign;
+    const gfx::Color bg{1,2,3},fg{255,255,255};
+    auto a=gfx::canvas(100,30),b=gfx::canvas(100,30);
+    gfx::UiPaint p{0,0,100,30,bg,fg,fg,"X",false,false,false,false};
+    p.text_align=T::Center;
+    const std::array full{p};
+    gfx::paint_ui(a,100,30,bg,2,full);
+    // Clip at an arbitrary horizontal boundary: the text must not recenter.
+    const std::array clips{gfx::UiDamage{50,0,50,30}};
+    gfx::paint_ui(b,100,30,bg,2,full,std::nullopt,std::nullopt,clips);
+    for(int y=0;y<30;++y)for(int x=0;x<100;++x)
+        ASSERT_EQ(gfx::get_pixel(b,x,y),x>=50?gfx::get_pixel(a,x,y):bg);
+    p.text="long long long long long";
+    p.text_align=T::Left;
+    gfx::paint_ui(a,100,30,bg,2,std::span<const gfx::UiPaint>(&p,1));
+    p.text_align=T::Right;
+    gfx::paint_ui(b,100,30,bg,2,std::span<const gfx::UiPaint>(&p,1));
+    for(int y=0;y<30;++y)for(int x=0;x<100;++x)
+        ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    p.caret=0;
+    EXPECT_THROW(gfx::paint_ui(b,100,30,bg,2,std::span<const gfx::UiPaint>(&p,1)),std::runtime_error);
+    gfx::close(a);gfx::close(b);
+}
+
+TEST(GraphicsTest, OptionalScalableTextAlignmentUsesFontMetrics) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using T=gfx::UiTextAlign;
+    const auto* path=std::getenv("RAVEN_TEST_FONT");
+    if(!path||!*path)GTEST_SKIP()<<"Set RAVEN_TEST_FONT for scalable font test.";
+    ASSERT_TRUE(gfx::font::available());
+    const auto f=gfx::font::load(path,24);
+    const std::string label="Raven";
+    const auto m=gfx::font::measure(f,label);
+    ASSERT_LT(m.width,184);ASSERT_LT(m.line_height,60);
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    const auto n=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    auto frame=gfx::canvas(200,60),ref=gfx::canvas(200,60);
+    ui::layout(t,200,60);ui::set_font(t,f);
+    const ui::Theme theme{};
+    for(auto align:{T::Center,T::Right}){
+        ui::widget(t,n,{K::Label,label,true,false,align});
+        ASSERT_TRUE(ui::render(t,frame));
+        gfx::clear(ref,theme.background);
+        const int extra=184-m.width;
+        gfx::font_text(ref,f,8+(align==T::Center?extra/2:extra),(60-m.line_height)/2,label,theme.foreground);
+        for(int y=0;y<60;++y)for(int x=0;x<200;++x)
+            ASSERT_EQ(gfx::get_pixel(frame,x,y),gfx::get_pixel(ref,x,y));
+    }
+    ui::close(t);gfx::close(frame);gfx::close(ref);gfx::font::close(f);
+}
+
+TEST(GraphicsTest, TextAlignmentOptionalWidgetFieldMatchesAstVm) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,a,["label","X",true,false,"center"]);
+        gfx_ui_layout(t,100,30);let c=gfx_canvas(100,30);
+        println(gfx_ui_render(t,c,false),gfx_ui_render(t,c,false));
+        println(gfx_get_pixel(c,44,7),gfx_get_pixel(c,8,7));
+        gfx_ui_widget(t,a,["label","X",true,false,"right"]);
+        println(gfx_ui_render(t,c,false));
+        println(gfx_get_pixel(c,80,7),gfx_get_pixel(c,44,7));
+        gfx_close(c);gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true false\n[230, 242, 251] [14, 21, 34]\ntrue\n[230, 242, 251] [14, 21, 34]\n");
+    EXPECT_EQ(vmout.str(),ast.str());
+}

@@ -129,6 +129,7 @@ inline UiRangeTrack ui_range_track(int x,int width){
     return {x+padding,width-2*padding};
 }
 inline constexpr int ui_range_max=1000;
+enum class UiTextAlign : std::uint8_t { Left, Center, Right };
 // Single-lock software UI paint batch. Text is clipped to each widget.
 struct UiPaint {
     int x,y,width,height;
@@ -141,7 +142,9 @@ struct UiPaint {
     std::uint16_t selection_begin=0,selection_end=0; // relative to text
     std::uint16_t range_value=0;
     UiRangeKind range_kind=UiRangeKind::None;
-    bool range_enabled=true;
+    // Share the last byte for paint commands on common 64-bit ABIs.
+    bool range_enabled:1=true;
+    UiTextAlign text_align:7=UiTextAlign::Left;
 };
 std::uint64_t validate_ui_canvas(Handle,int width,int height);
 struct UiDamage {int x,y,width,height;};

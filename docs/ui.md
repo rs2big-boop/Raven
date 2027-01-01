@@ -81,6 +81,16 @@ fallback). Checked state applies only to checkboxes; use
 `gfx_ui_checked(tree,node)` to read it. Widget state and paint commands are
 stored separately, so pure layout records remain compact.
 
+An optional fifth widget field sets horizontal text alignment:
+`["label","Title",true,false,"center"]` (or `"left"` / `"right"`).
+Existing four-field calls remain left-aligned. Alignment is relative to
+the widget's padded text area (after a checkbox indicator, if present),
+using bitmap cell size or scalable font metrics. Labels that are wider
+than their area keep the original left edge and clip rather than move
+off-screen. Multiline bitmap labels align as a block. Text fields retain
+left alignment and their existing editable caret/selection geometry.
+Alignment changes invalidate only the affected widget, not the layout.
+
 `gfx_ui_dispatch(tree,input,tab_direction,activate)` uses the map returned
 by `gfx_poll`, a tab direction (-1 backward, 0 none, +1 forward) and a
 boolean activation key edge. It returns

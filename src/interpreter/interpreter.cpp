@@ -804,8 +804,8 @@ void Interpreter::register_builtins() {
     });
     def("gfx_ui_widget",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         using graphics::ui::WidgetKind;
-        if(!a[2].is_array()||a[2].as_array()->size()!=4)
-            throw std::runtime_error("UI widget expects [kind,label,enabled,checked].");
+        if(!a[2].is_array()||(a[2].as_array()->size()!=4&&a[2].as_array()->size()!=5))
+            throw std::runtime_error("UI widget expects [kind,label,enabled,checked] or an optional alignment.");
         const auto& spec=*a[2].as_array();
         if(!spec[0].is_string()||!spec[1].is_string())
             throw std::runtime_error("UI widget type and label must be strings.");
@@ -820,7 +820,15 @@ void Interpreter::register_builtins() {
         else if(name=="slider")kind=WidgetKind::Slider;
         else if(name=="progress")kind=WidgetKind::Progress;
         else throw std::runtime_error("Invalid UI widget type.");
-        graphics::ui::widget(ui_handle(a[0]),ui_node(a[1]),{kind,spec[1].as_string(),ui_bool(spec[2]),ui_bool(spec[3])});
+        auto align=graphics::UiTextAlign::Left;
+        if(spec.size()==5){
+            if(!spec[4].is_string())throw std::runtime_error("UI text alignment must be left, center or right.");
+            const auto& name=spec[4].as_string();
+            if(name=="center")align=graphics::UiTextAlign::Center;
+            else if(name=="right")align=graphics::UiTextAlign::Right;
+            else if(name!="left")throw std::runtime_error("UI text alignment must be left, center or right.");
+        }
+        graphics::ui::widget(ui_handle(a[0]),ui_node(a[1]),{kind,spec[1].as_string(),ui_bool(spec[2]),ui_bool(spec[3]),align});
         return Value();
     });
     def("gfx_ui_checked",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {

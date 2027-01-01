@@ -472,6 +472,9 @@ struct Tree {
             throw std::runtime_error("Only panels can be container widgets.");
         if(spec.kind!=WidgetKind::CheckBox&&spec.checked)
             throw std::runtime_error("Only checkboxes have checked state.");
+        if(spec.text_align>UiTextAlign::Right||
+           (spec.kind==WidgetKind::TextField&&spec.text_align!=UiTextAlign::Left))
+            throw std::runtime_error("Invalid UI text alignment (text fields are left-aligned).");
         if(spec.kind==WidgetKind::TextField&&!detail::single_line_utf8(spec.label))
             throw std::runtime_error("UI text field requires valid single-line UTF-8.");
         const auto end=static_cast<std::uint16_t>(spec.kind==WidgetKind::TextField?spec.label.size():0);
@@ -992,10 +995,10 @@ struct Tree {
                     selection.end=std::max(selection.end,prefix)-prefix;
                 }
             }
-            paint.push_back({b.x,b.y,b.width,b.height,background,colors.foreground,colors.accent,visible,
+            paint.push_back(UiPaint{b.x,b.y,b.width,b.height,background,colors.foreground,colors.accent,visible,
                 s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret,selected,scroll,
                 static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
-                static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled});
+                static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,s.text_align});
             if(!scroll_states.empty())paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
         }
         // Scrollbars use the same clipped paint commands as panels. Their
@@ -1005,7 +1008,7 @@ struct Tree {
             const auto clip=intersection(b,ancestor);
             if(!clip.width||!clip.height)return;
             if(partial&&!intersection(clip,damage).width)return;
-            paint.push_back({b.x,b.y,b.width,b.height,color,colors.foreground,colors.accent,
+            paint.push_back(UiPaint{b.x,b.y,b.width,b.height,color,colors.foreground,colors.accent,
                              {},true,false,false,false});
             paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
         };
