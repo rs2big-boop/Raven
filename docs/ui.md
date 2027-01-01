@@ -175,7 +175,7 @@ non-text control has focus. This is independent of the legacy
 and `ui_overflow` when the 256-event prefix is full. Actions 0–6 are
 the text-edit IDs above; 7 is a primary mouse press at x/y, 8 is
 forward Tab, 9 backward Tab, 10 keyboard activation (Return, Space,
-keypad Enter), 11 visual left, 12 visual right. Actions 13–19 map to explicit edit IDs 9–15 respectively. Shift+Left/Right produces 15/16, Shift+Home/End 17/18, Ctrl+A or GUI+A 19. The legacy text_events snapshot retains its old logical edit IDs. Non-insert events use an empty string. Repeated edit keys
+keypad Enter), 11 visual left, 12 visual right. Actions 13–19 map to explicit edit IDs 9–15 respectively. Shift+Left/Right produces 15/16, Shift+Home/End 17/18, Ctrl+A or GUI+A 19. Optional pointer drag actions 20/21/22 are described below. The legacy text_events snapshot retains its old logical edit IDs. Non-insert events use an empty string. Repeated edit keys
 are retained, repeated Tab/activation keys are ignored. Mouse/Tab/text
 entries retain SDL queue order, including equal timestamps. Hover uses
 the final mouse position and is tested once per dispatch; a pointer
@@ -288,8 +288,7 @@ midpoint ties prefer the left stop; when several positions coincide at
 the focused field's current x, the existing affinity is retained.
 `gfx_font_hit_caret(font,text,x)` exposes the font-only hit test, returning
 `[logical_utf8_byte,content_x,trailing_affinity]` with x measured from
-the line origin. Pointer dragging and clipboard remain
-future work. See `examples/graphics/ui_pointer_caret_preview.rvn` and
+the line origin. Clipboard remains future work. Ordered pointer dragging is described below. See `examples/graphics/ui_pointer_caret_preview.rvn` and
 `bidi_window.rvn`.
 
 With a shaped font argument, `ui_text_edits_bench` additionally measures
@@ -317,8 +316,45 @@ rectangles, including partial ligatures at their font-authored caret
 positions. The spans are computed from the already-cached shaped layout
 only when a selected field needs paint, without additional retained
 per-field buffers. The bitmap fallback clips highlights to the visible
-cells. Selection changes invalidate paint, not layout. Mouse drag,
-clipboard and composition IME preedit are not yet implemented.
+cells. Selection changes invalidate paint, not layout. Clipboard and composition IME preedit are not yet implemented.
 See `examples/graphics/ui_selection_preview.rvn`. The optional shaped-font
 benchmark reports 10,000 cached selection-span computations separately
 from painting and also reports retained widget/paint capacity bytes.
+
+### Ordered pointer drag selection
+
+Enable `gfx_ui_input(window,true)`, `gfx_ui_drag_input(window,true)`
+and `gfx_ui_pointer_caret(tree,true)` for desktop text-field drag
+selection. The opt-in drag stream appends these IDs without changing
+the old edit/focus actions:
+
+| Ordered action | Meaning |
+| --- | --- |
+| 20 | Primary pointer move while pressed, at x/y |
+| 21 | Primary pointer release, at x/y |
+| 22 | Cancel capture (focus loss, lost primary state or disabling capture) |
+
+The legacy snapshot path and ordered input without drag opt-in retain
+their old event streams. Consecutive motion samples are coalesced into
+the final coordinates (including across SDL retrieval batches) but
+never across another routed event. Press captures the focused text
+field; dragging over other controls does not activate or focus them.
+Hit tests use the scroll of the displayed frame; moving past either
+horizontal field edge selects to that visual line endpoint. Release
+at the same x as the previous move does not advance the caret again
+after scrolling. Release, keyboard edits, focus changes, geometry
+changes and an overflowed prefix terminate capture while preserving
+the selected range. A lost release cannot leave an active drag after
+an overflow; pass the complete `gfx_poll` map including `ui_overflow`
+to the dispatcher. Native callers can pass the optional overflow
+boolean to `ui::dispatch_events`. Synthetic input maps may omit it.
+
+Headless code can send the same ordered actions; no SDL dependency is
+required for selection or rendering. See
+`examples/graphics/ui_drag_preview.rvn` and the interactive
+`ui_ordered.rvn` / `bidi_window.rvn` examples. Continuous
+time-based auto-scrolling outside the field, clipboard and native IME
+composition are future work. The Release `ui_text_edits_bench` target
+reports 100,000 pointer move dispatches with one captured text field
+(ASCII and optionally cached shaped Hebrew), excluding SDL polling,
+Raven map conversion and painting.

@@ -19,6 +19,7 @@ if(path!=""&&gfx_font_available()){
 }
 gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""]]});
 gfx_ui_input(window,true);
+gfx_ui_drag_input(window,true);
 // Keep committed text enabled for the desktop form, including across focus
 // changes within a poll. Edits aimed at non-text controls are ignored.
 gfx_text_input(window,true);

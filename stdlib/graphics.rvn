@@ -118,3 +118,5 @@ fn graphics_ui_pointer_caret(tree,enabled) { gfx_ui_pointer_caret(tree,enabled);
 fn graphics_font_hit_caret(font,text,x) { return gfx_font_hit_caret(font,text,x); }
 
 fn graphics_ui_selection(tree,node) { return gfx_ui_selection(tree,node); }
+
+fn graphics_ui_drag_input(window,enabled) { return gfx_ui_drag_input(window,enabled); }

@@ -18,7 +18,8 @@ if(path!=""&&gfx_font_shaping_available()){
     font=gfx_font_load_shaped(path,25);gfx_ui_font(t,font);
 }
 gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""]]});
-gfx_ui_input(window,true);gfx_text_input(window,true);
+gfx_ui_input(window,true);
+gfx_ui_drag_input(window,true);gfx_text_input(window,true);
 let running=true;let frames=0;
 while(running){
     let input=gfx_poll(window);

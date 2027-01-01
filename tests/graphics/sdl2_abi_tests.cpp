@@ -247,3 +247,62 @@ TEST(GraphicsSDL2ABI, OrderedShiftSelectionAndSelectAllReplaceInSamePoll) {
     ui::dispatch_events(t,input.mouse_x,input.mouse_y,input.ui_events);
     EXPECT_EQ(ui::value(t,id),"Y");
 }
+
+static_assert(offsetof(SDL_MouseMotionEvent,state)==16);
+static_assert(offsetof(SDL_MouseMotionEvent,x)==20 && offsetof(SDL_MouseMotionEvent,y)==24);
+static_assert(offsetof(SDL_WindowEvent,event)==12);
+static_assert(SDL_MOUSEMOTION==sdlabi::sdl_motion && SDL_WINDOWEVENT==sdlabi::sdl_windowevent);
+static_assert(SDL_WINDOWEVENT_FOCUS_LOST==sdlabi::sdl_focus_lost && SDL_BUTTON_LMASK==sdlabi::sdl_primary_mask);
+
+TEST(GraphicsSDL2ABI, OrderedDragCoalescesMotionAndPreservesReleaseAndText) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto window=gfx::open_window("Raven drag selection",100,36);
+    struct WindowGuard {gfx::Handle handle;~WindowGuard(){gfx::close(handle);}} guard{window};
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle handle;~TreeGuard(){ui::close(handle);}} tree_guard{t};
+    auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,id,{K::TextField,"abcdef",true,false});ui::layout(t,100,36);ui::pointer_caret(t,true);
+    gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::ordered_drag_input(window,true);gfx::text_input(window,true);
+    auto button=[&](Uint32 type,int x){
+        SDL_Event event{};event.button.type=type;event.button.button=SDL_BUTTON_LEFT;
+        event.button.x=x;event.button.y=10;return SDL_PushEvent(&event);
+    };
+    auto motion=[&](int x,Uint32 state=SDL_BUTTON_LMASK){
+        SDL_Event event{};event.motion.type=SDL_MOUSEMOTION;event.motion.x=x;event.motion.y=10;
+        event.motion.state=state;return SDL_PushEvent(&event);
+    };
+    auto text=[&](const char* s){
+        SDL_Event event{};event.text.type=SDL_TEXTINPUT;std::memcpy(event.text.text,s,std::strlen(s)+1);
+        return SDL_PushEvent(&event);
+    };
+    ASSERT_EQ(button(SDL_MOUSEBUTTONDOWN,20),1);
+    for(int i=0;i<1000;++i)ASSERT_EQ(motion(21+i%36),1);
+    ASSERT_EQ(motion(56),1);
+    auto input=gfx::poll(window);
+    ASSERT_EQ(input.ui_events.size(),2u);EXPECT_EQ(input.ui_events[0].action,A::Press);
+    EXPECT_EQ(input.ui_events[1].action,A::PointerMove);EXPECT_EQ(input.ui_events[1].x,56);
+    EXPECT_FALSE(input.ui_overflow);
+    ui::dispatch_events(t,input.mouse_x,input.mouse_y,input.ui_events,input.ui_overflow);
+    EXPECT_EQ(ui::selection(t,id).begin,1u);EXPECT_EQ(ui::selection(t,id).end,4u);
+    ASSERT_EQ(button(SDL_MOUSEBUTTONUP,68),1);ASSERT_EQ(text("X"),1);ASSERT_EQ(motion(90,0),1);
+    input=gfx::poll(window);ASSERT_EQ(input.ui_events.size(),2u);
+    EXPECT_EQ(input.ui_events[0].action,A::PointerRelease);EXPECT_EQ(input.ui_events[1].action,A::Insert);
+    ui::dispatch_events(t,input.mouse_x,input.mouse_y,input.ui_events,input.ui_overflow);
+    EXPECT_EQ(ui::value(t,id),"aXf");
+    ASSERT_EQ(button(SDL_MOUSEBUTTONDOWN,8),1);ASSERT_EQ(motion(20),1);
+    SDL_Event lost{};lost.window.type=SDL_WINDOWEVENT;lost.window.event=SDL_WINDOWEVENT_FOCUS_LOST;
+    ASSERT_EQ(SDL_PushEvent(&lost),1);ASSERT_EQ(motion(44),1);
+    input=gfx::poll(window);ASSERT_EQ(input.ui_events.size(),3u);
+    EXPECT_EQ(input.ui_events[2].action,A::PointerCancel);
+    ui::dispatch_events(t,input.mouse_x,input.mouse_y,input.ui_events,input.ui_overflow);
+    EXPECT_EQ(ui::selection(t,id).begin,0u);EXPECT_EQ(ui::selection(t,id).end,1u);
+    ASSERT_EQ(button(SDL_MOUSEBUTTONDOWN,8),1);ASSERT_EQ(motion(20),1);
+    for(std::size_t i=0;i<gfx::max_ui_events;++i)ASSERT_EQ(text("a"),1);
+    ASSERT_EQ(button(SDL_MOUSEBUTTONUP,44),1);input=gfx::poll(window);
+    EXPECT_TRUE(input.ui_overflow);EXPECT_EQ(input.ui_events.size(),gfx::max_ui_events);
+    ASSERT_EQ(motion(0),1);EXPECT_TRUE(gfx::poll(window).ui_events.empty());
+    // Legacy stream does not suddenly acquire release or move events.
+    gfx::ordered_drag_input(window,false);
+    ASSERT_EQ(button(SDL_MOUSEBUTTONDOWN,20),1);ASSERT_EQ(motion(56),1);ASSERT_EQ(button(SDL_MOUSEBUTTONUP,56),1);
+    input=gfx::poll(window);ASSERT_EQ(input.ui_events.size(),1u);EXPECT_EQ(input.ui_events[0].action,A::Press);
+}

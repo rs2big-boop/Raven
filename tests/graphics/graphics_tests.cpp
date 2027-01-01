@@ -1642,3 +1642,105 @@ TEST(GraphicsTest, SelectionBuiltinsMatchInterpreterAndVM) {
     std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[4, 6]\nabcdX [5, 5]\ntrue\n");EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, PointerDragCapturesFieldAndReplacesSelectedRange) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    auto a=ui::add(t,0,{D::Leaf,0,36,0,0,0});
+    auto b=ui::add(t,0,{D::Leaf,0,36,0,0,0});
+    ui::widget(t,a,{K::TextField,"abcdef",true,false});ui::widget(t,b,{K::TextField,"other",true,false});
+    ui::layout(t,100,72);ui::pointer_caret(t,true);
+    auto dispatch=[&](std::initializer_list<gfx::UiInputEvent> events,bool overflow=false){
+        return ui::dispatch_events(t,90,50,events,overflow);
+    };
+    dispatch({{A::Press,20,10}});
+    dispatch({{A::PointerMove,56,50}}); // capture stays with the first field
+    EXPECT_EQ(ui::selection(t,a).begin,1u);EXPECT_EQ(ui::selection(t,a).end,4u);
+    auto frame=gfx::canvas(100,72);EXPECT_TRUE(ui::render(t,frame));EXPECT_FALSE(ui::render(t,frame));
+    dispatch({{A::PointerRelease,68,50},{A::Insert,0,0,"X"}});
+    EXPECT_EQ(ui::value(t,a),"aXf");EXPECT_EQ(ui::value(t,b),"other");
+    EXPECT_EQ(ui::caret(t,a).byte,2u);
+    dispatch({{A::PointerMove,8,10}}); // release ended capture
+    EXPECT_EQ(ui::selection(t,a).begin,2u);EXPECT_EQ(ui::selection(t,a).end,2u);
+    ui::widget(t,a,{K::TextField,"abcdef",true,false});
+    dispatch({{A::Press,8,10},{A::PointerMove,44,10}},true);
+    EXPECT_EQ(ui::selection(t,a).end,3u);
+    dispatch({{A::PointerMove,80,10}}); // overflow cancels a possibly lost release
+    EXPECT_EQ(ui::selection(t,a).end,3u);
+    dispatch({{A::Press,20,10},{A::PointerRelease,56,10}}); // release can be final motion
+    EXPECT_EQ(ui::selection(t,a).begin,1u);EXPECT_EQ(ui::selection(t,a).end,4u);
+    dispatch({{A::Press,8,10},{A::PointerMove,32,10},{A::PointerCancel},{A::PointerMove,80,10}});
+    EXPECT_EQ(ui::selection(t,a).end,2u);
+    dispatch({{A::Press,8,10},{A::PointerMove,32,10},{A::TabForward},{A::PointerMove,80,10},{A::Insert,0,0,"!"}});
+    EXPECT_EQ(ui::selection(t,a).end,2u);EXPECT_EQ(ui::value(t,b),"other!");
+    ui::close(t);gfx::close(frame);
+}
+
+TEST(GraphicsTest, PointerDragUsesDisplayedScrollAndDoesNotDriftOnRelease) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Row,0,0,0,0,0});auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,id,{K::TextField,"abcdef",true,false});ui::layout(t,40,36);
+    ui::pointer_caret(t,true);ui::dispatch(t,{},1,false);
+    auto frame=gfx::canvas(40,36);ui::render(t,frame);
+    auto dispatch=[&](std::initializer_list<gfx::UiInputEvent> events){
+        return ui::dispatch_events(t,20,10,events);
+    };
+    // Visible text starts at byte 4. Press at byte 5, move to byte 4.
+    dispatch({{A::Press,20,10},{A::PointerMove,8,10}});
+    EXPECT_EQ(ui::selection(t,id).begin,4u);EXPECT_EQ(ui::selection(t,id).end,5u);
+    ui::render(t,frame); // scroll changed; release at same coordinate must not shift selection
+    dispatch({{A::PointerRelease,8,10}});
+    EXPECT_EQ(ui::selection(t,id).begin,4u);EXPECT_EQ(ui::selection(t,id).end,5u);
+    dispatch({{A::Press,20,10},{A::PointerMove,std::numeric_limits<int>::min(),10}});
+    EXPECT_EQ(ui::selection(t,id).begin,0u);EXPECT_EQ(ui::selection(t,id).end,3u);
+    dispatch({{A::PointerRelease,std::numeric_limits<int>::max(),10}});
+    EXPECT_EQ(ui::selection(t,id).begin,3u);EXPECT_EQ(ui::selection(t,id).end,6u);
+    ui::widget(t,id,{K::TextField,"A\xd7\xa9\xd6\xb8" "B",true,false});ui::layout(t,100,36);
+    ui::dispatch(t,{},1,false);
+    dispatch({{A::Press,20,10},{A::PointerMove,32,10}});
+    EXPECT_EQ(ui::selection(t,id).begin,1u);EXPECT_EQ(ui::selection(t,id).end,1u); // tie at midpoint
+    dispatch({{A::PointerMove,42,10},{A::PointerRelease,42,10},{A::Backspace}});
+    EXPECT_EQ(ui::value(t,id),"AB"); // no split combining sequence
+    ui::close(t);gfx::close(frame);
+}
+
+TEST(GraphicsTest, OptionalPointerDragRightToLeftSelection) {
+    const auto* path=std::getenv("RAVEN_TEST_FONT");
+    const auto* enabled=std::getenv("RAVEN_TEST_SHAPING");
+    if(!path||!*path||!enabled||std::string(enabled)!="1")GTEST_SKIP();
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto f=gfx::font::load_shaped(path,24);
+    const std::string line="\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d";
+    auto t=ui::create({D::Row,0,0,0,0,0});auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,id,{K::TextField,line,true,false});ui::layout(t,180,40);ui::set_font(t,f);ui::pointer_caret(t,true);
+    const int x=8+gfx::font::visual_caret(f,line,4).x;
+    ui::dispatch_events(t,x,10,std::array{gfx::UiInputEvent{A::Press,8,10},gfx::UiInputEvent{A::PointerMove,x,10}});
+    EXPECT_EQ(ui::selection(t,id).begin,4u);EXPECT_EQ(ui::selection(t,id).end,8u);
+    ui::dispatch_events(t,x,10,std::array{gfx::UiInputEvent{A::PointerRelease,x,10},gfx::UiInputEvent{A::Insert,0,0,"X"}});
+    EXPECT_EQ(ui::value(t,id),line.substr(0,4)+"X");
+    ui::close(t);gfx::font::close(f);
+}
+
+TEST(GraphicsTest, PointerDragBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let t=gfx_ui_create(["row",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,a,["text","abcdef",true,false]);
+        gfx_ui_layout(t,100,30);
+        gfx_ui_pointer_caret(t,true);
+        gfx_ui_dispatch_events(t,{"mouse_x":95,"mouse_y":0,"ui_events":[[7,20,10,""],[20,56,10,""]]});
+        println(gfx_ui_selection(t,a));
+        gfx_ui_dispatch_events(t,{"mouse_x":95,"mouse_y":0,"ui_events":[[21,68,10,""],[0,0,0,"X"]]});
+        println(gfx_ui_value(t,a),gfx_ui_selection(t,a));
+        gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_overflow":true,"ui_events":[[7,8,10,""],[20,20,10,""]]});
+        gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[20,80,10,""]]});
+        println(gfx_ui_selection(t,a));
+        gfx_ui_close(t);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[1, 4]\naXf [2, 2]\n[0, 1]\n");EXPECT_EQ(bytecode.str(),ast.str());
+}

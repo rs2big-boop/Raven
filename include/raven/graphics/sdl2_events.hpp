@@ -34,13 +34,19 @@ struct alignas(8) Sdl2Event {
         const auto* end=static_cast<const char*>(std::memchr(p,0,32));
         return end?std::string_view(p,static_cast<std::size_t>(end-p)):std::string_view{};
     }
+    std::uint8_t window_event() const { return bytes[12]; }
+    std::uint32_t motion_buttons() const { return read<std::uint32_t>(16); }
+    int motion_x() const { return read<std::int32_t>(20); }
+    int motion_y() const { return read<std::int32_t>(24); }
     unsigned button() const { return bytes[16]; }
     int button_x() const { return read<std::int32_t>(20); }
     int button_y() const { return read<std::int32_t>(24); }
 };
 static_assert(sizeof(Sdl2Event)==56);
 inline constexpr std::uint32_t sdl_keydown=0x300, sdl_keyup=0x301, sdl_textinput=0x303, sdl_textediting_ext=0x305;
-inline constexpr std::uint32_t sdl_buttondown=0x401, sdl_buttonup=0x402;
+inline constexpr std::uint32_t sdl_windowevent=0x200, sdl_motion=0x400, sdl_buttondown=0x401, sdl_buttonup=0x402;
+inline constexpr std::uint8_t sdl_focus_lost=13;
+inline constexpr std::uint32_t sdl_primary_mask=1;
 inline constexpr int sdl_getevent=2;
 
 }

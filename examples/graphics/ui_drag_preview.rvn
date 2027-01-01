@@ -1,0 +1,23 @@
+// Ordered pointer capture: drag in the first field, then type to replace.
+let t=gfx_ui_create(["column",0,0,0,16,10]);
+let title=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+let a=gfx_ui_add(t,0,["leaf",0,50,0,0,0]);
+let status=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);
+gfx_ui_widget(t,title,["label","Raven UI / Drag selection",true,false]);
+gfx_ui_widget(t,a,["text","Raven graphics",true,false]);
+gfx_ui_widget(t,status,["label","Drag across text to select",true,false]);
+gfx_ui_layout(t,480,180);gfx_ui_pointer_caret(t,true);
+let r=gfx_ui_rect(t,a);
+gfx_ui_dispatch_events(t,{"mouse_x":470,"mouse_y":160,"ui_events":[
+    [7,r[0]+8,r[1]+10,""],[20,r[0]+8+5*12,r[1]+10,""]
+]});
+println(gfx_ui_selection(t,a));
+let canvas=gfx_canvas(480,180);
+println(gfx_ui_render(t,canvas,false));
+println(gfx_ui_render(t,canvas,false));
+println(gfx_save_ppm(canvas,"raven-drag.ppm"));
+gfx_ui_dispatch_events(t,{"mouse_x":470,"mouse_y":160,"ui_events":[
+    [21,r[0]+8+5*12,r[1]+10,""],[0,0,0,"Corvus"]
+]});
+println(gfx_ui_value(t,a),gfx_ui_selection(t,a));
+gfx_close(canvas);gfx_ui_close(t);

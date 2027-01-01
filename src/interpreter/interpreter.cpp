@@ -879,10 +879,13 @@ void Interpreter::register_builtins() {
                 throw std::runtime_error("Ordered UI event requires [action,x,y,text].");
             const auto& e=*entry.as_array();
             if(e[3].as_string().size()>256)throw std::runtime_error("UI event text exceeds 256 bytes.");
-            events.push_back({static_cast<graphics::UiAction>(gfx_int(e[0],"UI action",0,19)),
+            events.push_back({static_cast<graphics::UiAction>(gfx_int(e[0],"UI action",0,22)),
                 gfx_coord(e[1]),gfx_coord(e[2]),e[3].as_string()});
         }
-        auto result=graphics::ui::dispatch_events(ui_handle(a[0]),gfx_coord(field("mouse_x")),gfx_coord(field("mouse_y")),events);
+        const auto overflow=input.find("ui_overflow");
+        if(overflow!=input.end()&&!overflow->second.is_bool())throw std::runtime_error("UI overflow must be boolean.");
+        auto result=graphics::ui::dispatch_events(ui_handle(a[0]),gfx_coord(field("mouse_x")),gfx_coord(field("mouse_y")),events,
+            overflow!=input.end()&&overflow->second.as_bool());
         auto m=std::make_shared<std::unordered_map<std::string,Value>>();
         auto id=[](graphics::ui::NodeId n){return Value(n==graphics::ui::no_node?-1.:static_cast<double>(n));};
         (*m)["focus"]=id(result.focus);(*m)["hover"]=id(result.hover);(*m)["redraw"]=Value(result.redraw);
@@ -937,6 +940,10 @@ void Interpreter::register_builtins() {
     });
     def("gfx_text_input",2,[gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::text_input(gfx_handle(a[0]),ui_bool(a[1]));return Value();
+    });
+    def("gfx_ui_drag_input",2,[gfx_handle,ui_bool,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        gfx_require_window_permission(interp,"gfx_ui_drag_input");
+        graphics::ordered_drag_input(gfx_handle(a[0]),ui_bool(a[1]));return Value();
     });
     def("gfx_poll", 1, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
         const auto input=graphics::poll(gfx_handle(a[0]));

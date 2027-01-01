@@ -32,13 +32,43 @@ int main(int argc,char** argv){
         std::sort(times.begin(),times.end());
         std::cout<<name<<" bytes="<<text.size()<<" median_100000_left_right_ms="<<times[3]<<"\n";
     };
+    const auto drag_bench=[&](std::string text,const char* name,gfx::font::Handle font=0){
+        auto t=ui::create({ui::Direction::Row,0,0,0,0,0});
+        auto id=ui::add(t,0,{ui::Direction::Leaf,0,0,1,0,0});
+        ui::widget(t,id,{ui::WidgetKind::TextField,text,true,false});
+        ui::layout(t,3200,40);ui::pointer_caret(t,true);if(font)ui::set_font(t,font);
+        const int width=font?gfx::font::measure(font,text).width:static_cast<int>(text.size())*12;
+        const int left=8+width/4,right=8+3*width/4;
+        using A=gfx::UiAction;
+        const std::array press{gfx::UiInputEvent{A::Press,8,10}};
+        const std::array move_left{gfx::UiInputEvent{A::PointerMove,left,10}};
+        const std::array move_right{gfx::UiInputEvent{A::PointerMove,right,10}};
+        ui::dispatch_events(t,8,10,press);
+        std::vector<double> times;
+        for(int sample=0;sample<8;++sample){
+            auto start=Clock::now();
+            for(int n=0;n<100000;++n){
+                const bool forward=(n%2)==0;
+                ui::dispatch_events(t,forward?right:left,10,forward?move_right:move_left);
+            }
+            const auto elapsed=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            if(sample)times.push_back(elapsed);
+        }
+        const auto range=ui::selection(t,id);
+        if(range.begin>=range.end||ui::value(t,id)!=text)std::terminate();
+        std::sort(times.begin(),times.end());
+        std::cout<<name<<" median_100000_drag_dispatch_ms="<<times[3]<<" range="<<range.begin<<","<<range.end<<"\n";
+        ui::close(t);
+    };
     run(std::string(240,'a'),"ascii");
+    drag_bench(std::string(240,'a'),"ascii_drag");
     std::string marked;for(int i=0;i<60;++i)marked+="\xd7\xa9\xd6\xb8";
     run(marked,"hebrew_marked");
     if(argc>1){
         if(!gfx::font::shaping_available())return 3;
         auto font=gfx::font::load_shaped(argv[1],16);ui::set_font(tree,font);
         run(marked,"hebrew_visual",true);
+        drag_bench(marked,"hebrew_drag",font);
         const int width=gfx::font::measure(font,marked).width;
         std::vector<double> hits;std::size_t sum=0;
         for(int sample=0;sample<8;++sample){

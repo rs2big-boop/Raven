@@ -242,6 +242,7 @@ struct Canvas {
     SDL_Renderer* renderer = nullptr;
     SDL_Texture* texture = nullptr;
     bool quit = false, text_enabled=false, ordered_ui=false;
+    bool drag_events=false,drag_pressed=false,drag_cancel_pending=false;
     detail::InputTracker input;
     Canvas(int w, int h) : width(w), height(h),
         pixels(static_cast<std::size_t>(w) * h, Color{0,0,0,255}) {}
@@ -560,7 +561,14 @@ void text_input(Handle id,bool enabled){
 void ordered_ui_input(Handle id,bool enabled){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(!c.window)throw std::runtime_error("Ordered UI input requires a window.");
+    if(!enabled&&c.drag_pressed){c.drag_pressed=false;c.drag_cancel_pending=true;}
     c.ordered_ui=enabled;
+}
+void ordered_drag_input(Handle id,bool enabled){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(!c.window)throw std::runtime_error("Ordered drag input requires a window.");
+    if(!enabled&&c.drag_pressed){c.drag_pressed=false;c.drag_cancel_pending=true;}
+    c.drag_events=enabled;
 }
 Input poll(Handle id) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id); Input result;
@@ -591,13 +599,25 @@ Input poll(Handle id) {
                     e.sdl.free_memory(event.extended_text());
                 }else if(event.window_id()==0 || event.window_id()==window)observe(event);
             }
-            if(received<static_cast<int>(batch.size()))break;
+            if(received<static_cast<int>(batch.size()))return;
         }
+        if(c.ordered_ui)result.ui_overflow=true;
     };
     auto append_ui=[&](UiAction action,int x=0,int y=0,std::string_view text={}){
         if(!c.ordered_ui)return;
+        if(result.ui_overflow)return;
+        // Consecutive motion samples only need their final position. Never
+        // coalesce across a focus change, edit, release or other event.
+        if(action==UiAction::PointerMove&&!result.ui_events.empty()&&
+           result.ui_events.back().action==UiAction::PointerMove){
+            result.ui_events.back().x=x;result.ui_events.back().y=y;return;
+        }
         if(result.ui_events.size()>=max_ui_events){result.ui_overflow=true;return;}
         result.ui_events.push_back({action,x,y,std::string(text)});
+    };
+    if(c.ordered_ui&&c.drag_cancel_pending){append_ui(UiAction::PointerCancel);c.drag_cancel_pending=false;}
+    auto cancel_drag=[&]{
+        if(c.drag_pressed){append_ui(UiAction::PointerCancel);c.drag_pressed=false;}
     };
     auto append_edit=[&](EditAction action,std::string_view text={},bool extend=false){
         const auto ordered=action==EditAction::Left?UiAction::VisualLeft:
@@ -646,19 +666,33 @@ Input poll(Handle id) {
                 result.left_press_x=event.button_x();
                 result.left_press_y=event.button_y();
                 append_ui(UiAction::Press,event.button_x(),event.button_y());
+                if(c.ordered_ui&&c.drag_events)c.drag_pressed=true;
             }else{
                 result.left_release_x=event.button_x();
                 result.left_release_y=event.button_y();
+                if(c.ordered_ui&&c.drag_events&&c.drag_pressed){
+                    append_ui(UiAction::PointerRelease,event.button_x(),event.button_y());
+                    c.drag_pressed=false;
+                }
             }
         }
     };
     if(c.ordered_ui){
         // One GETEVENT range preserves the physical order of focus changes,
         // committed text and editing keys, including same-timestamp events.
-        drain(detail::sdl_keydown,detail::sdl_buttonup,[&](const auto& event){
+        drain(c.drag_events?detail::sdl_windowevent:detail::sdl_keydown,detail::sdl_buttonup,[&](const auto& event){
             if(event.type()==detail::sdl_buttondown||event.type()==detail::sdl_buttonup)buttons(event);
-            else keyboard_text(event);
+            else if(event.type()==detail::sdl_motion){
+                if(c.drag_events&&c.drag_pressed){
+                    if(event.motion_buttons()&detail::sdl_primary_mask)
+                        append_ui(UiAction::PointerMove,event.motion_x(),event.motion_y());
+                    else cancel_drag();
+                }
+            }else if(event.type()==detail::sdl_windowevent){
+                if(event.window_event()==detail::sdl_focus_lost)cancel_drag();
+            }else keyboard_text(event);
         });
+        if(result.ui_overflow)c.drag_pressed=false;
     }else{
         drain(detail::sdl_keydown,detail::sdl_textinput,keyboard_text);
         drain(detail::sdl_buttondown,detail::sdl_buttonup,buttons);

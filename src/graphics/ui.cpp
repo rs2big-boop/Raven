@@ -51,7 +51,8 @@ struct Tree {
     std::vector<UiPaint> paint;
     Theme colors;
     font::Handle font_id=0;
-    NodeId focus=no_node,hover=no_node;
+    NodeId focus=no_node,hover=no_node,drag=no_node;
+    int drag_x=0,drag_scroll=0; // last pointer x and scroll in the displayed frame
     Handle last_canvas=0;
     bool redraw=true;
     bool dirty=true,pointer_caret_enabled=false;
@@ -96,6 +97,7 @@ struct Tree {
         if(w<0||h<0||w>max_dimension||h>max_dimension)
             throw std::runtime_error("UI viewport dimensions require 0..4096.");
         if(!dirty&&w==width&&h==height){++hits;return false;}
+        drag=no_node; // geometry changes invalidate the old pointer capture
         // Bottom-up measurement. Parent IDs always precede their children.
         for(std::size_t i=nodes.size();i-->0;){
             auto& n=nodes[i];const bool row=n.spec.direction==Direction::Row;
@@ -186,6 +188,7 @@ struct Tree {
         auto it=widget_at(id);
         if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec),end,ascii});redraw=true;}
         else if(it->spec!=spec){
+            if(drag==id)drag=no_node;
             if(it->spec.label!=spec.label||it->spec.kind!=spec.kind){it->cursor=end;it->ascii=ascii;it->trailing=false;it->anchor=no_anchor;}
             it->spec=std::move(spec);redraw=true;
         }
@@ -204,10 +207,10 @@ struct Tree {
         }
         return no_node;
     }
-    void click_caret(NodeId id,int press_x,bool was_focused){
-        if(!pointer_caret_enabled||id==no_node)return;
+    int place_caret(NodeId id,int press_x,bool was_focused,bool extend=false,int display_scroll=-1){
+        if(!pointer_caret_enabled||id==no_node)return -1;
         auto it=widget_at(id);
-        if(it==widgets.end()||it->id!=id||it->spec.kind!=WidgetKind::TextField)return;
+        if(it==widgets.end()||it->id!=id||it->spec.kind!=WidgetKind::TextField)return -1;
         auto& w=*it;const auto b=nodes[id].bounds;
         const auto& text=w.spec.label;
         const int origin=b.x+std::min(8,b.width);
@@ -219,14 +222,16 @@ struct Tree {
         int position=click_x;
         if(font_id){
             current=font::visual_caret(font_id,text,w.cursor,w.trailing);
-            if(was_focused)position=clamp(static_cast<std::int64_t>(click_x)+std::max(0,current.x-std::max(0,b.width-10)));
+            if(display_scroll<0)display_scroll=was_focused?std::max(0,current.x-std::max(0,b.width-10)):0;
+            position=clamp(static_cast<std::int64_t>(click_x)+display_scroll);
             chosen=font::hit_visual(font_id,text,position);
         }else{
             const int cell=6*colors.scale;
-            int cursor_col=0;for(std::size_t p=0;p<w.cursor;p+=detail::utf8_width(text,p))++cursor_col;
+            int cursor_col=w.ascii?w.cursor:0;
+            if(!w.ascii)for(std::size_t p=0;p<w.cursor;p+=detail::utf8_width(text,p))++cursor_col;
             current.x=cursor_col*cell;current.trailing=false;
-            if(was_focused)position=clamp(static_cast<std::int64_t>(click_x)+
-                std::max(0,cursor_col-std::max(0,(b.width-10)/cell))*cell);
+            if(display_scroll<0)display_scroll=was_focused?std::max(0,cursor_col-std::max(0,(b.width-10)/cell))*cell:0;
+            position=clamp(static_cast<std::int64_t>(click_x)+display_scroll);
             auto distance=[&](int value){
                 const auto delta=static_cast<std::int64_t>(position)-value;return delta<0?-delta:delta;
             };
@@ -251,10 +256,28 @@ struct Tree {
         // At coincident bidi stops, a click at the same visible x keeps
         // the focused field's existing affinity instead of jumping.
         if(was_focused&&chosen.x==current.x)chosen=current;
-        if(w.cursor!=chosen.byte||w.trailing!=chosen.trailing||w.anchor!=no_anchor){
-            w.anchor=no_anchor;
-            w.cursor=static_cast<std::uint16_t>(chosen.byte);w.trailing=chosen.trailing;redraw=true;
+        const bool moved=w.cursor!=chosen.byte||w.trailing!=chosen.trailing;
+        if(extend){
+            if(moved&&w.anchor==no_anchor){w.anchor=w.cursor;w.anchor_trailing=w.trailing;}
+        }else if(w.anchor!=no_anchor){w.anchor=no_anchor;redraw=true;}
+        if(moved){w.cursor=static_cast<std::uint16_t>(chosen.byte);w.trailing=chosen.trailing;redraw=true;}
+        return display_scroll;
+    }
+    void drag_to(int x,bool release){
+        if(drag==no_node)return;
+        if(drag!=focus||!interactive(drag)){drag=no_node;return;}
+        // Repeated coordinates, including a release after the final motion,
+        // must not advance selection as the caret scrolls.
+        if(x!=drag_x){
+            drag_x=x;
+            const auto b=nodes[drag].bounds;
+            // Outside the horizontal field edges select to the visual line
+            // edge. Inside, map against the last displayed scroll position.
+            const int px=x<b.x?std::numeric_limits<int>::min():
+                x>=b.x+b.width?std::numeric_limits<int>::max():x;
+            place_caret(drag,px,true,true,drag_scroll);
         }
+        if(release)drag=no_node;
     }
     Activation activate_control(NodeId id){
         if(id==no_node)return {no_node,false};
@@ -269,6 +292,7 @@ struct Tree {
     Event dispatch(PointerInput input,int tab,bool activate){
         require_layout();
         if(tab<-1||tab>1)throw std::runtime_error("UI tab direction requires -1, 0 or 1.");
+        drag=no_node; // legacy pointer snapshot has no ordered capture
         const auto old_focus=focus,old_hover=hover;
         auto target=hit(input.x,input.y);
         hover=interactive(target)?target:no_node;
@@ -277,7 +301,7 @@ struct Tree {
         if(input.pressed){
             target=hit(input.press_x,input.press_y);
             focus=interactive(target)?target:no_node;
-            click_caret(focus,input.press_x,focus==old_focus);
+            place_caret(focus,input.press_x,focus==old_focus);
             activated=focus;
         }else{
             if(tab)focus=cycle_focus(tab);
@@ -295,6 +319,7 @@ struct Tree {
                e.text.size()>256||(e.action==EditAction::Insert?!detail::single_line_utf8(e.text):!e.text.empty()))
                 throw std::runtime_error("Invalid UI text event.");
         }
+        if(!events.empty())drag=no_node; // keyboard edits terminate capture
         if(!interactive(focus))return false;
         auto& w=*widget_at(focus);
         if(w.spec.kind!=WidgetKind::TextField)return false;
@@ -369,12 +394,12 @@ struct Tree {
         if(changed)redraw=true;
         return changed;
     }
-    OrderedResult dispatch_events(int x,int y,std::span<const UiInputEvent> events){
+    OrderedResult dispatch_events(int x,int y,std::span<const UiInputEvent> events,bool overflow){
         require_layout();
         if(events.size()>max_ui_events)throw std::runtime_error("Too many ordered UI events.");
         // Validate the complete batch before changing any state.
         for(const auto& e:events){
-            if(e.action<UiAction::Insert||e.action>UiAction::SelectAll||e.text.size()>256||
+            if(e.action<UiAction::Insert||e.action>UiAction::PointerCancel||e.text.size()>256||
                (e.action==UiAction::Insert?!detail::single_line_utf8(e.text):!e.text.empty()))
                 throw std::runtime_error("Invalid ordered UI event.");
         }
@@ -393,7 +418,7 @@ struct Tree {
         if(focus!=no_node&&!interactive(focus)){focus=no_node;redraw=true;}
         for(const auto& e:events){
             const auto old_focus=focus;
-            if(e.action<=UiAction::End||e.action>=UiAction::VisualLeft){
+            if(e.action<=UiAction::End||(e.action>=UiAction::VisualLeft&&e.action<=UiAction::SelectAll)){
                 const auto action=e.action>=UiAction::VisualLeft?
                     static_cast<EditAction>(static_cast<int>(e.action)-4):static_cast<EditAction>(e.action);
                 const TextEdit edit_event{action,e.text};
@@ -401,15 +426,22 @@ struct Tree {
             }else if(e.action==UiAction::Press){
                 const auto pressed=hit(e.x,e.y);
                 focus=interactive(pressed)?pressed:no_node;
-                click_caret(focus,e.x,focus==old_focus);
+                drag=no_node;
+                const int scroll=place_caret(focus,e.x,focus==old_focus);
+                if(scroll>=0){drag=focus;drag_x=e.x;drag_scroll=scroll;}
                 observe(activate_control(focus));
+            }else if(e.action==UiAction::PointerMove||e.action==UiAction::PointerRelease){
+                drag_to(e.x,e.action==UiAction::PointerRelease);
+            }else if(e.action==UiAction::PointerCancel){
+                drag=no_node;
             }else if(e.action==UiAction::TabForward||e.action==UiAction::TabBackward){
-                focus=cycle_focus(e.action==UiAction::TabForward?1:-1);
+                drag=no_node;focus=cycle_focus(e.action==UiAction::TabForward?1:-1);
             }else{
-                observe(activate_control(focus));
+                drag=no_node;observe(activate_control(focus));
             }
             if(old_focus!=focus)redraw=true;
         }
+        if(overflow)drag=no_node; // a lost release must not leave a stale gesture
         result.focus=focus;result.hover=hover;result.redraw=redraw;
         return result;
     }
@@ -440,12 +472,17 @@ struct Tree {
                     const int pos=font::visual_caret(selected,visible,w.cursor,w.trailing).x;
                     const int max_px=std::max(0,b.width-10);
                     scroll=std::max(0,pos-max_px);caret=pos-scroll;
+                    if(drag==w.id)drag_scroll=scroll;
                 }else{
                     const int cell=6*colors.scale;
                     const int max_col=std::max(0,(b.width-10)/cell);
-                    int column=0;for(std::size_t p=0;p<w.cursor;p+=detail::utf8_width(visible,p))++column;
-                    while(column>max_col){visible.remove_prefix(detail::utf8_width(visible,0));--column;}
+                    int column=w.ascii?w.cursor:0;
+                    if(!w.ascii)for(std::size_t p=0;p<w.cursor;p+=detail::utf8_width(visible,p))++column;
+                    const int original_col=column;
+                    if(w.ascii&&column>max_col){visible.remove_prefix(static_cast<std::size_t>(column-max_col));column=max_col;}
+                    else while(column>max_col){visible.remove_prefix(detail::utf8_width(visible,0));--column;}
                     caret=column;
+                    if(drag==w.id)drag_scroll=(original_col-column)*cell;
                     const auto prefix=s.label.size()-visible.size();
                     selection.begin=std::max(selection.begin,prefix)-prefix;
                     selection.end=std::max(selection.end,prefix)-prefix;
@@ -543,7 +580,8 @@ font::CaretPosition caret(TreeHandle h,NodeId id){
     if(it==t.widgets.end()||it->id!=id||it->spec.kind!=WidgetKind::TextField)
         throw std::runtime_error("UI caret requires a text field.");
     if(t.font_id)return font::visual_caret(t.font_id,it->spec.label,it->cursor,it->trailing);
-    int column=0;for(std::size_t p=0;p<it->cursor;p+=detail::utf8_width(it->spec.label,p))++column;
+    int column=it->ascii?it->cursor:0;
+    if(!it->ascii)for(std::size_t p=0;p<it->cursor;p+=detail::utf8_width(it->spec.label,p))++column;
     return {it->cursor,column*6*t.colors.scale,false};
 }
 bool edit(TreeHandle h,std::span<const TextEdit> events){
@@ -552,21 +590,21 @@ bool edit(TreeHandle h,std::span<const TextEdit> events){
 void set_font(TreeHandle h,font::Handle value){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     if(value)font::validate(value);
-    if(t.font_id!=value){t.font_id=value;for(auto& w:t.widgets){w.trailing=false;w.anchor_trailing=false;}t.redraw=true;}
+    if(t.font_id!=value){t.drag=no_node;t.font_id=value;for(auto& w:t.widgets){w.trailing=false;w.anchor_trailing=false;}t.redraw=true;}
 }
 void pointer_caret(TreeHandle h,bool enabled){
-    auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).pointer_caret_enabled=enabled;
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);t.pointer_caret_enabled=enabled;if(!enabled)t.drag=no_node;
 }
 void theme(TreeHandle h,Theme value){
     if(value.scale<1||value.scale>4)throw std::runtime_error("UI theme text scale requires 1..4.");
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
-    if(t.colors!=value){t.colors=value;t.redraw=true;}
+    if(t.colors!=value){t.drag=no_node;t.colors=value;t.redraw=true;}
 }
 Event dispatch(TreeHandle h,PointerInput input,int tab,bool activate){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).dispatch(input,tab,activate);
 }
-OrderedResult dispatch_events(TreeHandle h,int x,int y,std::span<const UiInputEvent> events){
-    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).dispatch_events(x,y,events);
+OrderedResult dispatch_events(TreeHandle h,int x,int y,std::span<const UiInputEvent> events,bool overflow){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).dispatch_events(x,y,events,overflow);
 }
 bool render(TreeHandle h,Handle canvas,bool force){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).render(canvas,force);
