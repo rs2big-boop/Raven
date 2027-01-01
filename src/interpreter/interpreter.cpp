@@ -716,8 +716,8 @@ void Interpreter::register_builtins() {
     };
     const auto ui_spec=[gfx_int](const Value& v){
         using graphics::ui::Direction;
-        if(!v.is_array()||v.as_array()->size()!=6)
-            throw std::runtime_error("UI spec expects [direction,min_width,min_height,weight,padding,gap].");
+        if(!v.is_array()||(v.as_array()->size()!=6&&v.as_array()->size()!=7))
+            throw std::runtime_error("UI spec expects [direction,min_width,min_height,weight,padding,gap] or grid with columns.");
         const auto& a=*v.as_array();
         if(!a[0].is_string())throw std::runtime_error("UI direction expects leaf, row or column.");
         const auto& direction=a[0].as_string();
@@ -725,9 +725,13 @@ void Interpreter::register_builtins() {
         if(direction=="leaf")mode=Direction::Leaf;
         else if(direction=="row")mode=Direction::Row;
         else if(direction=="column")mode=Direction::Column;
-        else throw std::runtime_error("UI direction expects leaf, row or column.");
+        else if(direction=="grid")mode=Direction::Grid;
+        else throw std::runtime_error("UI direction expects leaf, row, column or grid.");
+        if((mode==Direction::Grid)!=(a.size()==7))
+            throw std::runtime_error("Only UI grid specs require a seventh columns field.");
+        const int columns=mode==Direction::Grid?gfx_int(a[6],"grid columns",1,graphics::ui::max_grid_columns):0;
         return graphics::ui::Spec{mode,gfx_int(a[1],"min width",0,4096),gfx_int(a[2],"min height",0,4096),
-            gfx_int(a[3],"weight",0,4096),gfx_int(a[4],"padding",0,4096),gfx_int(a[5],"gap",0,4096)};
+            gfx_int(a[3],"weight",0,4096),gfx_int(a[4],"padding",0,4096),gfx_int(a[5],"gap",0,4096),columns};
     };
     def("gfx_ui_create",1,[ui_spec](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(static_cast<double>(graphics::ui::create(ui_spec(a[0]))));

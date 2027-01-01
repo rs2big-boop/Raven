@@ -4324,3 +4324,91 @@ TEST(GraphicsTest, RangeOnlySyntheticActionsMatchInterpreterAndVM) {
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[[1, 10], [1, 110], [1, 1000]] 0 abc\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, NativeGridTracksMeasureShrinkAndCompactHiddenChildren) {
+    namespace ui=gfx::ui;using D=ui::Direction;
+    EXPECT_THROW(ui::create({D::Grid,0,0,0,0,0,0}),std::runtime_error);
+    EXPECT_THROW(ui::create({D::Grid,0,0,0,0,0,129}),std::runtime_error);
+    EXPECT_THROW(ui::create({D::Row,0,0,0,0,0,2}),std::runtime_error);
+    const auto t=ui::create({D::Grid,0,0,0,10,4,2});
+    const auto a=ui::add(t,0,{D::Leaf,10,20,0,0,0}),b=ui::add(t,0,{D::Leaf,30,10,0,0,0});
+    const auto c=ui::add(t,0,{D::Leaf,20,30,0,0,0}),d=ui::add(t,0,{D::Leaf,5,5,0,0,0});
+    EXPECT_TRUE(ui::layout(t,100,80));
+    EXPECT_EQ(ui::rect(t,a),(ui::Rect{10,10,33,23}));EXPECT_EQ(ui::rect(t,b),(ui::Rect{47,10,43,23}));
+    EXPECT_EQ(ui::rect(t,c),(ui::Rect{10,37,33,33}));EXPECT_EQ(ui::rect(t,d),(ui::Rect{47,37,43,33}));
+    EXPECT_EQ(ui::hit(t,44,20),0u);EXPECT_EQ(ui::hit(t,47,20),b);EXPECT_FALSE(ui::layout(t,100,80));
+    ui::set_shown(t,b,false);ui::layout(t,100,80);EXPECT_EQ(ui::rect(t,b),ui::Rect{});EXPECT_EQ(ui::hit(t,60,20),c);
+    ui::set(t,0,{D::Grid,0,0,0,0,2,1});ui::layout(t,5,6);
+    for(auto id:{a,c,d}){const auto r=ui::rect(t,id);EXPECT_GE(r.x,0);EXPECT_GE(r.y,0);EXPECT_LE(r.x+r.width,5);EXPECT_LE(r.y+r.height,6);}
+    EXPECT_THROW(ui::scrollable(t,0,true),std::runtime_error);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, WideGridHitIndexMatchesVisibleRectsAfterScrollTranslation) {
+    namespace ui=gfx::ui;using D=ui::Direction;
+    const auto t=ui::create({D::Column,0,0,0,0,0});ui::scrollable(t,0,true);
+    const auto grid=ui::add(t,0,{D::Grid,0,0,0,3,2,64});
+    std::vector<ui::NodeId> ids;
+    std::mt19937 rng(762);
+    for(int i=0;i<8190;++i){
+        auto n=ui::add(t,grid,{D::Leaf,int(rng()%30),int(rng()%18+1),0,0,0});ids.push_back(n);
+        if(i%11==0)ui::set_shown(t,n,false);
+    }
+    ui::layout(t,2048,512);
+    const auto compare=[&]{
+        const auto outer=ui::visible_rect(t,grid);
+        std::vector<ui::Rect> rectangles;rectangles.reserve(ids.size());
+        for(auto id:ids)rectangles.push_back(ui::visible_rect(t,id));
+        for(int i=0;i<4000;++i){
+            const int x=rng()%2048,y=rng()%512;
+            const auto contains=[&](ui::Rect r){return r.width&&r.height&&x>=r.x&&x<r.x+r.width&&y>=r.y&&y<r.y+r.height;};
+            ui::NodeId expected=contains(outer)?grid:0;
+            for(std::size_t j=0;j<ids.size();++j)if(contains(rectangles[j])){expected=ids[j];break;}
+            ASSERT_EQ(ui::hit(t,x,y),expected);
+        }
+    };
+    compare();ASSERT_TRUE(ui::set_scroll(t,0,1000));compare();
+    EXPECT_EQ(ui::stats(t).capacity_bytes,8192u*64);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, GridBuiltinSpecsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["grid",0,0,0,10,4,2]);
+        let a=gfx_ui_add(t,0,["leaf",10,20,0,0,0]);
+        let b=gfx_ui_add(t,0,["leaf",30,10,0,0,0]);
+        let c=gfx_ui_add(t,0,["leaf",20,30,0,0,0]);
+        let d=gfx_ui_add(t,0,["leaf",5,5,0,0,0]);
+        gfx_ui_layout(t,100,80);
+        println(gfx_ui_rect(t,a),gfx_ui_rect(t,d),gfx_ui_hit(t,47,20));
+        gfx_ui_set_shown(t,b,false);gfx_ui_layout(t,100,80);
+        println(gfx_ui_rect(t,b),gfx_ui_hit(t,60,20));
+        gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[10, 10, 33, 23] [47, 37, 43, 33] 2\n[0, 0, 0, 0] 3\n");EXPECT_EQ(out.str(),ast.str());
+}
+
+TEST(GraphicsTest, UniformGridArithmeticHitMatchesEveryVisiblePixel) {
+    namespace ui=gfx::ui;using D=ui::Direction;
+    std::mt19937 rng(7612);
+    for(int run=0;run<150;++run){
+        const int cols=1+rng()%128,n=16+rng()%100,pad=rng()%8,gap=rng()%11;
+        const int w=rng()%70,h=rng()%70;
+        auto t=ui::create({D::Grid,0,0,0,pad,gap,cols});
+        std::vector<ui::NodeId> ids;
+        const int mw=rng()%20,mh=rng()%20;
+        for(int i=0;i<n;++i){auto id=ui::add(t,0,{D::Leaf,mw,mh,0,0,0});ids.push_back(id);if(rng()%4==0)ui::set_shown(t,id,false);}
+        ui::layout(t,w,h);std::vector<ui::Rect> rects;for(auto id:ids)rects.push_back(ui::rect(t,id));
+        for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+            ui::NodeId expected=0;
+            for(std::size_t j=0;j<ids.size();++j){const auto b=rects[j];
+                if(b.width&&b.height&&x>=b.x&&y>=b.y&&x<b.x+b.width&&y<b.y+b.height){expected=ids[j];break;}}
+            ASSERT_EQ(ui::hit(t,x,y),expected);
+        }
+        ui::close(t);
+    }
+}

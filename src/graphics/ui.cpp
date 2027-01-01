@@ -13,8 +13,10 @@
 namespace raven::graphics::ui {
 namespace {
 void validate(Spec s){
-    if(s.direction!=Direction::Leaf&&s.direction!=Direction::Row&&s.direction!=Direction::Column)
+    if(s.direction!=Direction::Leaf&&s.direction!=Direction::Row&&s.direction!=Direction::Column&&s.direction!=Direction::Grid)
         throw std::runtime_error("Invalid UI direction.");
+    if(s.direction==Direction::Grid?(s.columns<1||s.columns>max_grid_columns):s.columns!=0)
+        throw std::runtime_error("UI grid columns require 1..128, and 0 for other directions.");
     for(int value:{s.min_width,s.min_height,s.weight,s.padding,s.gap})
         if(value<0||value>max_dimension)throw std::runtime_error("UI dimensions and weights require 0..4096.");
 }
@@ -71,7 +73,10 @@ struct ImageState {
     std::uint64_t revision=0;
     UiImageRegion region{};
 };
-struct HitGroup {NodeId parent,offset;};
+constexpr std::uint16_t grid_count_mask=0x1fff,grid_uniform_x=0x4000,grid_uniform_y=0x8000;
+struct HitGroup {NodeId parent;std::uint16_t offset,count=0;};
+static_assert(sizeof(HitGroup)==8);
+static_assert(max_nodes<=std::numeric_limits<std::uint16_t>::max());
 struct ScrollState {NodeId id;int offset=0,maximum=0;bool scrollbar=false;};
 struct VirtualRows {NodeId id;int count,row_height,first=0;};
 bool contains(Rect b,int x,int y){
@@ -89,6 +94,30 @@ Rect unite(Rect a,Rect b){
     const int x=std::min(a.x,b.x),y=std::min(a.y,b.y);
     return {x,y,std::max(a.x+a.width,b.x+b.width)-x,
         std::max(a.y+a.height,b.y+b.height)-y};
+}
+struct GridTrack {int start,size;};
+inline void arrange_grid_tracks(GridTrack* tracks,int count,int origin,int extent,int requested_gap){
+    if(!count)return;
+    const int gap=count>1?std::min(requested_gap,extent/(count-1)):0;
+    const int avail=extent-gap*(count-1);
+    std::int64_t wanted=0;
+    for(int i=0;i<count;++i)wanted+=tracks[i].size;
+    const bool shrink=wanted>avail;
+    const int extra=shrink?0:avail-static_cast<int>(wanted);
+    std::int64_t prefix=0,distributed=0;
+    int cursor=origin;
+    for(int i=0;i<count;++i){
+        auto& track=tracks[i];
+        prefix+=track.size;
+        int size;
+        if(shrink){
+            const auto next=prefix*avail/wanted;size=static_cast<int>(next-distributed);distributed=next;
+        }else{
+            const int next=static_cast<int>(static_cast<std::int64_t>(i+1)*extra/count);
+            size=track.size+next-static_cast<int>(distributed);distributed=next;
+        }
+        track={cursor,size};cursor+=size+gap;
+    }
 }
 struct Tree {
     std::vector<Node> nodes;
@@ -291,6 +320,77 @@ struct Tree {
         if(scroll_states.empty())return layout_impl<false,false,false>(w,h);
         return focus_reveal_enabled?layout_impl<true,true,false>(w,h):layout_impl<true,false,false>(w,h);
     }
+    template<bool WithHidden> void measure_grid(Node& n){
+        std::array<int,max_grid_columns> widths{};
+        int row_height=0,height=0,count=0,column=0;
+        const int columns=n.spec.columns;
+        for(auto child=n.first;child!=no_node;child=nodes[child].next){
+            const auto& c=nodes[child];
+            if constexpr(WithHidden)if(c.own_hidden())continue;
+            widths[column]=std::max(widths[column],c.measured_width);
+            row_height=std::max(row_height,c.measured_height);
+            ++count;
+            if(++column==columns){height+=row_height;row_height=0;column=0;}
+        }
+        height+=row_height;
+        const int used=std::min(columns,count),rows=(count+columns-1)/columns;
+        int width=0;
+        for(int i=0;i<used;++i)width+=widths[i];
+        if(count){width+=(used-1)*n.spec.gap+2*n.spec.padding;height+=(rows-1)*n.spec.gap+2*n.spec.padding;}
+        n.measured_width=std::max(n.spec.min_width,width);n.measured_height=std::max(n.spec.min_height,height);
+        if constexpr(WithHidden)if(n.own_hidden())n.measured_width=n.measured_height=0;
+    }
+    template<bool WithScroll,bool TrackReveal,bool WithHidden> void layout_grid(NodeId id,Node& n){
+        // Stack-only bounded scratch, reused by each individual grid.
+        // No retained per-cell object, no separate child node allocations.
+        std::array<GridTrack,max_grid_columns> columns{};
+        std::array<GridTrack,max_nodes> rows;
+        int count=0,col=0,row=0;
+        const int configured=n.spec.columns;
+        for(auto child=n.first;child!=no_node;child=nodes[child].next){
+            const auto& c=nodes[child];
+            if constexpr(WithHidden)if(c.own_hidden())continue;
+            if(col==0)rows[row].size=0;
+            columns[col].size=std::max(columns[col].size,c.measured_width);
+            rows[row].size=std::max(rows[row].size,c.measured_height);
+            ++count;if(++col==configured){col=0;++row;}
+        }
+        const int used=std::min(configured,count),row_count=(count+configured-1)/configured;
+        const bool indexed=n.children>=hit_index_threshold;
+        if(indexed){
+            // Uniform intrinsic tracks produce exact proportional pixel
+            // boundaries, enabling arithmetic lookup without two searches.
+            const auto uniform=[](const GridTrack* tracks,int n){
+                for(int i=1;i<n;++i)if(tracks[i].size!=tracks[0].size)return false;
+                return n>0;
+            };
+            const auto flags=static_cast<std::uint16_t>(count|
+                (uniform(columns.data(),used)?grid_uniform_x:0)|(uniform(rows.data(),row_count)?grid_uniform_y:0));
+            hit_groups.push_back({id,static_cast<std::uint16_t>(hit_order.size()),flags});
+        }
+        const auto b=n.bounds;
+        const int px=std::min(n.spec.padding,b.width/2),py=std::min(n.spec.padding,b.height/2);
+        arrange_grid_tracks(columns.data(),used,b.x+px,b.width-2*px,n.spec.gap);
+        arrange_grid_tracks(rows.data(),row_count,b.y+py,b.height-2*py,n.spec.gap);
+        col=0;row=0;
+        for(auto child=n.first;child!=no_node;child=nodes[child].next){
+            auto& c=nodes[child];
+            if constexpr(WithHidden){
+                c.set_effective_hidden(c.own_hidden());
+                if(c.own_hidden()){
+                    c.bounds={};if constexpr(WithScroll)visible[child]={};
+                    if constexpr(TrackReveal)c.set_reveal_blocked(true);
+                    continue;
+                }
+            }
+            const auto x=columns[col],y=rows[row];
+            if(++col==configured){col=0;++row;}
+            c.bounds={x.start,y.start,x.size,y.size};
+            if(indexed)hit_order.push_back(child);
+            if constexpr(WithScroll)visible[child]=intersection(visible[id],c.bounds);
+            if constexpr(TrackReveal)c.set_reveal_blocked(n.reveal_blocked()||!x.size||!y.size);
+        }
+    }
     template<bool WithScroll,bool TrackReveal,bool WithHidden> bool layout_impl(int w,int h){
         drag=scroll_drag=no_node; // geometry changes invalidate the old pointer capture
         // Bottom-up measurement. Parent IDs always precede their children.
@@ -298,6 +398,7 @@ struct Tree {
         for(std::size_t i=nodes.size();i-->0;){
             auto& n=nodes[i];const bool row=n.spec.direction==Direction::Row;
             if(n.children>=hit_index_threshold){++group_count;index_count+=n.children;}
+            if(n.spec.direction==Direction::Grid){measure_grid<WithHidden>(n);continue;}
             int along=0,across=0;
             unsigned child_count=WithHidden?0:n.children;
             for(auto child=n.first;child!=no_node;child=nodes[child].next){
@@ -365,7 +466,7 @@ struct Tree {
                     const int cross=cw-gutter(*scrolling,cw,ch);
                     const auto clipping=intersection(visible[id],{b.x+px,b.y+py,cross,ch});
                     const bool indexed=n.children>=hit_index_threshold;
-                    if(indexed)hit_groups.push_back({id,static_cast<NodeId>(hit_order.size())});
+                    if(indexed)hit_groups.push_back({id,static_cast<std::uint16_t>(hit_order.size())});
                     const int stride=v->row_height+n.spec.gap;
                     int logical=v->first;
                     for(auto child=n.first;child!=no_node;child=nodes[child].next,++logical){
@@ -384,9 +485,10 @@ struct Tree {
                 }
             }
             if(!n.children){if(scrolling)scrolling->offset=scrolling->maximum=0;continue;}
+            if(n.spec.direction==Direction::Grid){layout_grid<WithScroll,TrackReveal,WithHidden>(id,n);continue;}
             const bool row=n.spec.direction==Direction::Row;
             const bool indexed=n.children>=hit_index_threshold;
-            if(indexed)hit_groups.push_back({static_cast<NodeId>(&n-nodes.data()),static_cast<NodeId>(hit_order.size())});
+            if(indexed)hit_groups.push_back({static_cast<NodeId>(&n-nodes.data()),static_cast<std::uint16_t>(hit_order.size())});
             const auto b=n.bounds;
             const int px=std::min(n.spec.padding,b.width/2),py=std::min(n.spec.padding,b.height/2);
             const int cw=b.width-2*px,ch=b.height-2*py;
@@ -673,7 +775,43 @@ struct Tree {
             const bool row=parent.spec.direction==Direction::Row;
             const int coordinate=row?x:y;
             NodeId child=no_node;
-            if(parent.children>=hit_index_threshold){
+            if(parent.spec.direction==Direction::Grid){
+                if(parent.children>=hit_index_threshold){
+                    const auto group=std::lower_bound(hit_groups.begin(),hit_groups.end(),current,
+                        [](const HitGroup& g,NodeId id){return g.parent<id;});
+                    const int count=group->count&grid_count_mask,cols=parent.spec.columns;
+                    const int rows=(count+cols-1)/cols,used=std::min(count,cols);
+                    // For uniform tracks, start(i)=floor(i*(extent+gap)/n)
+                    // relative to padded origin. Invert that integer floor
+                    // exactly, including zero-size cells and rounding.
+                    const auto uniform_track=[](int coordinate,int origin,int extent,int n,int requested_gap){
+                        const int relative=coordinate-origin;
+                        if(relative<0||relative>=extent||n<=0)return n;
+                        const int gap=n>1?std::min(requested_gap,extent/(n-1)):0;
+                        return static_cast<int>(((static_cast<std::int64_t>(relative)+1)*n-1)/(extent+gap));
+                    };
+                    const auto p=parent.bounds;
+                    const int px=std::min(parent.spec.padding,p.width/2),py=std::min(parent.spec.padding,p.height/2);
+                    int lo=0,hi=rows;
+                    if(group->count&grid_uniform_y)
+                        lo=uniform_track(y,p.y+py,p.height-2*py,rows,parent.spec.gap);
+                    else while(lo<hi){const int mid=lo+(hi-lo)/2;const auto b=nodes[hit_order[group->offset+mid*cols]].bounds;
+                        if(y<b.y+b.height)hi=mid;else lo=mid+1;}
+                    const int start=lo*cols;
+                    if(start<count){
+                        int a=start,b=std::min(count,start+cols);
+                        if(group->count&grid_uniform_x)
+                            a=start+uniform_track(x,p.x+px,p.width-2*px,used,parent.spec.gap);
+                        else while(a<b){const int mid=a+(b-a)/2;const auto rect=nodes[hit_order[group->offset+mid]].bounds;
+                            if(x<rect.x+rect.width)b=mid;else a=mid+1;}
+                        if(a<std::min(count,start+cols)&&contains(bounds(hit_order[group->offset+a]),x,y))
+                            child=hit_order[group->offset+a];
+                    }
+                }else{
+                    for(auto id=parent.first;id!=no_node;id=nodes[id].next)
+                        if(contains(bounds(id),x,y)){child=id;break;}
+                }
+            }else if(parent.children>=hit_index_threshold){
                 const auto group=std::lower_bound(hit_groups.begin(),hit_groups.end(),current,
                     [](const HitGroup& g,NodeId id){return g.parent<id;});
                 const auto first=hit_order.begin()+group->offset,last=first+parent.children;

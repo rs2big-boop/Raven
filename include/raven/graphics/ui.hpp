@@ -14,13 +14,19 @@ inline constexpr NodeId no_node=static_cast<NodeId>(-1);
 inline constexpr std::size_t max_nodes=8192;
 inline constexpr int max_dimension=4096;
 
-enum class Direction { Leaf, Row, Column };
+enum class Direction : std::uint16_t { Leaf, Row, Column, Grid };
+inline constexpr int max_grid_columns=128;
 struct Spec {
     Direction direction=Direction::Leaf;
+    std::uint16_t columns=0; // occupies the old direction word, preserving node size
     int min_width=0,min_height=0;
     int weight=0,padding=0,gap=0;
+    constexpr Spec(Direction d=Direction::Leaf,int mw=0,int mh=0,int w=0,int p=0,int g=0,int cols=0)
+        :direction(d),columns(cols>=0&&cols<=max_grid_columns?static_cast<std::uint16_t>(cols):std::uint16_t{0xffff}),
+         min_width(mw),min_height(mh),weight(w),padding(p),gap(g){}
     bool operator==(const Spec&) const = default;
 };
+static_assert(sizeof(Spec)==24,"UI specs must retain their compact size.");
 struct Rect {
     int x=0,y=0,width=0,height=0;
     bool operator==(const Rect&) const = default;

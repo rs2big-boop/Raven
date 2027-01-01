@@ -147,6 +147,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("obj_textured", "raven-textured-obj.ppm", 800, 500, "12\ntrue"),
         ("physics_bounce", "raven-physics-bounce.ppm", 720, 440, "2\n0.5\n[0, 0, 0, -1]\ntrue"),
         ("sphere_collision_preview", "raven-sphere-collision.ppm", 480, 320, "376 208\n[-340, 0]\n0.5 [0, 0, 0, -1]\ntrue"),
+        ("ui_grid_preview", "raven-grid-dashboard.ppm", 620, 270, "[14, 14, 190, 116] [415, 140, 191, 116]\ntrue false\ntrue"),
         ("ui_dashboard", "raven-ui-dashboard.ppm", 900, 540, "true\nfalse\n17\n1\n1\ntrue"),
         ("ui_controls_preview", "raven-ui-controls.ppm", 640, 360, "true\ntrue\nfalse\n7\ntrue"),
         ("ui_text_preview", "raven-ui-text.ppm", 480, 180, "Raven U!\ntrue\nfalse\ntrue"),

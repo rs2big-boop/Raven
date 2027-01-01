@@ -1,0 +1,21 @@
+// A retained 3-column grid with six cards. Intrinsic column/row minima
+// and pixel-exact remaining-space distribution adapt to the canvas size.
+let t=gfx_ui_create(["grid",0,0,0,14,10,3]);
+let titles=["CPU","Memory","Network","Renderer","Audio","Storage"];
+let values=[340,520,780,260,650,910];
+let cells=[];
+for i in [0,1,2,3,4,5] {
+    let c=gfx_ui_add(t,0,["column",100,100,1,12,8]);push(cells,c);
+    let label=gfx_ui_add(t,c,["leaf",0,32,0,0,0]);
+    let meter=gfx_ui_add(t,c,["leaf",0,44,1,0,0]);
+    gfx_ui_widget(t,c,["panel","",true,false]);
+    gfx_ui_widget(t,label,["label",titles[i],true,false]);
+    gfx_ui_widget(t,meter,["progress",str(values[i]/10)+"%",true,false]);gfx_ui_set_number(t,meter,values[i]);
+}
+let canvas=gfx_canvas(620,270);
+gfx_ui_layout(t,620,270);
+println(gfx_ui_rect(t,cells[0]),gfx_ui_rect(t,cells[5]));
+gfx_ui_damage(t,true);
+println(gfx_ui_render(t,canvas,false),gfx_ui_render(t,canvas,false));
+println(gfx_save_ppm(canvas,"raven-grid-dashboard.ppm"));
+gfx_ui_close(t);gfx_close(canvas);

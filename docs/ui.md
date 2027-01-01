@@ -1,16 +1,18 @@
 # Raven UI (early native layout foundation)
 
 Raven UI is an experimental application-toolkit layer built on Raven Graphics.
-It is not a complete Qt replacement: native platform widgets, text editing,
-accessibility, style cascades, full signals, GPU rendering and
-multiple windows are future work. The initial retained layout engine is
-headless, dependency-free and usable from the interpreter and Corvus VM.
+It is not a complete Qt replacement: native platform widget integration,
+OS accessibility, style cascades, full signals and GPU rendering remain
+future work. The retained software-rendered controls support text editing
+and multiple SDL2 windows, and the dependency-free layout engine remains
+usable headlessly from the interpreter and Corvus VM.
 
 A tree persists across frames. Node IDs remain stable until the tree is
 closed. Its root is node 0. Nodes use a contiguous vector with intrusive
 child/sibling links instead of allocating a child list per widget. Layout
-uses two iterative passes (measure and place), no recursion or temporary
-per-frame arrays. Calling layout again with the same size and an unchanged
+uses two iterative passes (measure and place), no recursion; grid tracks
+use bounded stack scratch while ordinary rows and columns require no
+temporary track arrays. Calling layout again with the same size and an unchanged
 tree is a cache hit, without recomputing rectangles.
 
 ## API
@@ -24,6 +26,22 @@ keep their measured minimum when space permits. If the available space is
 smaller, minimum sizes shrink proportionally; rounding distributes whole
 pixels deterministically. Padding and gaps are clamped to available space.
 Zero-width or zero-height nodes are not hittable.
+
+A native grid uses a seventh field:
+`["grid",min_width,min_height,weight,padding,gap,columns]`.
+Columns must be an integer from 1 to 128. Children fill cells in row-major
+order, with hidden children compacted and the final unused cells empty.
+Each column/row measures the maximum minimum width/height of its children.
+When space permits, extra pixels are distributed evenly across tracks;
+otherwise minimum sizes shrink proportionally. Child weights do not alter
+grid tracks (a grid's own weight still matters in a row or column).
+If fewer children are visible than configured columns, only occupied
+columns participate. Wrap a grid in a scrollable column for a large
+scrolling area; grids themselves do not own scroll state.
+Node size remains 64 bytes, and wide grids use the existing compact
+visible-child index with a binary row search followed by a binary column
+search, rather than allocating separate row objects. See
+`examples/graphics/ui_grid_preview.rvn`.
 
 | Function | Result |
 | --- | --- |
