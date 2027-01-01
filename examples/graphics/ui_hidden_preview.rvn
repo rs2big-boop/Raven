@@ -1,0 +1,20 @@
+// Collapsible panels preserve the input values while releasing layout space.
+let t=gfx_ui_create(["column",0,0,0,12,8]);
+let title=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+let profile=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);
+let advanced=gfx_ui_add(t,0,["column",0,76,0,6,4]);
+let endpoint=gfx_ui_add(t,advanced,["leaf",0,40,0,0,0]);
+let save=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);
+gfx_ui_widget(t,title,["label","Settings",true,false,"center"]);
+gfx_ui_widget(t,profile,["text","Raven",true,false]);
+gfx_ui_widget(t,advanced,["panel","",true,false]);
+gfx_ui_widget(t,endpoint,["text","Local account",true,false]);
+gfx_ui_widget(t,save,["button","Save preferences",true,false,"center"]);
+gfx_ui_layout(t,420,260);
+println(gfx_ui_set_shown(t,advanced,false),gfx_ui_shown(t,advanced));
+gfx_ui_layout(t,420,260);println(gfx_ui_value(t,endpoint),gfx_ui_shown(t,endpoint));
+println(gfx_ui_rect(t,save));
+let c=gfx_canvas(420,260);gfx_ui_damage(t,true);
+println(gfx_ui_render(t,c,false),gfx_ui_render(t,c,false));
+println(gfx_save_ppm(c,"raven-hidden-panel.ppm"));
+gfx_close(c);gfx_ui_close(t);

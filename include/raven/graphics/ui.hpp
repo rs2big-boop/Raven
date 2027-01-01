@@ -39,6 +39,9 @@ struct Stats {
 TreeHandle create(Spec root);
 NodeId add(TreeHandle, NodeId parent, Spec);
 void set(TreeHandle, NodeId, Spec);
+// Hidden subtrees take no layout space. Node IDs and widget state persist.
+bool shown(TreeHandle,NodeId);
+bool set_shown(TreeHandle,NodeId,bool);
 void close(TreeHandle);
 // Returns true when recomputed, false on an unchanged cached layout.
 bool layout(TreeHandle, int width, int height);

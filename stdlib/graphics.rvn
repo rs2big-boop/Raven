@@ -86,6 +86,8 @@ fn graphics_ui_add(tree,parent,direction,min_width,min_height,weight,padding,gap
 }
 fn graphics_ui_layout(tree,width,height) { return gfx_ui_layout(tree,width,height); }
 fn graphics_ui_rect(tree,node) { return gfx_ui_rect(tree,node); }
+fn graphics_ui_shown(tree,node) { return gfx_ui_shown(tree,node); }
+fn graphics_ui_set_shown(tree,node,shown) { return gfx_ui_set_shown(tree,node,shown); }
 fn graphics_ui_clicked(tree,node,input) {
     return input.mouse_pressed%2==1 && gfx_ui_hit(tree,input.left_press_x,input.left_press_y)==node;
 }

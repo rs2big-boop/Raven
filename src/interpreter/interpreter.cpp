@@ -777,6 +777,12 @@ void Interpreter::register_builtins() {
         if(!v.is_bool())throw std::runtime_error("UI flag expects a boolean.");
         return v.as_bool();
     };
+    def("gfx_ui_shown",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::shown(ui_handle(a[0]),ui_node(a[1])));
+    });
+    def("gfx_ui_set_shown",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::set_shown(ui_handle(a[0]),ui_node(a[1]),ui_bool(a[2])));
+    });
     def("gfx_ui_scrollable",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::ui::scrollable(ui_handle(a[0]),ui_node(a[1]),ui_bool(a[2]));return Value();
     });

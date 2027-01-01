@@ -18,8 +18,12 @@ void validate(Spec s){
     for(int value:{s.min_width,s.min_height,s.weight,s.padding,s.gap})
         if(value<0||value>max_dimension)throw std::runtime_error("UI dimensions and weights require 0..4096.");
 }
-constexpr std::uint16_t blocked_bit=0x8000,parent_mask=0x7fff,no_parent=parent_mask;
-static_assert(max_nodes<=no_parent);
+// The last allocatable node cannot be a parent (the tree is full).
+// Reserve that index as the root's parent sentinel, leaving three bits
+// for visibility and reveal flags without growing the 64-byte record.
+constexpr std::uint16_t blocked_bit=0x8000,effective_hidden_bit=0x4000,
+    own_hidden_bit=0x2000,parent_mask=0x1fff,no_parent=parent_mask;
+static_assert(max_nodes-1<=no_parent);
 struct Node {
     Spec spec;
     // Intrusive sibling links keep the tree in one contiguous vector; no
@@ -32,9 +36,15 @@ struct Node {
     Rect bounds{};
     std::uint16_t parent_index() const {return parent_flags&parent_mask;}
     bool reveal_blocked() const {return (parent_flags&blocked_bit)!=0;}
-    void set_reveal_blocked(bool blocked){
-        parent_flags=static_cast<std::uint16_t>(parent_index()|(blocked?blocked_bit:0));
+    bool own_hidden() const {return (parent_flags&own_hidden_bit)!=0;}
+    bool effective_hidden() const {return (parent_flags&effective_hidden_bit)!=0;}
+    void set_flag(std::uint16_t mask,bool enabled){
+        if(enabled)parent_flags|=mask;
+        else parent_flags=static_cast<std::uint16_t>(parent_flags&~mask);
     }
+    void set_reveal_blocked(bool blocked){set_flag(blocked_bit,blocked);}
+    void set_own_hidden(bool hidden){set_flag(own_hidden_bit,hidden);}
+    void set_effective_hidden(bool hidden){set_flag(effective_hidden_bit,hidden);}
 };
 static_assert(sizeof(Node)==64,"Retained UI nodes must remain 64 bytes.");
 bool ascii_only(std::string_view text){
@@ -71,7 +81,7 @@ struct Tree {
     std::vector<Node> nodes;
     // No per-node clip or per-paint scissor allocation for ordinary trees.
     std::vector<ScrollState> scroll_states;
-    std::size_t bar_count=0;
+    std::size_t bar_count=0,hidden_count=0;
     std::vector<Rect> visible;
     std::vector<UiDamage> paint_clips;
     // Only wide sibling lists need random access. Narrow and leaf nodes
@@ -206,6 +216,13 @@ struct Tree {
             throw std::runtime_error("A node with children cannot become a leaf.");
         if(node.spec!=s){node.spec=s;dirty=true;}
     }
+    bool set_shown(NodeId id,bool shown){
+        auto& n=get(id);
+        if(n.own_hidden()==!shown)return false;
+        n.set_own_hidden(!shown);
+        if(shown)--hidden_count;else ++hidden_count;
+        dirty=true;invalidate_all();return true;
+    }
     void require_layout() const {
         if(dirty||width<0)throw std::runtime_error("UI layout is dirty; call gfx_ui_layout first.");
     }
@@ -215,10 +232,14 @@ struct Tree {
         if(!dirty&&w==width&&h==height){++hits;return false;}
         // Choose once per layout, not once per node or child. The ordinary
         // tree keeps its original tight loops and needs no clip lookups.
-        if(scroll_states.empty())return layout_impl<false,false>(w,h);
-        return focus_reveal_enabled?layout_impl<true,true>(w,h):layout_impl<true,false>(w,h);
+        if(hidden_count){
+            if(scroll_states.empty())return layout_impl<false,false,true>(w,h);
+            return focus_reveal_enabled?layout_impl<true,true,true>(w,h):layout_impl<true,false,true>(w,h);
+        }
+        if(scroll_states.empty())return layout_impl<false,false,false>(w,h);
+        return focus_reveal_enabled?layout_impl<true,true,false>(w,h):layout_impl<true,false,false>(w,h);
     }
-    template<bool WithScroll,bool TrackReveal> bool layout_impl(int w,int h){
+    template<bool WithScroll,bool TrackReveal,bool WithHidden> bool layout_impl(int w,int h){
         drag=scroll_drag=no_node; // geometry changes invalidate the old pointer capture
         // Bottom-up measurement. Parent IDs always precede their children.
         std::size_t group_count=0,index_count=0,scroll_index=scroll_states.size();
@@ -226,13 +247,15 @@ struct Tree {
             auto& n=nodes[i];const bool row=n.spec.direction==Direction::Row;
             if(n.children>=hit_index_threshold){++group_count;index_count+=n.children;}
             int along=0,across=0;
+            unsigned child_count=WithHidden?0:n.children;
             for(auto child=n.first;child!=no_node;child=nodes[child].next){
                 const auto& c=nodes[child];
+                if constexpr(WithHidden){if(c.own_hidden())continue;++child_count;}
                 along+=row?c.measured_width:c.measured_height;
                 across=std::max(across,row?c.measured_height:c.measured_width);
             }
-            if(n.children){
-                along+=static_cast<int>(n.children-1)*n.spec.gap+2*n.spec.padding;
+            if(child_count){
+                along+=static_cast<int>(child_count-1)*n.spec.gap+2*n.spec.padding;
                 across+=2*n.spec.padding;
             }
             n.measured_width=std::max(n.spec.min_width,row?along:across);
@@ -242,6 +265,7 @@ struct Tree {
                     --scroll_index;n.measured_height=n.spec.min_height;
                 }
             }
+            if constexpr(WithHidden)if(n.own_hidden())n.measured_width=n.measured_height=0;
         }
         // Reserve before changing any rectangles, so allocation failure
         // leaves the previous completed layout and hit index usable.
@@ -252,8 +276,12 @@ struct Tree {
         if constexpr(WithScroll)visible.resize(nodes.size());
         hit_groups.clear();hit_order.clear();hit_cached=false;
         nodes[0].bounds={0,0,w,h};
+        if constexpr(WithHidden){
+            nodes[0].set_effective_hidden(nodes[0].own_hidden());
+            if(nodes[0].effective_hidden())nodes[0].bounds={};
+        }
         if constexpr(WithScroll)visible[0]=nodes[0].bounds;
-        if constexpr(TrackReveal)nodes[0].set_reveal_blocked(!w||!h);
+        if constexpr(TrackReveal)nodes[0].set_reveal_blocked(!nodes[0].bounds.width||!nodes[0].bounds.height);
         // Top-down layout. Ordinary children shrink within their parent;
         // scroll columns preserve content heights and clip descendants.
         scroll_index=0;
@@ -264,6 +292,17 @@ struct Tree {
                 if(scroll_index<scroll_states.size()&&scroll_states[scroll_index].id==id)
                     scrolling=&scroll_states[scroll_index++];
             }
+            if constexpr(WithHidden){
+                if(n.effective_hidden()){
+                    if(scrolling)scrolling->offset=scrolling->maximum=0;
+                    for(auto child=n.first;child!=no_node;child=nodes[child].next){
+                        auto& c=nodes[child];c.bounds={};c.set_effective_hidden(true);
+                        if constexpr(WithScroll)visible[child]={};
+                        if constexpr(TrackReveal)c.set_reveal_blocked(true);
+                    }
+                    continue;
+                }
+            }
             if(!n.children){if(scrolling)scrolling->offset=scrolling->maximum=0;continue;}
             const bool row=n.spec.direction==Direction::Row;
             const bool indexed=n.children>=hit_index_threshold;
@@ -273,13 +312,15 @@ struct Tree {
             const int cw=b.width-2*px,ch=b.height-2*py;
             const int main=row?cw:ch;
             int cross=row?ch:cw;
-            const int gap=n.children>1?(scrolling?n.spec.gap:std::min(n.spec.gap,main/static_cast<int>(n.children-1))):0;
-            const int gaps=gap*static_cast<int>(n.children-1);
             std::int64_t wanted=0,weights=0;
+            unsigned child_count=WithHidden?0:n.children;
             for(auto child=n.first;child!=no_node;child=nodes[child].next){
                 const auto& c=nodes[child];
+                if constexpr(WithHidden){if(c.own_hidden())continue;++child_count;}
                 wanted+=row?c.measured_width:c.measured_height;weights+=c.spec.weight;
             }
+            const int gap=child_count>1?(scrolling?n.spec.gap:std::min(n.spec.gap,main/static_cast<int>(child_count-1))):0;
+            const int gaps=child_count?gap*static_cast<int>(child_count-1):0;
             const int content=scrolling?static_cast<int>(std::max<std::int64_t>(main,wanted+gaps)):main;
             const int avail=content-gaps;
             if(scrolling){
@@ -296,6 +337,18 @@ struct Tree {
             int cursor=row?b.x+px:b.y+py-(scrolling?scrolling->offset:0);
             for(auto child=n.first;child!=no_node;child=nodes[child].next){
                 auto& c=nodes[child];
+                if constexpr(WithHidden){
+                    c.set_effective_hidden(c.own_hidden());
+                    if(c.own_hidden()){
+                        // Keep zero-size entries ordered in the wide-child
+                        // hit index, but give them no extent, weight or gap.
+                        c.bounds=row?Rect{cursor,b.y+py,0,0}:Rect{b.x+px,cursor,0,0};
+                        if(indexed)hit_order.push_back(child);
+                        if constexpr(WithScroll)visible[child]={};
+                        if constexpr(TrackReveal)c.set_reveal_blocked(true);
+                        continue;
+                    }
+                }
                 const int intrinsic=row?c.measured_width:c.measured_height;
                 int extent=intrinsic;
                 if(shrink){
@@ -321,7 +374,7 @@ struct Tree {
             }
         }
         width=w;height=h;dirty=false;
-        if constexpr(WithScroll){
+        if constexpr(WithScroll||WithHidden){
             // An old hover or off-screen keyboard target must not survive
             // a viewport movement. The next pointer poll restores hover.
             hover=no_node;
@@ -1054,6 +1107,7 @@ struct Tree {
         // Keep paint storage proportional to what is actually emitted.
         if(!partial&&visible.empty())paint.reserve(widgets.size());
         for(const auto& w:widgets){
+            if(hidden_count&&nodes[w.id].effective_hidden())continue;
             const auto b=nodes[w.id].bounds,clip=visible_bounds(w.id);
             if(!visible.empty()&&(!clip.width||!clip.height))continue;
             if(partial&&(clip.x>=damage.x+damage.width||clip.y>=damage.y+damage.height||
@@ -1177,6 +1231,12 @@ NodeId add(TreeHandle h,NodeId parent,Spec s){
     ++r.total_nodes;return id;
 }
 void set(TreeHandle h,NodeId id,Spec s){auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).set(id,s);}
+bool shown(TreeHandle h,NodeId id){
+    auto& r=registry();std::lock_guard lock(r.mutex);return !r.get(h).get(id).own_hidden();
+}
+bool set_shown(TreeHandle h,NodeId id,bool visible){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_shown(id,visible);
+}
 void close(TreeHandle h){
     auto& r=registry();std::lock_guard lock(r.mutex);
     r.total_nodes-=r.get(h).nodes.size();r.trees.erase(h);

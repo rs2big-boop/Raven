@@ -3592,3 +3592,96 @@ TEST(GraphicsTest, RetainedWidgetSetterBuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"true false Raven\ntrue false -1\ntrue false true\n[]\n");
     EXPECT_EQ(vmout.str(),ast.str());
 }
+
+TEST(GraphicsTest, HiddenSubtreesCollapseAndPreserveWidgetValues) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,5});
+    const auto top=ui::add(t,0,{D::Leaf,0,20,0,0,0});
+    const auto pane=ui::add(t,0,{D::Column,0,30,0,0,0});
+    const auto field=ui::add(t,pane,{D::Leaf,0,20,0,0,0});
+    const auto bottom=ui::add(t,0,{D::Leaf,0,20,1,0,0});
+    ui::widget(t,top,{K::Button,"Top",true,false});
+    ui::widget(t,pane,{K::Panel,"",true,false});
+    ui::widget(t,field,{K::TextField,"Raven",true,false});
+    ui::widget(t,bottom,{K::Button,"Bottom",true,false});
+    ui::layout(t,100,100);ui::damage_repaint(t,true);
+    auto c=gfx::canvas(100,100);
+    ASSERT_TRUE(ui::set_focus(t,field,false));ASSERT_TRUE(ui::render(t,c));
+    EXPECT_EQ(ui::rect(t,bottom),(ui::Rect{0,60,100,40}));
+    const auto stats=ui::stats(t);
+    EXPECT_TRUE(ui::set_shown(t,pane,false));EXPECT_FALSE(ui::set_shown(t,pane,false));
+    EXPECT_FALSE(ui::shown(t,pane));EXPECT_TRUE(ui::shown(t,field));
+    EXPECT_THROW(ui::hit(t,2,26),std::runtime_error);
+    ASSERT_TRUE(ui::layout(t,100,100));
+    EXPECT_EQ(ui::rect(t,bottom),(ui::Rect{0,25,100,75}));
+    EXPECT_EQ(ui::rect(t,pane).width,0);EXPECT_EQ(ui::rect(t,field).height,0);
+    EXPECT_EQ(ui::hit(t,2,26),bottom);EXPECT_EQ(ui::focused(t),ui::no_node);
+    EXPECT_FALSE(ui::set_focus(t,field,true));EXPECT_EQ(ui::value(t,field),"Raven");
+    EXPECT_TRUE(ui::render(t,c));EXPECT_EQ(ui::stats(t).capacity_bytes,stats.capacity_bytes);
+    EXPECT_TRUE(ui::set_shown(t,field,false));EXPECT_TRUE(ui::set_shown(t,pane,true));
+    ASSERT_TRUE(ui::layout(t,100,100));EXPECT_EQ(ui::rect(t,field).height,0);
+    EXPECT_FALSE(ui::shown(t,field));
+    EXPECT_TRUE(ui::set_shown(t,field,true));ASSERT_TRUE(ui::layout(t,100,100));
+    EXPECT_EQ(ui::rect(t,bottom),(ui::Rect{0,60,100,40}));EXPECT_EQ(ui::value(t,field),"Raven");
+    EXPECT_TRUE(ui::set_focus(t,field,false));
+    EXPECT_TRUE(ui::set_shown(t,0,false));ASSERT_TRUE(ui::layout(t,100,100));
+    EXPECT_EQ(ui::hit(t,2,2),ui::no_node);EXPECT_EQ(ui::focused(t),ui::no_node);
+    EXPECT_TRUE(ui::render(t,c));EXPECT_EQ(gfx::get_pixel(c,2,2),ui::Theme{}.background);
+    EXPECT_TRUE(ui::set_shown(t,0,true));ASSERT_TRUE(ui::layout(t,100,100));
+    EXPECT_EQ(ui::rect(t,bottom),(ui::Rect{0,60,100,40}));
+    EXPECT_EQ(ui::hit(t,2,2),top);ui::close(t);gfx::close(c);
+}
+
+TEST(GraphicsTest, HiddenWideScrollChildrenKeepHitOrderAndClampOffsets) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto t=ui::create({D::Column,0,0,0,0,3});ui::scrollable(t,0,true);ui::focus_reveal(t,true);
+    for(int i=0;i<40;++i){
+        auto row=ui::add(t,0,{D::Leaf,0,10,0,0,0});
+        ui::widget(t,row,{K::Button,"Row",true,false});
+    }
+    ui::layout(t,80,70);EXPECT_EQ(ui::scroll_info(t,0).maximum,447);
+    EXPECT_TRUE(ui::set_scroll(t,0,447));
+    for(unsigned id=1;id<=40;++id)if(id%3)ui::set_shown(t,id,false);
+    ui::layout(t,80,70);EXPECT_EQ(ui::scroll_info(t,0).maximum,96);EXPECT_EQ(ui::scroll_info(t,0).offset,96);
+    const auto oracle=[&](int x,int y){
+        if(x<0||y<0||x>=80||y>=70)return ui::no_node;
+        for(unsigned id=40;id>0;--id){
+            auto b=ui::visible_rect(t,id);
+            if(b.width>0&&b.height>0&&x>=b.x&&x<b.x+b.width&&y>=b.y&&y<b.y+b.height)return id;
+        }
+        return ui::NodeId{0};
+    };
+    for(int offset=0;offset<=96;offset+=8){
+        ui::set_scroll(t,0,offset);
+        for(int y=-1;y<=70;++y)EXPECT_EQ(ui::hit(t,5,y),oracle(5,y));
+    }
+    EXPECT_FALSE(ui::set_focus(t,40,true));
+    EXPECT_TRUE(ui::set_focus(t,3,true));EXPECT_EQ(ui::focused(t),3u);
+    for(unsigned id=1;id<=40;++id)ui::set_shown(t,id,false);
+    ui::layout(t,80,70);EXPECT_EQ(ui::scroll_info(t,0).maximum,0);EXPECT_EQ(ui::scroll_info(t,0).offset,0);
+    EXPECT_EQ(ui::hit(t,5,5),0u);EXPECT_EQ(ui::focused(t),ui::no_node);
+    for(unsigned id=1;id<=40;++id)ui::set_shown(t,id,true);
+    ui::layout(t,80,70);EXPECT_EQ(ui::scroll_info(t,0).maximum,447);EXPECT_EQ(ui::hit(t,5,5),1u);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, HiddenSubtreeBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,5]);
+        let a=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);let b=gfx_ui_add(t,0,["leaf",0,20,1,0,0]);
+        gfx_ui_widget(t,a,["button","A",true,false]);gfx_ui_widget(t,b,["button","B",true,false]);
+        gfx_ui_layout(t,100,100);println(gfx_ui_rect(t,b));
+        println(gfx_ui_set_shown(t,a,false),gfx_ui_shown(t,a),gfx_ui_set_shown(t,a,false));
+        gfx_ui_layout(t,100,100);println(gfx_ui_rect(t,b),gfx_ui_hit(t,0,0));
+        println(gfx_ui_set_focus(t,a,true));
+        gfx_ui_set_shown(t,a,true);gfx_ui_layout(t,100,100);println(gfx_ui_rect(t,b));
+        gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[0, 25, 100, 75]\ntrue false false\n[0, 0, 100, 100] 2\nfalse\n[0, 25, 100, 75]\n");
+    EXPECT_EQ(vmout.str(),ast.str());
+}

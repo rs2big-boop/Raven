@@ -30,11 +30,22 @@ Zero-width or zero-height nodes are not hittable.
 | `gfx_ui_create(spec)` | Tree handle; root node 0 |
 | `gfx_ui_add(tree,parent,spec)` | New node ID |
 | `gfx_ui_set(tree,node,spec)` | Change spec, invalidate layout if different |
+| `gfx_ui_shown(tree,node)` | Node’s requested visibility, independent of ancestors |
+| `gfx_ui_set_shown(tree,node,shown)` | Hide/show subtree, true only on change |
 | `gfx_ui_layout(tree,width,height)` | true if recomputed, false if cached |
 | `gfx_ui_rect(tree,node)` | [x,y,width,height] after layout |
 | `gfx_ui_hit(tree,x,y)` | Deepest node at the point, -1 outside |
 | `gfx_ui_stats(tree)` | nodes, capacity_bytes, layout_passes, cache_hits |
 | `gfx_ui_close(tree)` | Release tree and all nodes |
+
+Hidden nodes and their descendants retain stable IDs and widget values but
+consume no minimum size, weight, or gap in the parent layout. Hidden geometry
+has zero width and height and cannot receive pointer or keyboard focus.
+The node's own requested visibility is returned by `gfx_ui_shown`; hiding an
+ancestor does not change descendant flags. Re-layout after a visibility
+change. Scroll offsets inside a hidden subtree reset to zero; parent scroll
+offsets clamp to the newly visible content. A repeated assignment is a
+no-op. Ordinary layouts without hidden nodes keep their separate fast path.
 
 Rect and hit queries reject dirty layout. viewport width/height can be
 0–4096; up to 8,192 nodes per tree, 64 trees and 32,768 live nodes across
