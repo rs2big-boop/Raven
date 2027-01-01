@@ -1,5 +1,7 @@
 // Raven Graphics helpers. Low-level gfx_* builtins are available without imports.
 fn graphics_window(title, width, height) { return gfx_open(title,width,height); }
+fn graphics_window_resizable(title,width,height) { return gfx_open_resizable(title,width,height); }
+fn graphics_window_set_size(window,width,height) { gfx_window_set_size(window,width,height); }
 fn graphics_canvas(width, height) { return gfx_canvas(width,height); }
 fn graphics_clear(handle, rgb) { gfx_clear(handle,rgb[0],rgb[1],rgb[2]); }
 fn graphics_fill_rect(handle, x, y, width, height, rgb) {

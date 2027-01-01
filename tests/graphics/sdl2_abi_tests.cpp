@@ -719,3 +719,130 @@ TEST(GraphicsSDL2ABI, NativeTabRevealsOffscreenFocusBeforeActivation) {
     ASSERT_EQ(r.ui.activations.size(),1u);EXPECT_EQ(r.ui.activations[0].id,2u);
     EXPECT_TRUE(ui::render(t,window));gfx::present(window);
 }
+
+static_assert(offsetof(SDL_WindowEvent,data1)==16 && offsetof(SDL_WindowEvent,data2)==20);
+static_assert(SDL_WINDOWEVENT_RESIZED==sdlabi::sdl_resized && SDL_WINDOWEVENT_SIZE_CHANGED==sdlabi::sdl_size_changed);
+
+TEST(GraphicsSDL2ABI, ResizableWindowRelayoutsBeforeOrderedSuffixAndRecreatesTexture) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    const auto window=gfx::open_window("Raven responsive form",100,30,true);
+    struct WindowGuard {gfx::Handle handle;~WindowGuard(){gfx::close(handle);}} guard{window};
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle handle;~TreeGuard(){ui::close(handle);}} tree_guard{t};
+    auto a=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    auto b=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,a,{K::Button,"A",true,false});ui::widget(t,b,{K::Button,"B",true,false});
+    ui::layout(t,100,30);ui::damage_repaint(t,true);
+    gfx::ordered_ui_input(window,true);gfx::ordered_drag_input(window,true);
+    ASSERT_TRUE(ui::render(t,window));gfx::present(window);
+    ui::poll_window(t,window);
+    auto click=[](int x){
+        SDL_Event event{};event.button.type=SDL_MOUSEBUTTONDOWN;
+        event.button.button=SDL_BUTTON_LEFT;event.button.x=x;event.button.y=10;
+        return SDL_PushEvent(&event);
+    };
+    auto marker=[](int w,int h){
+        SDL_Event event{};event.window.type=SDL_WINDOWEVENT;event.window.event=SDL_WINDOWEVENT_SIZE_CHANGED;
+        event.window.data1=w;event.window.data2=h;return SDL_PushEvent(&event);
+    };
+    ASSERT_EQ(click(20),1); // must never activate old geometry
+    gfx::request_window_size(window,200,40);
+    EXPECT_EQ(gfx::canvas_size(window).width,100);
+    ASSERT_EQ(marker(200,40),1);
+    ASSERT_EQ(click(75),1); // now A (previously B)
+    ASSERT_EQ(marker(200,40),1); // duplicate must not discard suffix
+    const auto r=ui::poll_window(t,window);
+    EXPECT_TRUE(r.resized);EXPECT_FALSE(r.resize_blocked);EXPECT_TRUE(r.exposed);
+    EXPECT_EQ(r.width,200);EXPECT_EQ(r.height,40);
+    EXPECT_EQ(ui::rect(t,a).width,100);
+    ASSERT_EQ(r.ui.activations.size(),1u);
+    EXPECT_EQ(r.ui.activations[0].id,a);
+    EXPECT_TRUE(ui::render(t,window));gfx::present(window);
+    EXPECT_EQ(gfx::present_stats(window).last_upload_pixels,8000u);
+    auto next=ui::poll_window(t,window);
+    EXPECT_FALSE(next.resized);EXPECT_TRUE(next.ui.activations.empty());
+    gfx::request_window_size(window,60,20);
+    next=ui::wait_window(t,window,20);
+    EXPECT_TRUE(next.resized);EXPECT_EQ(next.width,60);EXPECT_EQ(next.height,20);
+    EXPECT_EQ(ui::rect(t,b).x,30);
+    EXPECT_TRUE(ui::render(t,window));gfx::present(window);
+    EXPECT_EQ(gfx::present_stats(window).last_upload_pixels,1200u);
+    EXPECT_THROW(gfx::request_window_size(window,4097,20),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_size(window).width,60);
+    // Coalescing commits only the final size, one layout and one upload.
+    const auto passes=ui::stats(t).layout_passes;
+    gfx::request_window_size(window,80,30);ASSERT_EQ(marker(80,30),1);
+    ASSERT_EQ(click(20),1);
+    gfx::request_window_size(window,120,40);ASSERT_EQ(marker(120,40),1);
+    ASSERT_EQ(click(90),1);
+    next=ui::poll_window(t,window);
+    EXPECT_TRUE(next.resized);EXPECT_EQ(next.width,120);
+    EXPECT_EQ(ui::stats(t).layout_passes,passes+1);
+    ASSERT_EQ(next.ui.activations.size(),1u);EXPECT_EQ(next.ui.activations[0].id,b);
+    // A stale or synthetic size event cannot dictate the real geometry.
+    ASSERT_EQ(marker(800,400),1);ASSERT_EQ(click(20),1);
+    next=ui::poll_window(t,window);
+    EXPECT_FALSE(next.resized);EXPECT_EQ(next.width,120);
+    EXPECT_TRUE(next.ui.activations.empty());
+}
+
+TEST(GraphicsSDL2ABI, WindowResizeCapacityFailureAndRawSnapshotsAreBounded) {
+    const auto before=gfx::canvas_resources();
+    const auto window=gfx::open_window("Raven resizable resource limits",32,32,true);
+    struct WindowGuard {gfx::Handle handle;~WindowGuard(){gfx::close(handle);}} guard{window};
+    gfx::poll(window);
+    gfx::pixel(window,1,1,{11,22,33});gfx::present(window);
+    auto large1=gfx::canvas(4096,4096);
+    struct CanvasGuard {gfx::Handle handle;~CanvasGuard(){gfx::close(handle);}} guard1{large1};
+    // Request fits now, but a different canvas consumes the capacity before poll.
+    gfx::request_window_size(window,256,256);
+    auto large2=gfx::canvas(4096,4094);
+    {
+        CanvasGuard guard2{large2};
+        const auto full=gfx::canvas_resources();
+        auto result=gfx::poll(window);
+        EXPECT_TRUE(result.resize_blocked);EXPECT_FALSE(result.resized);
+        EXPECT_EQ(result.width,32);EXPECT_EQ(result.height,32);
+        EXPECT_EQ(gfx::canvas_resources().pixel_bytes,full.pixel_bytes);
+        EXPECT_EQ(gfx::get_pixel(window,1,1),(gfx::Color{11,22,33}));
+        EXPECT_THROW(gfx::request_window_size(window,256,256),std::runtime_error);
+    }
+    gfx::poll(window);
+    gfx::request_window_size(window,80,60);
+    SDL_Event event{};event.button.type=SDL_MOUSEBUTTONDOWN;
+    event.button.button=SDL_BUTTON_LEFT;event.button.x=10;event.button.y=10;
+    ASSERT_EQ(SDL_PushEvent(&event),1);
+    auto result=gfx::poll(window);
+    EXPECT_TRUE(result.resized);EXPECT_FALSE(result.resize_blocked);
+    EXPECT_EQ(result.mouse_pressed,0u);EXPECT_EQ(result.width,80);EXPECT_EQ(result.height,60);
+    EXPECT_EQ(gfx::get_pixel(window,1,1),(gfx::Color{0,0,0}));
+    gfx::present(window);
+    EXPECT_EQ(gfx::present_stats(window).last_upload_pixels,4800u);
+    EXPECT_EQ(gfx::canvas_resources().pixel_bytes,before.pixel_bytes+(4096u*4096u+4800u)*4);
+}
+
+TEST(GraphicsSDL2ABI, ResizableNativeUiBuiltinsMatchAstAndVm) {
+    const std::string source=R"RVN(
+        let w=gfx_open_resizable("Raven script",40,30);
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        let n=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,n,["button","Resize",true,false]);
+        gfx_ui_layout(t,40,30);gfx_ui_input(w,true);
+        gfx_ui_render(t,w,false);gfx_present(w);
+        gfx_ui_poll(t,w);
+        gfx_window_set_size(w,100,60);
+        let r=gfx_ui_wait(t,w,10);
+        println(r.resized,r.resize_blocked,r.width,r.height);
+        println(gfx_ui_rect(t,n),gfx_canvas_size(w));
+        println(gfx_ui_render(t,w,false));
+        gfx_present(w);println(gfx_present_stats(w).last_upload_pixels);
+        gfx_ui_close(t);gfx_close(w);
+    )RVN";
+    raven::Lexer lexer(source);raven::Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;raven::Interpreter interp(ast);interp.interpret(statements);
+    raven::Chunk chunk;raven::Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;raven::VM vm(bytecode);ASSERT_EQ(vm.run(chunk),raven::InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true false 100 60\n[0, 0, 100, 60] [100, 60]\ntrue\n6000\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

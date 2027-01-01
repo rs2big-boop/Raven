@@ -36,6 +36,8 @@ struct alignas(8) Sdl2Event {
         return end?std::string_view(p,static_cast<std::size_t>(end-p)):std::string_view{};
     }
     std::uint8_t window_event() const { return bytes[12]; }
+    int window_width() const { return read<std::int32_t>(16); }
+    int window_height() const { return read<std::int32_t>(20); }
     std::uint32_t motion_buttons() const { return read<std::uint32_t>(16); }
     int motion_x() const { return read<std::int32_t>(20); }
     int motion_y() const { return read<std::int32_t>(24); }
@@ -51,7 +53,7 @@ struct alignas(8) Sdl2Event {
 static_assert(sizeof(Sdl2Event)==56);
 inline constexpr std::uint32_t sdl_keydown=0x300, sdl_keyup=0x301, sdl_textinput=0x303, sdl_textediting_ext=0x305;
 inline constexpr std::uint32_t sdl_windowevent=0x200, sdl_motion=0x400, sdl_buttondown=0x401, sdl_buttonup=0x402, sdl_wheel=0x403;
-inline constexpr std::uint8_t sdl_shown=1,sdl_exposed=3,sdl_maximized=8,sdl_restored=9,sdl_focus_lost=13,sdl_close=14;
+inline constexpr std::uint8_t sdl_shown=1,sdl_exposed=3,sdl_resized=5,sdl_size_changed=6,sdl_maximized=8,sdl_restored=9,sdl_focus_lost=13,sdl_close=14;
 inline constexpr std::uint32_t sdl_primary_mask=1,sdl_wheel_flipped=1;
 struct Sdl2Version {
     std::uint8_t major=0,minor=0,patch=0;

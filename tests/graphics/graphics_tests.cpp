@@ -113,6 +113,8 @@ TEST(GraphicsTest, SandboxRejectsDynamicWindowLoadingButAllowsHeadlessDrawing) {
     // Deny them before consulting SDL or any environment-provided library.
     EXPECT_THROW(call("gfx_available",{}),RuntimeError);
     EXPECT_THROW(call("gfx_open",{Value("sandbox"),Value(8.0),Value(8.0)}),RuntimeError);
+    EXPECT_THROW(call("gfx_open_resizable",{Value("sandbox"),Value(8.0),Value(8.0)}),RuntimeError);
+    EXPECT_THROW(call("gfx_window_set_size",{Value(1.0),Value(8.0),Value(8.0)}),RuntimeError);
     const auto frame=call("gfx_canvas",{Value(8.0),Value(8.0)});
     call("gfx_clear",{frame,Value(1.0),Value(2.0),Value(3.0)});
     const auto pixel=call("gfx_get_pixel",{frame,Value(0.0),Value(0.0)}).as_array();
@@ -129,6 +131,7 @@ TEST(GraphicsTest, OptionalSDL2DummyWindow) {
     if(!gfx::window_available()) GTEST_SKIP() << "SDL2 runtime unavailable.";
     auto id=gfx::open_window("Raven graphics smoke",32,24);
     EXPECT_THROW(gfx::resize_canvas(id,64,64,true),std::runtime_error);
+    EXPECT_THROW(gfx::request_window_size(id,64,64),std::runtime_error);
     EXPECT_EQ(gfx::canvas_size(id).width,32);
     EXPECT_EQ(gfx::canvas_size(id).height,24);
     gfx::clear(id,{20,30,40});

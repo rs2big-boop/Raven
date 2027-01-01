@@ -1180,6 +1180,9 @@ WindowPollResult poll_window(TreeHandle h,Handle window){
     auto input=graphics::poll_ui(window,t.width,t.height);
     WindowPollResult result;
     result.quit=input.quit;result.overflow=input.ui_overflow;result.exposed=input.exposed;
+    result.resized=input.resized;result.resize_blocked=input.resize_blocked;
+    result.width=input.width;result.height=input.height;
+    if(input.resized)t.layout(input.width,input.height);
     result.mouse_x=input.mouse_x;result.mouse_y=input.mouse_y;
     if(input.quit){
         t.drag=no_node;

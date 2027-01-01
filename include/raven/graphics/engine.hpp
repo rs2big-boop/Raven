@@ -41,6 +41,8 @@ inline constexpr std::size_t max_ui_events=256;
 struct Input {
     bool quit = false;
     bool exposed = false; // native UI window needs presentation
+    bool resized=false,resize_blocked=false;
+    int width=0,height=0; // logical canvas after this poll
     int mouse_x = 0, mouse_y = 0;
     std::uint32_t mouse_buttons = 0;
     std::uint32_t mouse_pressed = 0, mouse_released = 0;
@@ -87,7 +89,9 @@ CanvasSize canvas_size(Handle);
 bool resize_canvas(Handle,int width,int height,bool preserve);
 struct CanvasResources {std::size_t count,pixel_bytes,depth_bytes;};
 CanvasResources canvas_resources();
-Handle open_window(const std::string& title, int width, int height);
+Handle open_window(const std::string& title, int width, int height, bool resizable=false);
+// Request native size; poll commits the authoritative drawable extent.
+void request_window_size(Handle,int width,int height);
 void close(Handle);
 void clear(Handle, Color);
 void pixel(Handle, int x, int y, Color);

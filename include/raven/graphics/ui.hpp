@@ -106,6 +106,8 @@ OrderedResult dispatch_events(TreeHandle,int mouse_x,int mouse_y,std::span<const
 struct WindowPollResult {
     OrderedResult ui;
     bool quit=false,overflow=false,exposed=false;
+    bool resized=false,resize_blocked=false;
+    int width=0,height=0;
     int mouse_x=0,mouse_y=0;
 };
 // Consume one ordered window poll directly, without materializing script events.

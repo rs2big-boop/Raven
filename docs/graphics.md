@@ -62,7 +62,9 @@ and dummy tests do not validate a visible desktop window or physical input.
 | --- | --- |
 | `gfx_available()` | SDL2 runtime can be loaded |
 | `gfx_canvas(width,height)` | Headless canvas handle |
-| `gfx_open(title,width,height)` | Visible SDL2 window handle |
+| `gfx_open(title,width,height)` | Fixed-size visible SDL2 window handle |
+| `gfx_open_resizable(title,width,height)` | Resizable SDL2 window handle |
+| `gfx_window_set_size(window,width,height)` | Request a new native window size |
 | `gfx_close(handle)` | Release canvas/window resources |
 | `gfx_clear(handle,r,g,b)` | Fill framebuffer |
 | `gfx_pixel(handle,x,y,r,g,b)` | Set one clipped pixel |
@@ -70,7 +72,7 @@ and dummy tests do not validate a visible desktop window or physical input.
 | `gfx_rect(handle,x,y,width,height,r,g,b)` | Draw solid clipped rectangle |
 | `gfx_line(handle,x0,y0,x1,y1,r,g,b)` | Draw clipped integer line |
 | `gfx_present(handle)` | Present current frame (headless no-op) |
-| `gfx_poll(handle)` | Pump events and return `{quit,mouse_x,mouse_y,mouse_buttons,mouse_pressed,mouse_released,left_press_x,left_press_y,left_release_x,left_release_y,text_events,text_overflow,ui_events,ui_overflow}` |
+| `gfx_poll(handle)` | Pump events and return `{quit,exposed,resized,resize_blocked,width,height,mouse_x,mouse_y,mouse_buttons,mouse_pressed,mouse_released,left_press_x,left_press_y,left_release_x,left_release_y,text_events,text_overflow,ui_events,ui_overflow}` |
 | `gfx_key(handle,name)` | Is specified SDL2 key held? Poll first. |
 | `gfx_save_ppm(handle,path)` | Export deterministic P6 RGB image; obeys filesystem sandbox. |
 
@@ -504,5 +506,41 @@ bytes and reserved depth bytes across the process. These exclude SDL
 renderer/texture overhead and transient resize allocations. The logical
 global pixel cap remains 32 Mi pixels. For a retained UI, resize the
 canvas first, then call `gfx_ui_layout(tree,width,height)` and render.
-Existing SDL2 windows remain fixed-size and reject this headless
-operation. Try `raven --vm examples/graphics/ui_resize_preview.rvn`.
+SDL2 windows reject this headless operation. Fixed-size windows
+created with `gfx_open` remain unchanged. Try `raven --vm examples/graphics/ui_resize_preview.rvn`.
+
+
+### Responsive SDL2 windows
+
+`gfx_open_resizable(title,width,height)` enables native user resizing.
+It uses the same native-library permission as `gfx_open`; SDL2 must
+provide window-size operations. `gfx_window_set_size(window,width,height)`
+requests a size (1–4096 pixels per axis and within the global canvas
+budget). This is not a synchronous canvas mutation: the next poll commits
+the actual SDL window size, which can differ from the request.
+
+`gfx_poll`, `gfx_ui_poll` and `gfx_ui_wait` include `width`, `height`,
+`resized` and `resize_blocked` fields. The dimensions are the current
+logical canvas size. Multiple queued size changes are coalesced; a
+successful resize clears the old color/depth buffers and makes the next
+presentation recreate its streaming texture and upload a complete frame.
+If the size exceeds the limit or allocation fails, the old surface stays
+valid, `resize_blocked` is true and Raven requests the previous native
+size again. A platform may refuse that request; a later poll retries.
+A minimized/zero-size native window retains the previous logical size.
+
+For native retained UI, lay out the initial tree, enable ordered input,
+then exclusively use `gfx_ui_poll` or `gfx_ui_wait` for that window.
+These relayout automatically before dispatching ordered events following
+the last size change. Duplicate size events do not discard a valid suffix.
+Events before the last geometry change are discarded and pointer capture
+is cancelled, preventing an old click from activating a new control.
+If SDL reports a different actual size than its events, ambiguous input
+is discarded. Legacy aggregate key/button edges and text are cleared on
+a geometry-change poll; held-state snapshots remain available.
+Games using raw polling should redraw the new canvas; manually managed
+UI trees must relayout before dispatching the new geometry. Do not mix raw
+polling and native retained-UI polling on a single tree.
+
+Try `raven --vm examples/graphics/ui_responsive_window.rvn`. This is
+logical-pixel software rendering; high-DPI rendering is not yet exposed.

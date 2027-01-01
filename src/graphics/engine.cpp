@@ -37,7 +37,7 @@ struct SDL_Texture;
 using Uint32 = std::uint32_t;
 using Uint8 = std::uint8_t;
 constexpr Uint32 SDL_INIT_VIDEO = 0x20;
-constexpr Uint32 SDL_WINDOW_SHOWN = 0x4;
+constexpr Uint32 SDL_WINDOW_SHOWN = 0x4, SDL_WINDOW_RESIZABLE=0x20;
 constexpr int SDL_WINDOWPOS_CENTERED = 0x2fff0000;
 constexpr Uint32 SDL_RENDERER_SOFTWARE = 0x1;
 constexpr Uint32 SDL_RENDERER_ACCELERATED = 0x2;
@@ -69,6 +69,9 @@ public:
     SDL_Window* (*create_window)(const char*, int, int, int, int, Uint32) = nullptr;
     void (*destroy_window)(SDL_Window*) = nullptr;
     Uint32 (*window_id)(SDL_Window*) = nullptr;
+    void (*get_window_size)(SDL_Window*,int*,int*) = nullptr;
+    void (*set_window_size)(SDL_Window*,int,int) = nullptr;
+    void (*set_window_maximum_size)(SDL_Window*,int,int) = nullptr;
     SDL_Renderer* (*create_renderer)(SDL_Window*, int, Uint32) = nullptr;
     void (*destroy_renderer)(SDL_Renderer*) = nullptr;
     SDL_Texture* (*create_texture)(SDL_Renderer*, Uint32, int, int, int) = nullptr;
@@ -128,6 +131,9 @@ public:
         else {
             // Optional symbols: old/headless SDL deployments keep working.
             bind(wait_event_timeout,"SDL_WaitEventTimeout");
+            bind(get_window_size,"SDL_GetWindowSize");
+            bind(set_window_size,"SDL_SetWindowSize");
+            bind(set_window_maximum_size,"SDL_SetWindowMaximumSize");
             bind(get_clipboard_text,"SDL_GetClipboardText");
             bind(set_clipboard_text,"SDL_SetClipboardText");
             if(bind(get_version,"SDL_GetVersion"))get_version(&version);
@@ -260,7 +266,7 @@ struct Canvas {
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     SDL_Texture* texture = nullptr;
-    bool quit = false, text_enabled=false, ordered_ui=false;
+    bool quit = false, text_enabled=false, ordered_ui=false,resizable=false;
     bool drag_events=false,drag_pressed=false,drag_cancel_pending=false;
     bool clipboard_events=false,wheel_events=false;
     bool full_upload=true,recreate_texture=false;
@@ -393,12 +399,16 @@ public:
     Canvas& get_write(Handle handle) {
         auto& c=get(handle);c.mark_external();return c;
     }
-    bool resize_headless(Canvas& c,int w,int h,bool preserve){
-        if(c.window)throw std::runtime_error("Only headless canvases can be resized.");
+    std::size_t checked_resize(const Canvas& c,int w,int h) const {
         const auto count=pixel_count(w,h);
+        if(total_pixels-c.pixels.size()+count>32u*1024u*1024u)
+            throw std::runtime_error("Graphics canvas capacity exceeded.");
+        return count;
+    }
+    bool resize_surface(Canvas& c,int w,int h,bool preserve){
+        const auto count=checked_resize(c,w,h);
         if(w==c.width&&h==c.height)return false;
         const auto total=total_pixels-c.pixels.size()+count;
-        if(total>32u*1024u*1024u)throw std::runtime_error("Graphics canvas capacity exceeded.");
         // Allocate and copy before publishing the new dimensions. The
         // replacement owns exactly the new allocation, releasing the
         // old storage even on a shrink.
@@ -416,7 +426,7 @@ public:
         // camera parameters, but release the obsolete depth allocation.
         std::vector<float>().swap(c.depth);
         c.width=w;c.height=h;total_pixels=total;
-        c.mark_external();return true;
+        c.mark_external();if(c.window)c.recreate_texture=true;return true;
     }
     void destroy(Canvas& c) {
         if (c.texture) sdl.destroy_texture(c.texture);
@@ -637,7 +647,9 @@ CanvasSize canvas_size(Handle id){
     return {c.width,c.height};
 }
 bool resize_canvas(Handle id,int w,int h,bool preserve){
-    auto& e=engine();std::lock_guard lock(e.mutex);return e.resize_headless(e.get(id),w,h,preserve);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(c.window)throw std::runtime_error("Only headless canvases can be resized.");
+    return e.resize_surface(c,w,h,preserve);
 }
 CanvasResources canvas_resources(){
     auto& e=engine();std::lock_guard lock(e.mutex);
@@ -648,20 +660,23 @@ CanvasResources canvas_resources(){
     }
     return stats;
 }
-Handle open_window(const std::string& title,int w,int h) {
+Handle open_window(const std::string& title,int w,int h,bool resizable) {
     auto& e=engine(); std::lock_guard lock(e.mutex);
     if (std::this_thread::get_id()!=main_thread) throw std::runtime_error("Create a window on Raven's main thread.");
     if (e.window_exists) throw std::runtime_error("Only one window is supported by this graphics version.");
     if (!e.sdl.load()) throw std::runtime_error("SDL2 is unavailable. Install SDL2 or set RAVEN_SDL2_LIBRARY.");
+    if(resizable&&(!e.sdl.get_window_size||!e.sdl.set_window_size||!e.sdl.set_window_maximum_size))
+        throw std::runtime_error("SDL2 resizable windows are unavailable.");
     auto id=e.create(w,h);
     auto& c=e.get(id);
     try {
         e.sdl.set_main_ready();
         if (e.sdl.init(SDL_INIT_VIDEO)!=0) throw e.sdl.failure("SDL2 video initialization failed");
         e.video=true;
-        c.window=e.sdl.create_window(title.c_str(),SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,w,h,SDL_WINDOW_SHOWN);
+        c.window=e.sdl.create_window(title.c_str(),SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,w,h,SDL_WINDOW_SHOWN|(resizable?SDL_WINDOW_RESIZABLE:0));
         if (!c.window) throw e.sdl.failure("SDL2 window creation failed");
-        e.window_exists=true;
+        e.window_exists=true;c.resizable=resizable;
+        if(resizable)e.sdl.set_window_maximum_size(c.window,4096,4096);
         e.sdl.stop_text_input();
         c.renderer=e.sdl.create_renderer(c.window,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);
         if (!c.renderer) c.renderer=e.sdl.create_renderer(c.window,-1,SDL_RENDERER_SOFTWARE);
@@ -672,6 +687,12 @@ Handle open_window(const std::string& title,int w,int h) {
     } catch (...) {
         e.destroy(c); e.total_pixels-=c.pixels.size(); e.canvases.erase(id); throw;
     }
+}
+void request_window_size(Handle id,int w,int h){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(!c.window||!c.resizable)throw std::runtime_error("Window size requests require a resizable window.");
+    e.checked_resize(c,w,h);
+    e.sdl.set_window_size(c.window,w,h);
 }
 void close(Handle id) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);
@@ -830,6 +851,7 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id); Input result;
     if(ui_only&&(!c.window||!c.ordered_ui||c.width!=width||c.height!=height))
         throw std::runtime_error("Native UI poll requires a matching window with ordered input enabled.");
+    result.width=c.width;result.height=c.height;
     if(!c.window)return result;
     e.sdl.pump_events();
     c.quit=c.quit||e.sdl.has_event(SDL_QUIT_EVENT)!=0;
@@ -896,6 +918,29 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
         if(result.text_events.size()>=max_text_events){result.text_overflow=true;return;}
         result.text_events.push_back({action,std::string(text)});
     };
+    int event_width=c.width,event_height=c.height;
+    bool geometry_changed=false;
+    auto discard_geometry_prefix=[&]{
+        geometry_changed=true;
+        result.ui_events.clear();result.ui_overflow=false;
+        result.text_events.clear();result.text_overflow=false;
+        c.drag_pressed=false;
+        // Cancel capture from a previously completed poll, even when no
+        // press from the discarded prefix was seen by the UI tree.
+        append_ui(UiAction::PointerCancel);
+        event_mouse_x=result.mouse_x;event_mouse_y=result.mouse_y;
+    };
+    auto resize_event=[&](const auto& event){
+        if(!c.resizable)return;
+        const auto kind=event.window_event();
+        if(kind==detail::sdl_close){c.quit=true;result.quit=true;cancel_drag();}
+        if(kind==detail::sdl_shown||kind==detail::sdl_exposed||kind==detail::sdl_maximized||kind==detail::sdl_restored)
+            result.exposed=true;
+        if(kind!=detail::sdl_resized&&kind!=detail::sdl_size_changed)return;
+        const auto w=event.window_width(),h=event.window_height();
+        if(w==event_width&&h==event_height)return;
+        event_width=w;event_height=h;discard_geometry_prefix();
+    };
     auto keyboard_text=[&](const auto& event){
         if(event.type()==detail::sdl_textinput){
             const auto value=event.text();
@@ -954,7 +999,7 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
     if(c.ordered_ui){
         // One GETEVENT range preserves the physical order of focus changes,
         // committed text and editing keys, including same-timestamp events.
-        drain((ui_only||c.drag_events)?detail::sdl_windowevent:detail::sdl_keydown,c.wheel_events?detail::sdl_wheel:detail::sdl_buttonup,[&](const auto& event){
+        drain((ui_only||c.drag_events||c.resizable)?detail::sdl_windowevent:detail::sdl_keydown,c.wheel_events?detail::sdl_wheel:detail::sdl_buttonup,[&](const auto& event){
             if(event.type()==detail::sdl_buttondown||event.type()==detail::sdl_buttonup)buttons(event);
             else if(event.type()==detail::sdl_motion){
                 event_mouse_x=event.motion_x();event_mouse_y=event.motion_y();
@@ -977,6 +1022,7 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
                     e.sdl.version.wheel_position()?event.wheel_mouse_y():event_mouse_y,{},delta);
             }else if(event.type()==detail::sdl_windowevent){
                 const auto kind=event.window_event();
+                resize_event(event);
                 if(kind==detail::sdl_focus_lost)cancel_drag();
                 if(ui_only){
                     if(kind==detail::sdl_close){c.quit=true;result.quit=true;cancel_drag();}
@@ -987,8 +1033,40 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
         });
         if(result.ui_overflow)c.drag_pressed=false;
     }else{
+        if(c.resizable)drain(detail::sdl_windowevent,detail::sdl_windowevent,resize_event);
         drain(detail::sdl_keydown,detail::sdl_textinput,keyboard_text);
         drain(detail::sdl_buttondown,detail::sdl_buttonup,buttons);
+    }
+    if(c.resizable){
+        int w=0,h=0;e.sdl.get_window_size(c.window,&w,&h);
+        // Events may be coalesced, absent, or stale. Only SDL's actual
+        // size can be committed; suffixes with ambiguous geometry are unsafe.
+        if(w!=event_width||h!=event_height)discard_geometry_prefix();
+        if(w>0&&h>0&&(w!=c.width||h!=c.height)){
+            try {
+                result.resized=e.resize_surface(c,w,h,false);
+                result.exposed=true;
+            }catch(const std::runtime_error&){
+                result.resize_blocked=true;
+            }catch(const std::bad_alloc&){
+                result.resize_blocked=true;
+            }
+            if(result.resize_blocked){
+                discard_geometry_prefix();
+                // Best effort native rollback. If the platform refuses,
+                // subsequent polls retry and still report the old canvas.
+                e.sdl.set_window_size(c.window,c.width,c.height);
+            }
+        }else if(w<=0||h<=0)discard_geometry_prefix();
+        if(geometry_changed){
+            // Legacy edge snapshots cannot distinguish geometry epochs.
+            c.input.pressed_buttons=c.input.released_buttons=0;
+            c.input.pressed_keys.reset();c.input.released_keys.reset();
+            result.text_events.clear();result.text_overflow=false;
+            result.left_press_x=result.left_release_x=result.mouse_x;
+            result.left_press_y=result.left_release_y=result.mouse_y;
+        }
+        result.width=c.width;result.height=c.height;
     }
     e.sdl.flush_events(0,0xffff);
     result.mouse_pressed=c.input.mouse_pressed();result.mouse_released=c.input.mouse_released();

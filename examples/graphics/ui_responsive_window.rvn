@@ -1,0 +1,36 @@
+// Opt-in responsive native UI; resize the window or click a preset.
+let w=gfx_open_resizable("Raven / Responsive UI",480,300);
+let t=gfx_ui_create(["column",0,0,0,16,8]);
+let title=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+let toolbar=gfx_ui_add(t,0,["row",0,36,0,0,8]);
+let small=gfx_ui_add(t,toolbar,["leaf",0,0,1,0,0]);
+let large=gfx_ui_add(t,toolbar,["leaf",0,0,1,0,0]);
+let main=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+let status=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+gfx_ui_widget(t,title,["label","Responsive Raven",true,false]);
+gfx_ui_widget(t,small,["button","Compact",true,false]);
+gfx_ui_widget(t,large,["button","Expanded",true,false]);
+gfx_ui_widget(t,main,["panel","",true,false]);
+gfx_ui_widget(t,status,["label","480 x 300",true,false]);
+gfx_ui_layout(t,480,300);
+gfx_ui_damage(t,true);gfx_ui_input(w,true);
+let running=true;let frames=0;
+while(running){
+    let e=gfx_ui_wait(t,w,100);
+    if(e.quit||gfx_key(w,"Escape")){running=false;continue;}
+    if(e.resized){
+        gfx_ui_widget(t,status,["label",str(e.width)+" x "+str(e.height),true,false]);
+    }
+    for a in e.activations{
+        if(a[0]==small){gfx_window_set_size(w,360,240);}
+        if(a[0]==large){gfx_window_set_size(w,720,480);}
+    }
+    if(gfx_ui_render(t,w,false)||e.exposed){gfx_present(w);}
+    frames+=1;
+    if(get_env("RAVEN_UI_SMOKE")=="1"){
+        if(frames==1){gfx_window_set_size(w,640,400);}
+        if(frames==3){running=false;}
+    }
+}
+println(gfx_canvas_size(w));
+gfx_ui_close(t);gfx_close(w);

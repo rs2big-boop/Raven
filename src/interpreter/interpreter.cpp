@@ -957,6 +957,8 @@ void Interpreter::register_builtins() {
     const auto window_ui_value=[ordered_ui_value](const graphics::ui::WindowPollResult& result){
         auto m=ordered_ui_value(result.ui);
         (*m)["quit"]=Value(result.quit);(*m)["exposed"]=Value(result.exposed);(*m)["ui_overflow"]=Value(result.overflow);
+        (*m)["resized"]=Value(result.resized);(*m)["resize_blocked"]=Value(result.resize_blocked);
+        (*m)["width"]=Value(result.width);(*m)["height"]=Value(result.height);
         (*m)["mouse_x"]=Value(static_cast<double>(result.mouse_x));
         (*m)["mouse_y"]=Value(static_cast<double>(result.mouse_y));return Value(m);
     };
@@ -1001,6 +1003,15 @@ void Interpreter::register_builtins() {
         gfx_require_window_permission(interp,"gfx_open");
         if (!a[0].is_string()) throw std::runtime_error("gfx_open expects a title string.");
         return Value(static_cast<double>(graphics::open_window(a[0].as_string(),gfx_int(a[1],"width",1,4096),gfx_int(a[2],"height",1,4096))));
+    });
+    def("gfx_open_resizable",3,[gfx_int,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        gfx_require_window_permission(interp,"gfx_open_resizable");
+        if(!a[0].is_string())throw std::runtime_error("gfx_open_resizable expects a title string.");
+        return Value(static_cast<double>(graphics::open_window(a[0].as_string(),gfx_int(a[1],"width",1,4096),gfx_int(a[2],"height",1,4096),true)));
+    });
+    def("gfx_window_set_size",3,[gfx_handle,gfx_int,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        gfx_require_window_permission(interp,"gfx_window_set_size");
+        graphics::request_window_size(gfx_handle(a[0]),gfx_int(a[1],"width",1,4096),gfx_int(a[2],"height",1,4096));return Value();
     });
     def("gfx_close", 1, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::close(gfx_handle(a[0])); return Value();
@@ -1056,7 +1067,9 @@ void Interpreter::register_builtins() {
     def("gfx_poll", 1, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
         const auto input=graphics::poll(gfx_handle(a[0]));
         auto result=std::make_shared<std::unordered_map<std::string,Value>>();
-        (*result)["quit"]=Value(input.quit);
+        (*result)["quit"]=Value(input.quit);(*result)["exposed"]=Value(input.exposed);
+        (*result)["resized"]=Value(input.resized);(*result)["resize_blocked"]=Value(input.resize_blocked);
+        (*result)["width"]=Value(input.width);(*result)["height"]=Value(input.height);
         (*result)["mouse_x"]=Value(static_cast<double>(input.mouse_x));
         (*result)["mouse_y"]=Value(static_cast<double>(input.mouse_y));
         (*result)["mouse_buttons"]=Value(static_cast<double>(input.mouse_buttons));
