@@ -230,3 +230,58 @@ fn graphics_ui_virtual_focus(list,index,bind_row,alignment="nearest") {
     }
     return false;
 }
+
+// Gamepad helpers keep the low-level fixed snapshot available for hot loops.
+// Match names without building a map or allocating a temporary list.
+fn graphics_gamepads_available(){return gfx_gamepads_available();}
+fn graphics_gamepads_open(){return gfx_gamepads_open();}
+fn graphics_gamepads_poll(){return gfx_gamepads_poll();}
+fn graphics_gamepads_close(){return gfx_gamepads_close();}
+fn graphics_gamepad_find(snapshot,id){
+    for pad in snapshot.pads {if pad[0]==id{return pad;}}
+    return nil;
+}
+fn graphics_gamepad_axis(pad,axis,deadzone=0.1){
+    let index=match(axis){
+        "left_x"=>0,"left_y"=>1,"right_x"=>2,"right_y"=>3,
+        "left_trigger"=>4,"right_trigger"=>5,_=>-1
+    };
+    if index<0 {panic("Unknown gamepad axis");}
+    if type(deadzone)!="number"||deadzone!=deadzone||deadzone<0||deadzone>=1 {panic("Gamepad deadzone must be in [0,1)");}
+    let raw=pad[1][index];
+    let value=raw/32767;
+    if raw<0 {value=raw/32768;}
+    let magnitude=abs(value);
+    if magnitude<=deadzone{return 0;}
+    let scaled=clamp((magnitude-deadzone)/(1-deadzone),0,1);
+    if value<0{return -scaled;}
+    return scaled;
+}
+fn graphics_gamepad_button(pad,button,edge="held"){
+    let bit=match(button){
+        "a"=>1,"b"=>2,"x"=>4,"y"=>8,"back"=>16,"guide"=>32,"start"=>64,
+        "left_stick"=>128,"right_stick"=>256,"left_shoulder"=>512,"right_shoulder"=>1024,
+        "up"=>2048,"down"=>4096,"left"=>8192,"right"=>16384,_=>0
+    };
+    if bit==0 {panic("Unknown gamepad button");}
+    let mask=match(edge){"held"=>pad[2],"pressed"=>pad[3],"released"=>pad[4],_=>nil};
+    if mask==nil {panic("Gamepad edge must be held, pressed or released");}
+    return floor(mask/bit)%2==1;
+}
+
+// Source and destination rectangles are [x,y,width,height].
+fn graphics_sprite(src,dst,opacity=255,flip_x=false,flip_y=false){
+    return [src[0],src[1],src[2],src[3],dst[0],dst[1],dst[2],dst[3],opacity,flip_x,flip_y];
+}
+fn graphics_rotated_sprite(src,dst,angle,opacity=255,flip_x=false,flip_y=false){
+    return [src[0],src[1],src[2],src[3],dst[0],dst[1],dst[2],dst[3],opacity,flip_x,flip_y,angle];
+}
+fn graphics_draw_sprites(canvas,atlas,commands){gfx_blit_sprites(canvas,atlas,commands);}
+fn graphics_draw_rotated_sprites(canvas,atlas,commands){gfx_blit_rotated_sprites(canvas,atlas,commands);}
+fn graphics_clear_rgba(canvas,rgba){gfx_clear_rgba(canvas,rgba[0],rgba[1],rgba[2],rgba[3]);}
+fn graphics_ui_grid_create(columns,padding=0,gap=0){
+    return gfx_ui_create(["grid",0,0,0,padding,gap,columns]);
+}
+fn graphics_ui_grid_add(tree,parent,columns,min_width=0,min_height=0,weight=0,padding=0,gap=0){
+    return gfx_ui_add(tree,parent,["grid",min_width,min_height,weight,padding,gap,columns]);
+}

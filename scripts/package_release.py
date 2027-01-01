@@ -132,6 +132,8 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
                       'println(gfx_get_pixel(f,0,0));\n'
                       'graphics_close(f);\n', encoding="utf-8")
     run([raven, "run", source], cwd=work, env=no_font, expected="false\nfalse\nfalse\nfalse\n[1, 2, 3]")
+    source.write_text('import "stdlib/graphics";\nlet snapshot={pads:[[42,[-32768,32767,0,16384,32767,0],16385,1,16384]],overflow:false};\nlet pad=graphics_gamepad_find(snapshot,42);\nprintln(pad[0],graphics_gamepad_find(snapshot,99));\nprintln(graphics_gamepad_axis(pad,"left_x"),graphics_gamepad_axis(pad,"left_y"),graphics_gamepad_axis(pad,"right_x"),graphics_gamepad_axis(pad,"left_trigger"));\nprintln(graphics_gamepad_button(pad,"a"),graphics_gamepad_button(pad,"right","pressed"),graphics_gamepad_button(pad,"right","released"));\nlet source=gfx_canvas(2,1);graphics_clear_rgba(source,[250,40,20,128]);let dest=gfx_canvas(4,4);graphics_clear_rgba(dest,[0,0,0,0]);\ngraphics_draw_rotated_sprites(dest,source,[graphics_rotated_sprite([0,0,2,1],[1,1,2,1],90)]);\nprintln(gfx_get_pixel_rgba(dest,2,0));gfx_close(source);gfx_close(dest);\nlet tree=graphics_ui_grid_create(2,1,2);let child=graphics_ui_grid_add(tree,0,2,5,5,1);graphics_ui_add(tree,child,"leaf",1,1,1,0,0);graphics_ui_layout(tree,20,20);println(graphics_ui_rect(tree,child));gfx_ui_close(tree);\n', encoding="utf-8")
+    run([raven, "run", source], cwd=work, env=no_font, expected='42 nil\n-1 1 0 1\ntrue false true\n[250, 40, 20, 128]\n[1, 1, 18, 18]')
     # Copy the archive's own source and external OBJ assets into a clean project.
     project = work / "graphics examples"
     shutil.copytree(examples, project / "examples" / "graphics")

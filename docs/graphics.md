@@ -668,3 +668,18 @@ Source-over preserves intermediate RGBA; validation and the bounded
 candidate pixel budget run before drawing. The original compact
 axis-aligned batch remains unchanged. Partial presentation uploads use
 the bounding rectangle of the actually covered pixels.
+
+### Higher-level helpers
+
+Import `stdlib/graphics` to use `graphics_gamepad_find(snapshot,id)`,
+`graphics_gamepad_axis(pad,"left_x",deadzone=0.1)`, and
+`graphics_gamepad_button(pad,"a","pressed")`. The axis helper normalizes
+negative/positive sticks to [-1,1], triggers to [0,1], and rescales values
+above the configurable dead zone; button edges are held, pressed or released.
+Names are resolved without allocating a lookup map on every query.
+
+The same module offers `graphics_sprite(src_rect,dst_rect)`,
+`graphics_rotated_sprite(src_rect,dst_rect,angle)` and the matching batch
+draw helpers, with optional opacity/flip arguments, `graphics_clear_rgba`,
+plus `graphics_ui_grid_create` and `graphics_ui_grid_add`. Raw builtins
+remain available when an application wants to avoid wrapper overhead.
