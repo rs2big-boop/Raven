@@ -128,6 +128,9 @@ TEST(GraphicsTest, OptionalSDL2DummyWindow) {
     if(!driver || std::string(driver)!="dummy") GTEST_SKIP() << "Set SDL_VIDEODRIVER=dummy to run display smoke.";
     if(!gfx::window_available()) GTEST_SKIP() << "SDL2 runtime unavailable.";
     auto id=gfx::open_window("Raven graphics smoke",32,24);
+    EXPECT_THROW(gfx::resize_canvas(id,64,64,true),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_size(id).width,32);
+    EXPECT_EQ(gfx::canvas_size(id).height,24);
     gfx::clear(id,{20,30,40});
     gfx::rectangle(id,4,5,16,9,{255,120,0});
     gfx::present(id);
@@ -3057,5 +3060,111 @@ TEST(GraphicsTest, RetainedUIFocusRevealBuiltinsMatchInterpreterAndVM) {
     Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
     std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"2\n[[2, false]]\n[30, 30]\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}
+
+TEST(GraphicsTest, HeadlessCanvasResizePreservesOverlapAndReleasesDepth) {
+    const auto initial=gfx::canvas_resources();
+    auto c=gfx::canvas(32,24);
+    gfx::clear(c,{13,25,37});
+    gfx::rectangle(c,0,0,12,9,{200,100,50});
+    gfx::triangle3(c,{-1,-1,0},{1,-1,0},{0,1,0},{80,190,160});
+    std::vector<gfx::Color> old;
+    for(int y=0;y<24;++y)for(int x=0;x<32;++x)old.push_back(gfx::get_pixel(c,x,y));
+    const auto depth=gfx::canvas_resources();
+    EXPECT_EQ(depth.count,initial.count+1);
+    EXPECT_GE(depth.depth_bytes,initial.depth_bytes+32*24*sizeof(float));
+    const auto revision=gfx::validate_ui_canvas(c,32,24);
+    EXPECT_FALSE(gfx::resize_canvas(c,32,24,false));
+    EXPECT_EQ(gfx::validate_ui_canvas(c,32,24),revision);
+    ASSERT_TRUE(gfx::resize_canvas(c,48,30,true));
+    auto size=gfx::canvas_size(c);
+    EXPECT_EQ(size.width,48);EXPECT_EQ(size.height,30);
+    EXPECT_EQ(gfx::canvas_resources().depth_bytes,initial.depth_bytes);
+    EXPECT_NE(gfx::validate_ui_canvas(c,48,30),revision);
+    EXPECT_THROW(gfx::validate_ui_canvas(c,32,24),std::runtime_error);
+    const gfx::Color black{0,0,0,255};
+    for(int y=0;y<30;++y)for(int x=0;x<48;++x)
+        ASSERT_EQ(gfx::get_pixel(c,x,y),(x<32&&y<24)?old[y*32+x]:black);
+    const auto grown=gfx::canvas_resources();
+    ASSERT_TRUE(gfx::resize_canvas(c,8,6,true));
+    EXPECT_LT(gfx::canvas_resources().pixel_bytes,grown.pixel_bytes);
+    for(int y=0;y<6;++y)for(int x=0;x<8;++x)
+        ASSERT_EQ(gfx::get_pixel(c,x,y),old[y*32+x]);
+    ASSERT_TRUE(gfx::resize_canvas(c,10,7,false));
+    for(int y=0;y<7;++y)for(int x=0;x<10;++x)EXPECT_EQ(gfx::get_pixel(c,x,y),black);
+    const auto final_revision=gfx::validate_ui_canvas(c,10,7);
+    EXPECT_THROW(gfx::resize_canvas(c,0,7,true),std::runtime_error);
+    EXPECT_THROW(gfx::resize_canvas(c,4097,7,true),std::runtime_error);
+    EXPECT_EQ(gfx::validate_ui_canvas(c,10,7),final_revision);
+    gfx::close(c);
+    const auto final=gfx::canvas_resources();
+    EXPECT_EQ(final.count,initial.count);
+    EXPECT_EQ(final.pixel_bytes,initial.pixel_bytes);
+    EXPECT_EQ(final.depth_bytes,initial.depth_bytes);
+}
+
+TEST(GraphicsTest, HeadlessCanvasResizeRespectsGlobalResourceBudgetAtomically) {
+    const auto initial=gfx::canvas_resources();
+    auto large1=gfx::canvas(4096,4096),large2=gfx::canvas(4096,4094);
+    auto c=gfx::canvas(32,32);
+    gfx::pixel(c,4,5,{8,9,10});
+    const auto before=gfx::canvas_resources();
+    const auto revision=gfx::validate_ui_canvas(c,32,32);
+    EXPECT_THROW(gfx::resize_canvas(c,256,256,true),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_resources().pixel_bytes,before.pixel_bytes);
+    EXPECT_EQ(gfx::validate_ui_canvas(c,32,32),revision);
+    EXPECT_EQ(gfx::get_pixel(c,4,5),(gfx::Color{8,9,10}));
+    gfx::close(large2);
+    ASSERT_TRUE(gfx::resize_canvas(c,256,256,true));
+    EXPECT_EQ(gfx::get_pixel(c,4,5),(gfx::Color{8,9,10}));
+    gfx::close(c);gfx::close(large1);
+    EXPECT_EQ(gfx::canvas_resources().pixel_bytes,initial.pixel_bytes);
+    EXPECT_EQ(gfx::canvas_resources().count,initial.count);
+}
+
+TEST(GraphicsTest, ResizedHeadlessCanvasRelayoutRepaintsIdentically) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto t=ui::create({D::Column,0,0,0,4,3});
+    auto a=ui::add(t,0,{D::Leaf,0,20,0,0,0});
+    auto b=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,a,{K::Button,"Resize",true,false});
+    ui::widget(t,b,{K::Panel,"",true,false});
+    ui::damage_repaint(t,true);ui::layout(t,100,60);
+    auto c=gfx::canvas(100,60);
+    ASSERT_TRUE(ui::render(t,c));
+    ASSERT_TRUE(gfx::resize_canvas(c,150,100,true));
+    EXPECT_THROW(ui::render(t,c),std::runtime_error); // old layout dimensions
+    ui::layout(t,150,100);
+    ASSERT_TRUE(ui::render(t,c));
+    EXPECT_EQ(ui::stats(t).last_paint_pixels,15000u);
+    EXPECT_FALSE(ui::render(t,c));
+    auto ref=gfx::canvas(150,100);
+    ASSERT_TRUE(ui::render(t,ref,true));
+    for(int y=0;y<100;++y)for(int x=0;x<150;++x)
+        ASSERT_EQ(gfx::get_pixel(c,x,y),gfx::get_pixel(ref,x,y));
+    ui::close(t);gfx::close(c);gfx::close(ref);
+}
+
+TEST(GraphicsTest, CanvasResizeBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let c=gfx_canvas(3,2);
+        gfx_clear(c,11,22,33);
+        println(gfx_canvas_resize(c,5,4,true));
+        println(gfx_canvas_size(c));
+        println(gfx_get_pixel(c,1,1),gfx_get_pixel(c,4,3));
+        println(gfx_canvas_resize(c,2,2,false));
+        println(gfx_get_pixel(c,1,1));
+        println(gfx_canvas_resize(c,2,2,true));
+        println(gfx_canvas_resources().count,gfx_canvas_resources().pixel_bytes,gfx_canvas_resources().depth_bytes);
+        gfx_close(c);
+        println(gfx_canvas_resources().count);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true\n[5, 4]\n[11, 22, 33] [0, 0, 0]\ntrue\n[0, 0, 0]\nfalse\n1 16 0\n0\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }

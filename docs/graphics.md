@@ -484,3 +484,25 @@ releases that dimension's scratch buffer. `gfx_mesh_resources()` (also
 available as the original `gfx_mesh3_resources()`) reports total assets
 and bytes across colored/textured 3D and colored 4D meshes.
 Try `raven --vm examples/graphics/retained_mesh4_preview.rvn`.
+
+### Resizable headless canvases
+
+`gfx_canvas_size(handle)` returns `[width,height]` for either a canvas
+or an SDL2 window. `gfx_canvas_resize(canvas,width,height,preserve)`
+changes a headless canvas in place; the handle stays valid, dimensions
+must be 1–4096, and the global pixel budget still applies. When
+`preserve` is true the top-left overlapping pixels are kept and new
+pixels are opaque black; otherwise the replacement is entirely black.
+A same-size request returns false and changes nothing. A successful
+dimension change returns true, releases obsolete depth storage (the
+camera parameters are retained), and invalidates cached painting.
+Allocate the replacement before dropping the previous buffer; invalid
+dimensions or capacity failures leave the canvas unchanged.
+
+`gfx_canvas_resources()` reports live canvas count, reserved color pixel
+bytes and reserved depth bytes across the process. These exclude SDL
+renderer/texture overhead and transient resize allocations. The logical
+global pixel cap remains 32 Mi pixels. For a retained UI, resize the
+canvas first, then call `gfx_ui_layout(tree,width,height)` and render.
+Existing SDL2 windows remain fixed-size and reject this headless
+operation. Try `raven --vm examples/graphics/ui_resize_preview.rvn`.

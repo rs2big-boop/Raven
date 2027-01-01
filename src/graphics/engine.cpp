@@ -357,10 +357,14 @@ public:
         for (auto& [_, c] : canvases) destroy(c);
     }
 
-    Handle create(int w, int h) {
-        if (w <= 0 || h <= 0 || w > 4096 || h > 4096)
+    static std::size_t pixel_count(int w,int h){
+        if(w<=0||h<=0||w>4096||h>4096)
             throw std::runtime_error("Graphics dimensions must be between 1 and 4096.");
-        const auto count = static_cast<std::size_t>(w) * h;
+        return static_cast<std::size_t>(w)*h;
+    }
+
+    Handle create(int w, int h) {
+        const auto count=pixel_count(w,h);
         if (canvases.size() >= 64 || total_pixels + count > 32u * 1024u * 1024u)
             throw std::runtime_error("Graphics canvas capacity exceeded.");
         if (next == 0 || next > static_cast<Handle>(std::numeric_limits<int>::max()))
@@ -388,6 +392,31 @@ public:
     }
     Canvas& get_write(Handle handle) {
         auto& c=get(handle);c.mark_external();return c;
+    }
+    bool resize_headless(Canvas& c,int w,int h,bool preserve){
+        if(c.window)throw std::runtime_error("Only headless canvases can be resized.");
+        const auto count=pixel_count(w,h);
+        if(w==c.width&&h==c.height)return false;
+        const auto total=total_pixels-c.pixels.size()+count;
+        if(total>32u*1024u*1024u)throw std::runtime_error("Graphics canvas capacity exceeded.");
+        // Allocate and copy before publishing the new dimensions. The
+        // replacement owns exactly the new allocation, releasing the
+        // old storage even on a shrink.
+        std::vector<Color> replacement(count,{0,0,0,255});
+        if(preserve){
+            const int copied_width=std::min(w,c.width),copied_height=std::min(h,c.height);
+            for(int y=0;y<copied_height;++y){
+                const auto from=c.pixels.begin()+static_cast<std::size_t>(y)*c.width;
+                auto to=replacement.begin()+static_cast<std::size_t>(y)*w;
+                std::copy_n(from,copied_width,to);
+            }
+        }
+        c.pixels.swap(replacement);
+        // Projection/depth correspond to the old viewport. Retain the
+        // camera parameters, but release the obsolete depth allocation.
+        std::vector<float>().swap(c.depth);
+        c.width=w;c.height=h;total_pixels=total;
+        c.mark_external();return true;
     }
     void destroy(Canvas& c) {
         if (c.texture) sdl.destroy_texture(c.texture);
@@ -603,6 +632,22 @@ bool clip(double& x0, double& y0, double& x1, double& y1, int w, int h) {
 
 bool window_available() { auto& e=engine(); std::lock_guard lock(e.mutex); return e.sdl.load(); }
 Handle canvas(int w,int h) { auto& e=engine(); std::lock_guard lock(e.mutex); return e.create(w,h); }
+CanvasSize canvas_size(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+    return {c.width,c.height};
+}
+bool resize_canvas(Handle id,int w,int h,bool preserve){
+    auto& e=engine();std::lock_guard lock(e.mutex);return e.resize_headless(e.get(id),w,h,preserve);
+}
+CanvasResources canvas_resources(){
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    CanvasResources stats{e.canvases.size(),0,0};
+    for(const auto& [_,c]:e.canvases){
+        stats.pixel_bytes+=c.pixels.capacity()*sizeof(Color);
+        stats.depth_bytes+=c.depth.capacity()*sizeof(float);
+    }
+    return stats;
+}
 Handle open_window(const std::string& title,int w,int h) {
     auto& e=engine(); std::lock_guard lock(e.mutex);
     if (std::this_thread::get_id()!=main_thread) throw std::runtime_error("Create a window on Raven's main thread.");

@@ -80,6 +80,13 @@ struct Camera {
 // loads SDL2, so headless programs have no graphics-library dependency.
 bool window_available();
 Handle canvas(int width, int height);
+struct CanvasSize {int width,height;};
+CanvasSize canvas_size(Handle);
+// Headless surfaces only. Preserve the top-left overlap optionally; new
+// pixels are opaque black and dimension changes discard the depth buffer.
+bool resize_canvas(Handle,int width,int height,bool preserve);
+struct CanvasResources {std::size_t count,pixel_bytes,depth_bytes;};
+CanvasResources canvas_resources();
 Handle open_window(const std::string& title, int width, int height);
 void close(Handle);
 void clear(Handle, Color);

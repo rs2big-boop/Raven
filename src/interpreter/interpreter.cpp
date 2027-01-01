@@ -981,6 +981,22 @@ void Interpreter::register_builtins() {
     def("gfx_canvas", 2, [gfx_int](Interpreter&, const std::vector<Value>& a) -> Value {
         return Value(static_cast<double>(graphics::canvas(gfx_int(a[0],"width",1,4096),gfx_int(a[1],"height",1,4096))));
     });
+    def("gfx_canvas_size",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto size=graphics::canvas_size(gfx_handle(a[0]));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
+            Value(size.width),Value(size.height)}));
+    });
+    def("gfx_canvas_resize",4,[gfx_handle,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::resize_canvas(gfx_handle(a[0]),
+            gfx_int(a[1],"canvas width",1,4096),gfx_int(a[2],"canvas height",1,4096),ui_bool(a[3])));
+    });
+    def("gfx_canvas_resources",0,[](Interpreter&,const std::vector<Value>&)->Value {
+        const auto s=graphics::canvas_resources();
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*m)["count"]=Value(static_cast<double>(s.count));
+        (*m)["pixel_bytes"]=Value(static_cast<double>(s.pixel_bytes));
+        (*m)["depth_bytes"]=Value(static_cast<double>(s.depth_bytes));return Value(m);
+    });
     def("gfx_open", 3, [gfx_int,gfx_require_window_permission](Interpreter& interp, const std::vector<Value>& a) -> Value {
         gfx_require_window_permission(interp,"gfx_open");
         if (!a[0].is_string()) throw std::runtime_error("gfx_open expects a title string.");
