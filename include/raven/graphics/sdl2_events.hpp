@@ -1,0 +1,35 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <cstddef>
+#include <cstring>
+
+namespace raven::graphics::detail {
+
+// SDL2's documented event union has a 56-byte stride on 32- and 64-bit
+// targets. Read only the scalar fields of keyboard/mouse events; this is
+// deliberately not a dependency on SDL2 development headers.
+// https://wiki.libsdl.org/SDL2/SDL_Event
+// https://wiki.libsdl.org/SDL2/SDL_KeyboardEvent
+// https://wiki.libsdl.org/SDL2/SDL_MouseButtonEvent
+struct alignas(8) Sdl2Event {
+    static_assert(sizeof(void*)<=8,"SDL2 event ABI supports 32/64-bit targets");
+    std::array<std::uint8_t,56> bytes{};
+    template<class T> T read(std::size_t offset) const {
+        T result{};
+        std::memcpy(&result,bytes.data()+offset,sizeof(T));
+        return result;
+    }
+    std::uint32_t type() const { return read<std::uint32_t>(0); }
+    std::uint32_t window_id() const { return read<std::uint32_t>(8); }
+    int scancode() const { return read<std::int32_t>(16); }
+    bool key_repeat() const { return bytes[13]!=0; }
+    unsigned button() const { return bytes[16]; }
+};
+static_assert(sizeof(Sdl2Event)==56);
+inline constexpr std::uint32_t sdl_keydown=0x300, sdl_keyup=0x301;
+inline constexpr std::uint32_t sdl_buttondown=0x401, sdl_buttonup=0x402;
+inline constexpr int sdl_getevent=2;
+
+}

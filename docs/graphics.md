@@ -175,8 +175,8 @@ raven --vm examples/graphics/textured_cube.rvn
 | --- | --- |
 | `gfx_text(handle,x,y,string,scale,r,g,b)` | Draw clipped bitmap text |
 | `gfx_text_size(string,scale)` | Return [width,height] in layout pixels |
-| `gfx_key_pressed(handle,name)` | Key became held since the previous poll |
-| `gfx_key_released(handle,name)` | Key stopped being held since the previous poll |
+| `gfx_key_pressed(handle,name)` | Non-repeat press since the previous poll |
+| `gfx_key_released(handle,name)` | Release since the previous poll |
 
 The original built-in font has all 95 printable ASCII glyphs (5×7, with
 6×8 pixel cells), integer scale 1–64, a 65,536-byte input limit,
@@ -188,8 +188,12 @@ Text is clipped and drawn as a 2D overlay, ignoring depth.
 Call `gfx_poll` once per frame to advance input snapshots. Read
 `mouse_pressed` and `mouse_released` bitmasks (left button = bit 0) for
 transitions. `gfx_key`, `gfx_key_pressed`, and `gfx_key_released` query
-the same snapshot and do not consume edges. This is state sampling, not
-an event queue: presses and releases between polls can be missed.
+the same poll and do not consume edges. SDL2 queued keyboard and mouse
+button transitions are combined with final held-state snapshots, so a
+quick press and release may set both edge flags in one poll. Auto-repeat
+does not count as a new key press. Mouse coordinates report the current
+pointer position, not the position at each click. This is a bounded
+edge summary, not a complete chronological event stream.
 Headless canvases always report no input. For a tiny immediate-mode
 button, see the helper in `stdlib/graphics.rvn` and the button example.
 The helper can be imported in interpreter mode; Corvus currently requires

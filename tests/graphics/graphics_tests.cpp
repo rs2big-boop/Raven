@@ -10,6 +10,10 @@
 #include "raven/graphics/engine.hpp"
 #include "raven/graphics/obj.hpp"
 #include "raven/graphics/input_state.hpp"
+#include "raven/graphics/sdl2_events.hpp"
+#ifdef __linux__
+#include <dlfcn.h>
+#endif
 #include <array>
 #include "raven/platform/filesystem.hpp"
 #include "raven/interpreter.hpp"
@@ -125,6 +129,46 @@ TEST(GraphicsTest, OptionalSDL2DummyWindow) {
     gfx::present(id);
     EXPECT_FALSE(gfx::poll(id).quit);
     EXPECT_EQ(gfx::get_pixel(id,5,6),(gfx::Color{255,120,0}));
+#ifdef __linux__
+    // Exercise the actual SDL2 event queue, not merely the input-state model.
+    // SDL_PushEvent adds events without changing SDL's held-state snapshots.
+    const char* override=std::getenv("RAVEN_SDL2_LIBRARY");
+    void* lib=dlopen(override&&*override?override:"libSDL2-2.0.so.0",RTLD_NOW|RTLD_LOCAL);
+    if(!lib && (!override||!*override))lib=dlopen("libSDL2.so",RTLD_NOW|RTLD_LOCAL);
+    ASSERT_NE(lib,nullptr);
+    auto push=reinterpret_cast<int(*)(gfx::detail::Sdl2Event*)>(dlsym(lib,"SDL_PushEvent"));
+    ASSERT_NE(push,nullptr);
+    const auto event=[&](std::uint32_t type,unsigned code,bool repeat=false) {
+        gfx::detail::Sdl2Event e{};
+        std::memcpy(e.bytes.data(),&type,sizeof(type));
+        if(type==gfx::detail::sdl_keydown||type==gfx::detail::sdl_keyup){
+            const auto scancode=static_cast<std::int32_t>(code);
+            std::memcpy(e.bytes.data()+16,&scancode,sizeof(scancode));
+            e.bytes[12]=type==gfx::detail::sdl_keydown;
+            e.bytes[13]=repeat;
+        }else{
+            e.bytes[16]=static_cast<std::uint8_t>(code);
+            e.bytes[17]=type==gfx::detail::sdl_buttondown;
+        }
+        return push(&e);
+    };
+    // More than one batch exercises the event-array ABI stride.
+    for(int n=0;n<70;++n)EXPECT_EQ(event(gfx::detail::sdl_keydown,4),1);
+    EXPECT_EQ(event(gfx::detail::sdl_keyup,4),1);
+    EXPECT_EQ(event(gfx::detail::sdl_keydown,5,true),1);
+    EXPECT_EQ(event(gfx::detail::sdl_buttondown,1),1);
+    EXPECT_EQ(event(gfx::detail::sdl_buttonup,1),1);
+    const auto tap=gfx::poll(id);
+    EXPECT_FALSE(gfx::key_down(id,"A"));
+    EXPECT_TRUE(gfx::key_pressed(id,"A"));EXPECT_TRUE(gfx::key_released(id,"A"));
+    EXPECT_FALSE(gfx::key_pressed(id,"B"));
+    EXPECT_EQ(tap.mouse_buttons&1u,0u);
+    EXPECT_EQ(tap.mouse_pressed&1u,1u);EXPECT_EQ(tap.mouse_released&1u,1u);
+    const auto next=gfx::poll(id);
+    EXPECT_FALSE(gfx::key_pressed(id,"A"));EXPECT_FALSE(gfx::key_released(id,"A"));
+    EXPECT_EQ(next.mouse_pressed,0u);EXPECT_EQ(next.mouse_released,0u);
+    dlclose(lib);
+#endif
     gfx::close(id);
     // Verify lifecycle cleanup: a new window may be created after closing.
     auto second=gfx::open_window("Second frame",16,16);
@@ -390,6 +434,32 @@ TEST(GraphicsTest, PollSnapshotsGenerateStableEdges) {
     EXPECT_EQ(poll.mouse_pressed,0u);EXPECT_EQ(poll.mouse_released,0u);
     EXPECT_FALSE(gfx::key_pressed(id,"A"));EXPECT_FALSE(gfx::key_released(id,"A"));
     gfx::close(id);
+}
+
+TEST(GraphicsTest, QueuedTapsAndClicksSurviveFinalReleasedState) {
+    gfx::detail::InputTracker tracker;
+    std::array<std::uint8_t,512> keys{};
+    tracker.advance(keys.data(),static_cast<int>(keys.size()),0);
+    tracker.key_event(4,true);
+    tracker.key_event(4,false);
+    tracker.key_event(5,true,true); // an auto-repeat is not a new press
+    tracker.key_event(-1,true);
+    tracker.key_event(512,true);
+    tracker.button_event(1,true);
+    tracker.button_event(1,false);
+    tracker.button_event(32,true);
+    tracker.button_event(0,true);
+    tracker.button_event(33,true);
+    EXPECT_FALSE(tracker.down(4));
+    EXPECT_TRUE(tracker.pressed(4));EXPECT_TRUE(tracker.released(4));
+    EXPECT_TRUE(tracker.pressed(4)); // reading does not consume the edge
+    EXPECT_FALSE(tracker.pressed(5));
+    EXPECT_EQ(tracker.buttons,0u);
+    EXPECT_EQ(tracker.mouse_pressed(),0x80000001u);
+    EXPECT_EQ(tracker.mouse_released(),1u);
+    tracker.advance(keys.data(),static_cast<int>(keys.size()),0);
+    EXPECT_FALSE(tracker.pressed(4));EXPECT_FALSE(tracker.released(4));
+    EXPECT_EQ(tracker.mouse_pressed(),0u);EXPECT_EQ(tracker.mouse_released(),0u);
 }
 
 TEST(GraphicsTest, TextAndInputBuiltinsMatchEngines) {

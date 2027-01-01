@@ -1,5 +1,6 @@
 #include "raven/graphics/engine.hpp"
 #include "raven/graphics/input_state.hpp"
+#include "raven/graphics/sdl2_events.hpp"
 #include "font5x7.hpp"
 
 #include <algorithm>
@@ -24,8 +25,8 @@
 
 namespace raven::graphics {
 namespace {
-// SDL2 public ABI subset. Window/renderer/texture are opaque; input uses
-// state APIs instead of relying on the platform-specific SDL_Event layout.
+// SDL2 public ABI subset. Window/renderer/texture are opaque. Only scalar
+// keyboard/button events are inspected, with the documented event stride.
 struct SDL_Window;
 struct SDL_Renderer;
 struct SDL_Texture;
@@ -62,6 +63,7 @@ public:
     const char* (*error)() = nullptr;
     SDL_Window* (*create_window)(const char*, int, int, int, int, Uint32) = nullptr;
     void (*destroy_window)(SDL_Window*) = nullptr;
+    Uint32 (*window_id)(SDL_Window*) = nullptr;
     SDL_Renderer* (*create_renderer)(SDL_Window*, int, Uint32) = nullptr;
     void (*destroy_renderer)(SDL_Renderer*) = nullptr;
     SDL_Texture* (*create_texture)(SDL_Renderer*, Uint32, int, int, int) = nullptr;
@@ -72,6 +74,7 @@ public:
     void (*render_present)(SDL_Renderer*) = nullptr;
     void (*pump_events)() = nullptr;
     int (*has_event)(Uint32) = nullptr;
+    int (*peep_events)(detail::Sdl2Event*,int,int,Uint32,Uint32) = nullptr;
     void (*flush_events)(Uint32, Uint32) = nullptr;
     const Uint8* (*keyboard)(int*) = nullptr;
     int (*scancode_from_name)(const char*) = nullptr;
@@ -96,12 +99,14 @@ public:
             bind(set_main_ready, "SDL_SetMainReady") &&
             bind(init, "SDL_InitSubSystem") && bind(quit, "SDL_QuitSubSystem") &&
             bind(error, "SDL_GetError") && bind(create_window, "SDL_CreateWindow") &&
-            bind(destroy_window, "SDL_DestroyWindow") && bind(create_renderer, "SDL_CreateRenderer") &&
+            bind(destroy_window, "SDL_DestroyWindow") && bind(window_id, "SDL_GetWindowID") &&
+            bind(create_renderer, "SDL_CreateRenderer") &&
             bind(destroy_renderer, "SDL_DestroyRenderer") && bind(create_texture, "SDL_CreateTexture") &&
             bind(destroy_texture, "SDL_DestroyTexture") && bind(update_texture, "SDL_UpdateTexture") &&
             bind(render_clear, "SDL_RenderClear") && bind(render_copy, "SDL_RenderCopy") &&
             bind(render_present, "SDL_RenderPresent") && bind(pump_events, "SDL_PumpEvents") &&
-            bind(has_event, "SDL_HasEvent") && bind(flush_events, "SDL_FlushEvents") &&
+            bind(has_event, "SDL_HasEvent") && bind(peep_events, "SDL_PeepEvents") &&
+            bind(flush_events, "SDL_FlushEvents") &&
             bind(keyboard, "SDL_GetKeyboardState") && bind(scancode_from_name, "SDL_GetScancodeFromName") &&
             bind(mouse, "SDL_GetMouseState");
         if (!ok) unload();
@@ -536,10 +541,33 @@ Input poll(Handle id) {
     if(!c.window)return result;
     e.sdl.pump_events();
     c.quit=c.quit||e.sdl.has_event(SDL_QUIT_EVENT)!=0;
-    e.sdl.flush_events(0,0xffff);
     result.quit=c.quit; result.mouse_buttons=e.sdl.mouse(&result.mouse_x,&result.mouse_y);
     int count=0;const auto* keys=e.sdl.keyboard(&count);
     c.input.advance(keys,count,result.mouse_buttons);
+    // Read input transitions before flushing irrelevant events. Limit each
+    // poll even if another thread continuously posts synthetic SDL events.
+    const auto window=e.sdl.window_id(c.window);
+    std::array<detail::Sdl2Event,64> batch{};
+    auto drain=[&](Uint32 first,Uint32 last,auto observe) {
+        for(int n=0;n<1024;++n){
+            const int received=e.sdl.peep_events(batch.data(),static_cast<int>(batch.size()),
+                                                 detail::sdl_getevent,first,last);
+            if(received<0)throw e.sdl.failure("SDL2 event retrieval failed");
+            if(received>static_cast<int>(batch.size()))throw std::runtime_error("Invalid SDL2 event count.");
+            for(int i=0;i<received;++i){
+                const auto& event=batch[static_cast<std::size_t>(i)];
+                if(event.window_id()==0 || event.window_id()==window)observe(event);
+            }
+            if(received<static_cast<int>(batch.size()))break;
+        }
+    };
+    drain(detail::sdl_keydown,detail::sdl_keyup,[&](const auto& event){
+        c.input.key_event(event.scancode(),event.type()==detail::sdl_keydown,event.key_repeat());
+    });
+    drain(detail::sdl_buttondown,detail::sdl_buttonup,[&](const auto& event){
+        c.input.button_event(event.button(),event.type()==detail::sdl_buttondown);
+    });
+    e.sdl.flush_events(0,0xffff);
     result.mouse_pressed=c.input.mouse_pressed();result.mouse_released=c.input.mouse_released();
     return result;
 }
