@@ -330,15 +330,25 @@ compact 16-bit representation. Up to 64 assets and 16 MiB of reserved
 asset array storage are permitted per process, under the existing
 per-mesh vertex/face limits. Release assets with `gfx_mesh3_close(mesh)`;
 closing the last asset releases the shared scratch buffer. Canvas and
-mesh handles use distinct IDs. Textured and 4D assets still use their
-immediate mesh APIs.
+mesh handles use distinct IDs. 4D assets still use their immediate mesh API.
+
+Textured 3D meshes use `gfx_mesh_tex3_create(vertices,uvs,uv_faces)`
+and `gfx_mesh_tex3_draw(canvas,texture,mesh,scale,angles,translation)`.
+The model stores independent compact position and UV indices, including
+UV seams, but does not own or snapshot the texture canvas: changes
+to the texture appear in subsequent draws. Colored and textured assets
+share the memory/asset limit and `gfx_mesh3_close` lifecycle. Mesh stats
+also expose `uvs` and `textured`. Try
+`raven --vm examples/graphics/retained_texture_preview.rvn`.
 
 Try `raven --vm examples/graphics/retained_mesh_preview.rvn` to draw
 25 transformed instances of a single native mesh.
 For an output-checked script benchmark, run `raven --vm tests/benchmark/retained_mesh.rvn`
 and compare the SHA-256 of `mesh-immediate.ppm` and `mesh-retained.ppm`.
 It alternates five timing samples of 20 frames using identical geometry;
-these are CPU/script timings, not GPU frame rates.
+these are CPU/script timings, not GPU frame rates. The corresponding
+`tests/benchmark/retained_texture.rvn` checks textured output in
+`texture-immediate.ppm` and `texture-retained.ppm`.
 
 ### Textured OBJ meshes
 

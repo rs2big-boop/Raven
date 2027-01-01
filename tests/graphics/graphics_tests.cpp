@@ -2449,3 +2449,101 @@ TEST(GraphicsTest, RetainedMesh3BuiltinMatchesInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"[255, 0, 0]\n3 1\n0\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, RetainedTexturedMeshMatchesImmediateAndOwnsUVSeams) {
+    std::vector<gfx::Vec3> points{{-1,-1,0},{1,-1,0},{1,1,1},{-1,1,1}};
+    std::vector<gfx::Vec2> uvs{{0,0},{1,0},{1,1},{0,0},{0,1},{1,0}};
+    std::vector<gfx::TexturedMeshFace> faces{
+        {{0,1,2},{0,1,2},{255,255,255}},{{0,2,3},{3,4,5},{200,255,220}}};
+    const auto original_points=points;const auto original_uvs=uvs;const auto original_faces=faces;
+    auto mesh=gfx::create_textured_mesh3(points,uvs,faces);
+    auto stats=gfx::mesh3_stats(mesh);
+    EXPECT_TRUE(stats.textured);EXPECT_EQ(stats.vertices,4u);EXPECT_EQ(stats.uvs,6u);EXPECT_EQ(stats.faces,2u);
+    EXPECT_LT(stats.storage_bytes,4*sizeof(gfx::Vec3)+6*sizeof(gfx::Vec2)+2*sizeof(gfx::TexturedMeshFace));
+    points[0]={100,100,100};uvs[0]={.7,.9};faces[0].uv_indices[0]=5;
+    auto tex=gfx::canvas(8,8),a=gfx::canvas(100,80),b=gfx::canvas(100,80);
+    for(double span:{0.,5.}){
+        for(int y=0;y<8;++y)for(int x=0;x<8;++x)
+            gfx::pixel(tex,x,y,{static_cast<std::uint8_t>(x*32),static_cast<std::uint8_t>(y*32),90});
+        gfx::Camera camera{{0,0,-5},{0,0,0},{0,1,0},60,.1,100,span};
+        gfx::set_camera(a,camera);gfx::set_camera(b,camera);
+        for(int frame=0;frame<5;++frame){
+            if(frame==3)gfx::clear(tex,{200,90,150}); // texture is live, not frozen in asset
+            gfx::Vec3 scales{1,.85,1},angles{.1*frame,.2*frame,0},translation{.2,-.1,.3};
+            gfx::clear(a,{0,0,0});gfx::clear(b,{0,0,0});
+            gfx::textured_mesh3(a,tex,gfx::transform3(original_points,scales,angles,translation),
+                                original_uvs,original_faces);
+            gfx::draw_textured_mesh3(b,tex,mesh,scales,angles,translation);
+            for(int y=0;y<80;++y)for(int x=0;x<100;++x)
+                ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+        }
+    }
+    auto solid=gfx::create_mesh3(original_points,{{{0,1,2},{255,0,0}}});
+    const auto revision=gfx::validate_ui_canvas(b,100,80);
+    EXPECT_THROW(gfx::draw_mesh3(b,mesh,{1,1,1},{0,0,0},{0,0,0}),std::runtime_error);
+    EXPECT_THROW(gfx::draw_textured_mesh3(b,tex,solid,{1,1,1},{0,0,0},{0,0,0}),std::runtime_error);
+    EXPECT_THROW(gfx::draw_textured_mesh3(b,b,mesh,{1,1,1},{0,0,0},{0,0,0}),std::runtime_error);
+    EXPECT_THROW(gfx::textured_mesh3(b,b,original_points,original_uvs,original_faces),std::runtime_error);
+    EXPECT_THROW(gfx::draw_textured_mesh3(b,tex,mesh,{1e9,1,1},{0,0,0},{1e9,0,0}),std::runtime_error);
+    EXPECT_EQ(gfx::validate_ui_canvas(b,100,80),revision);
+    gfx::close_mesh3(solid);gfx::close_mesh3(mesh);
+    EXPECT_THROW(gfx::draw_textured_mesh3(b,tex,mesh,{1,1,1},{0,0,0},{0,0,0}),std::runtime_error);
+    gfx::close(tex);gfx::close(a);gfx::close(b);
+}
+
+TEST(GraphicsTest, RetainedTexturedMeshValidationAndSharedLimits) {
+    auto before=gfx::mesh_resources();
+    std::vector<gfx::Vec3> points{{-1,-1,0},{1,-1,0},{0,1,0}};
+    EXPECT_THROW(gfx::create_textured_mesh3(points,{{0,0}},{{{0,1,2},{0,0,1},{255,255,255}}}),std::runtime_error);
+    EXPECT_THROW(gfx::create_textured_mesh3(points,{{NAN,0}},{}),std::runtime_error);
+    EXPECT_EQ(gfx::mesh_resources().count,before.count);
+    // Verify the largest legal UV index is retained losslessly.
+    std::vector<gfx::Vec2> uvs(gfx::max_mesh_vertices,{0,0});
+    uvs[65535]={1,0};
+    auto mesh=gfx::create_textured_mesh3(points,std::move(uvs),{{{0,1,2},{65535,65535,65535},{255,255,255}}});
+    auto c=gfx::canvas(32,32),texture=gfx::canvas(2,1);
+    gfx::pixel(texture,0,0,{0,0,255});gfx::pixel(texture,1,0,{255,0,0});
+    gfx::draw_textured_mesh3(c,texture,mesh,{1,1,1},{0,0,0},{0,0,0});
+    EXPECT_EQ(gfx::get_pixel(c,16,16),(gfx::Color{255,0,0}));
+    gfx::close_mesh3(mesh);gfx::close(c);gfx::close(texture);
+    std::vector<gfx::Handle> assets;
+    for(std::size_t i=before.count;i<gfx::max_retained_meshes;++i)
+        assets.push_back(i%2?gfx::create_mesh3({},{}):gfx::create_textured_mesh3({},{},{}));
+    EXPECT_THROW(gfx::create_textured_mesh3({},{},{}),std::runtime_error);
+    EXPECT_THROW(gfx::create_mesh3({},{}),std::runtime_error);
+    for(auto id:assets)gfx::close_mesh3(id);
+    auto after=gfx::mesh_resources();
+    EXPECT_EQ(after.count,before.count);EXPECT_EQ(after.storage_bytes,before.storage_bytes);
+    if(before.count==0){EXPECT_EQ(after.scratch_bytes,0u);}
+}
+
+TEST(GraphicsTest, RetainedTexturedMeshBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let c=gfx_canvas(40,40);
+        let tex=gfx_canvas(1,1);
+        gfx_clear(tex,255,0,0);
+        let p=[[-1,-1,0],[1,-1,0],[0,1,0]];
+        let uv=[[0,0],[1,0],[0.5,1]];
+        let f=[[0,1,2,0,1,2,255,255,255]];
+        let m=gfx_mesh_tex3_create(p,uv,f);
+        uv[0]=[100,100];
+        gfx_mesh_tex3_draw(c,tex,m,[1,1,1],[0,0,0],[0,0,0]);
+        println(gfx_get_pixel(c,20,20));
+        gfx_clear(c,0,0,0);
+        gfx_clear(tex,0,255,0);
+        gfx_mesh_tex3_draw(c,tex,m,[1,1,1],[0,0,0],[0,0,0]);
+        println(gfx_get_pixel(c,20,20));
+        let s=gfx_mesh3_stats(m);
+        println(s.vertices,s.faces,s.uvs,s.textured);
+        gfx_mesh3_close(m);
+        println(gfx_mesh3_resources().count);
+        gfx_close(tex);gfx_close(c);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[255, 0, 0]\n[0, 255, 0]\n3 1 3 true\n0\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

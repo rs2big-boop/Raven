@@ -1,0 +1,40 @@
+// Single immutable textured cube asset, UV seams and a live checker texture.
+let frame=gfx_canvas(640,420);
+gfx_clear(frame,15,23,42);
+gfx_camera_ortho(frame,[5,5,-8],[0,0,0],[0,1,0],7.5,0.1,100);
+let tex=gfx_canvas(32,32);
+let y=0;
+while(y<4){
+    let x=0;
+    while(x<4){
+        if((x+y)%2==0){gfx_rect(tex,x*8,y*8,8,8,220,190,142);}
+        else {gfx_rect(tex,x*8,y*8,8,8,72,133,165);}
+        x+=1;
+    }
+    y+=1;
+}
+let points=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],
+            [-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+let uv=[[0,1],[1,1],[1,0],[0,0]];
+let sides=[[0,1,2,3],[4,5,6,7],[0,4,7,3],[1,5,6,2],[0,1,5,4],[3,2,6,7]];
+let tint=[[220,240,255],[180,200,230],[220,245,240],[195,225,240],[140,160,180],[255,255,255]];
+let faces=[];let i=0;
+while(i<len(sides)){
+    let f=sides[i];let c=tint[i];
+    push(faces,[f[0],f[1],f[2],0,1,2,c[0],c[1],c[2]]);
+    push(faces,[f[0],f[2],f[3],0,2,3,c[0],c[1],c[2]]);
+    i+=1;
+}
+let mesh=gfx_mesh_tex3_create(points,uv,faces);
+gfx_mesh_tex3_draw(frame,tex,mesh,[0.85,0.85,0.85],[0,0,0],[-1.6,0,-1.1]);
+gfx_mesh_tex3_draw(frame,tex,mesh,[0.85,0.85,0.85],[0,0.25,0],[1.4,0,1.4]);
+gfx_clear(tex,70,165,155);
+gfx_rect(tex,4,4,24,24,210,237,195);
+gfx_mesh_tex3_draw(frame,tex,mesh,[0.65,1.2,0.65],[0,0,0],[0.1,0.2,-0.1]);
+gfx_text(frame,20,16,"RAVEN / RETAINED TEXTURES",3,111,210,206);
+gfx_text(frame,20,47,"One geometry asset / independent UVs / live texture",2,177,195,218);
+let s=gfx_mesh3_stats(mesh);
+println(s.vertices,s.faces,s.uvs,s.textured);
+println(gfx_save_ppm(frame,"raven-retained-texture.ppm"));
+gfx_mesh3_close(mesh);gfx_close(tex);gfx_close(frame);
+println(gfx_mesh3_resources().count);

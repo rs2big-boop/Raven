@@ -1337,7 +1337,8 @@ void Interpreter::register_builtins() {
         auto s=graphics::mesh3_stats(gfx_handle(a[0]));
         auto m=std::make_shared<std::unordered_map<std::string,Value>>();
         (*m)["vertices"]=Value(static_cast<double>(s.vertices));(*m)["faces"]=Value(static_cast<double>(s.faces));
-        (*m)["storage_bytes"]=Value(static_cast<double>(s.storage_bytes));return Value(m);
+        (*m)["storage_bytes"]=Value(static_cast<double>(s.storage_bytes));
+        (*m)["uvs"]=Value(static_cast<double>(s.uvs));(*m)["textured"]=Value(s.textured);return Value(m);
     });
     def("gfx_mesh3_resources",0,[](Interpreter&,const std::vector<Value>&)->Value {
         auto s=graphics::mesh_resources();
@@ -1345,17 +1346,24 @@ void Interpreter::register_builtins() {
         (*m)["count"]=Value(static_cast<double>(s.count));(*m)["storage_bytes"]=Value(static_cast<double>(s.storage_bytes));
         (*m)["scratch_bytes"]=Value(static_cast<double>(s.scratch_bytes));return Value(m);
     });
-    def("gfx_mesh_tex3", 5, [gfx_handle,gfx_vec3,gfx_vec2,gfx_int,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
-        if(!a[2].is_array()||a[2].as_array()->size()>graphics::max_mesh_vertices||
-           !a[3].is_array()||a[3].as_array()->size()>graphics::max_mesh_vertices||
-           !a[4].is_array()||a[4].as_array()->size()>graphics::max_mesh_faces)
+    struct TexturedInput {
+        std::vector<graphics::Vec3> vertices;
+        std::vector<graphics::Vec2> uvs;
+        std::vector<graphics::TexturedMeshFace> faces;
+    };
+    const auto gfx_textured_input=[gfx_vec3,gfx_vec2,gfx_int,gfx_color](
+            const Value& points,const Value& coordinates,const Value& rows){
+        if(!points.is_array()||points.as_array()->size()>graphics::max_mesh_vertices||
+           !coordinates.is_array()||coordinates.as_array()->size()>graphics::max_mesh_vertices||
+           !rows.is_array()||rows.as_array()->size()>graphics::max_mesh_faces)
             throw std::runtime_error("Textured mesh expects bounded vertex, UV and face arrays.");
-        std::vector<graphics::Vec3> vertices;vertices.reserve(a[2].as_array()->size());
-        for(const auto& p:*a[2].as_array())vertices.push_back(gfx_vec3(p));
-        std::vector<graphics::Vec2> uvs;uvs.reserve(a[3].as_array()->size());
-        for(const auto& uv:*a[3].as_array())uvs.push_back(gfx_vec2(uv));
-        std::vector<graphics::TexturedMeshFace> faces;faces.reserve(a[4].as_array()->size());
-        for(const auto& face:*a[4].as_array()){
+        TexturedInput mesh;
+        mesh.vertices.reserve(points.as_array()->size());
+        for(const auto& p:*points.as_array())mesh.vertices.push_back(gfx_vec3(p));
+        mesh.uvs.reserve(coordinates.as_array()->size());
+        for(const auto& uv:*coordinates.as_array())mesh.uvs.push_back(gfx_vec2(uv));
+        mesh.faces.reserve(rows.as_array()->size());
+        for(const auto& face:*rows.as_array()){
             if(!face.is_array()||face.as_array()->size()!=9)
                 throw std::runtime_error("Textured face expects [i,j,k,ui,uj,uk,r,g,b].");
             const auto& row=*face.as_array();
@@ -1364,9 +1372,23 @@ void Interpreter::register_builtins() {
                 indices[i]=static_cast<std::size_t>(gfx_int(row[i],"mesh index",0,graphics::max_mesh_vertices-1));
                 uv_indices[i]=static_cast<std::size_t>(gfx_int(row[i+3],"UV index",0,graphics::max_mesh_vertices-1));
             }
-            faces.push_back({indices,uv_indices,gfx_color(row,6)});
+            mesh.faces.push_back({indices,uv_indices,gfx_color(row,6)});
         }
-        graphics::textured_mesh3(gfx_handle(a[0]),gfx_handle(a[1]),vertices,uvs,faces);return Value();
+        return mesh;
+    };
+    def("gfx_mesh_tex3",5,[gfx_handle,gfx_textured_input](Interpreter&,const std::vector<Value>& a)->Value {
+        auto mesh=gfx_textured_input(a[2],a[3],a[4]);
+        graphics::textured_mesh3(gfx_handle(a[0]),gfx_handle(a[1]),mesh.vertices,mesh.uvs,mesh.faces);
+        return Value();
+    });
+    def("gfx_mesh_tex3_create",3,[gfx_textured_input](Interpreter&,const std::vector<Value>& a)->Value {
+        auto mesh=gfx_textured_input(a[0],a[1],a[2]);
+        return Value(static_cast<double>(graphics::create_textured_mesh3(
+            std::move(mesh.vertices),std::move(mesh.uvs),std::move(mesh.faces))));
+    });
+    def("gfx_mesh_tex3_draw",6,[gfx_handle,gfx_vec3](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_textured_mesh3(gfx_handle(a[0]),gfx_handle(a[1]),gfx_handle(a[2]),
+            gfx_vec3(a[3]),gfx_vec3(a[4]),gfx_vec3(a[5]));return Value();
     });
     def("gfx_triangle4", 8, [gfx_handle,gfx_vec4,gfx_number,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::triangle4(gfx_handle(a[0]),gfx_vec4(a[1]),gfx_vec4(a[2]),gfx_vec4(a[3]),

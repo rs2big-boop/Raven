@@ -18,6 +18,7 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#include <variant>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -306,12 +307,25 @@ static_assert(sizeof(Color) == 4, "RGBA pixels must occupy four bytes");
 // Imported meshes have at most 65,536 vertices, so retained face
 // indices need only 16 bits, rather than size_t for every face.
 struct CompactMeshFace {std::array<std::uint16_t,3> indices;Color color;};
+struct CompactTexturedMeshFace {
+    std::array<std::uint16_t,3> indices,uv_indices;
+    Color tint;
+};
+struct RetainedTextureGeometry {
+    std::vector<Vec2> uvs;
+    std::vector<CompactTexturedMeshFace> faces;
+};
 static_assert(max_mesh_vertices<=std::size_t(std::numeric_limits<std::uint16_t>::max())+1);
 struct RetainedMesh3 {
     std::vector<Vec3> vertices;
-    std::vector<CompactMeshFace> faces;
+    std::variant<std::vector<CompactMeshFace>,RetainedTextureGeometry> geometry;
     std::size_t bytes() const {
-        return vertices.capacity()*sizeof(Vec3)+faces.capacity()*sizeof(CompactMeshFace);
+        const auto positions=vertices.capacity()*sizeof(Vec3);
+        if(const auto* solid=std::get_if<std::vector<CompactMeshFace>>(&geometry))
+            return positions+solid->capacity()*sizeof(CompactMeshFace);
+        const auto& textured=std::get<RetainedTextureGeometry>(geometry);
+        return positions+textured.uvs.capacity()*sizeof(Vec2)
+                        +textured.faces.capacity()*sizeof(CompactTexturedMeshFace);
     }
 };
 
@@ -538,6 +552,19 @@ void validate_mesh(std::span<const Point> vertices,std::span<const MeshFace> fac
     for(const auto& point:vertices)validate(point);
     for(const auto& face:faces)for(auto index:face.indices)
         if(index>=vertices.size())throw std::runtime_error("Mesh face index is out of bounds.");
+}
+
+void validate_textured_mesh(std::span<const Vec3> points,std::span<const Vec2> uvs,
+                            std::span<const TexturedMeshFace> faces){
+    if(points.size()>max_mesh_vertices||uvs.size()>max_mesh_vertices||faces.size()>max_mesh_faces)
+        throw std::runtime_error("Textured mesh exceeds vertex, UV or face capacity.");
+    for(auto point:points)validate(point);
+    for(auto uv:uvs)if(!valid_component(uv.x)||!valid_component(uv.y))
+        throw std::runtime_error("Texture coordinates must be finite and within +/-1e9.");
+    for(const auto& face:faces)for(std::size_t i=0;i<3;++i){
+        if(face.indices[i]>=points.size())throw std::runtime_error("Mesh face index is out of bounds.");
+        if(face.uv_indices[i]>=uvs.size())throw std::runtime_error("Mesh UV index is missing or out of bounds.");
+    }
 }
 
 
@@ -1275,19 +1302,18 @@ void mesh3(Handle id,std::span<const Vec3> vertices,std::span<const MeshFace> fa
     for(const auto& f:faces)
         draw_triangle(c,{vertices[f.indices[0]]},{vertices[f.indices[1]]},{vertices[f.indices[2]]},f.color);
 }
-Handle create_mesh3(std::vector<Vec3> vertices,std::vector<MeshFace> faces){
-    validate_mesh(std::span<const Vec3>(vertices),std::span<const MeshFace>(faces));
-    // A C++ caller might pass a small vector with huge reserved capacity.
-    // Do not retain that excess allocation in an asset.
-    if(vertices.capacity()>max_mesh_vertices){
-        std::vector<Vec3> compact(vertices.begin(),vertices.end());vertices.swap(compact);
+namespace {
+template<class T> void limit_vertex_capacity(std::vector<T>& values){
+    // Do not retain a caller's excess capacity beyond the per-array limit.
+    if(values.capacity()>max_mesh_vertices){
+        std::vector<T> compact(values.begin(),values.end());values.swap(compact);
     }
-    RetainedMesh3 mesh;
-    mesh.vertices=std::move(vertices);mesh.faces.reserve(faces.size());
-    for(const auto& f:faces)
-        mesh.faces.push_back({{static_cast<std::uint16_t>(f.indices[0]),
-                               static_cast<std::uint16_t>(f.indices[1]),
-                               static_cast<std::uint16_t>(f.indices[2])},f.color});
+}
+std::array<std::uint16_t,3> compact_indices(const std::array<std::size_t,3>& indices){
+    return {static_cast<std::uint16_t>(indices[0]),static_cast<std::uint16_t>(indices[1]),
+            static_cast<std::uint16_t>(indices[2])};
+}
+Handle store_mesh(RetainedMesh3 mesh){
     const auto bytes=mesh.bytes();
     auto& e=engine();std::lock_guard lock(e.mutex);
     if(e.meshes.size()>=max_retained_meshes||bytes>max_retained_mesh_bytes-e.mesh_bytes)
@@ -1298,6 +1324,28 @@ Handle create_mesh3(std::vector<Vec3> vertices,std::vector<MeshFace> faces){
     e.meshes.emplace(id,std::move(mesh));e.mesh_bytes+=bytes;
     return id;
 }
+}
+Handle create_mesh3(std::vector<Vec3> vertices,std::vector<MeshFace> faces){
+    validate_mesh(std::span<const Vec3>(vertices),std::span<const MeshFace>(faces));
+    limit_vertex_capacity(vertices);
+    RetainedMesh3 mesh;
+    mesh.vertices=std::move(vertices);
+    auto& solid=std::get<std::vector<CompactMeshFace>>(mesh.geometry);
+    solid.reserve(faces.size());
+    for(const auto& f:faces)solid.push_back({compact_indices(f.indices),f.color});
+    return store_mesh(std::move(mesh));
+}
+Handle create_textured_mesh3(std::vector<Vec3> vertices,std::vector<Vec2> uvs,
+                             std::vector<TexturedMeshFace> faces){
+    validate_textured_mesh(vertices,uvs,faces);
+    limit_vertex_capacity(vertices);limit_vertex_capacity(uvs);
+    RetainedMesh3 mesh;mesh.vertices=std::move(vertices);
+    auto& textured=mesh.geometry.emplace<RetainedTextureGeometry>();
+    textured.uvs=std::move(uvs);textured.faces.reserve(faces.size());
+    for(const auto& f:faces)
+        textured.faces.push_back({compact_indices(f.indices),compact_indices(f.uv_indices),f.tint});
+    return store_mesh(std::move(mesh));
+}
 void close_mesh3(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);
     const auto& m=e.get_mesh(id);
@@ -1306,7 +1354,10 @@ void close_mesh3(Handle id){
 }
 Mesh3Stats mesh3_stats(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);const auto& m=e.get_mesh(id);
-    return {m.vertices.size(),m.faces.size(),m.bytes()};
+    if(const auto* solid=std::get_if<std::vector<CompactMeshFace>>(&m.geometry))
+        return {m.vertices.size(),solid->size(),m.bytes(),0,false};
+    const auto& textured=std::get<RetainedTextureGeometry>(m.geometry);
+    return {m.vertices.size(),textured.faces.size(),m.bytes(),textured.uvs.size(),true};
 }
 MeshResourceStats mesh_resources(){
     auto& e=engine();std::lock_guard lock(e.mutex);
@@ -1314,18 +1365,11 @@ MeshResourceStats mesh_resources(){
 }
 void textured_mesh3(Handle dst,Handle src,std::span<const Vec3> points,
                     std::span<const Vec2> uvs,std::span<const TexturedMeshFace> faces) {
-    if(points.size()>max_mesh_vertices||uvs.size()>max_mesh_vertices||faces.size()>max_mesh_faces)
-        throw std::runtime_error("Textured mesh exceeds vertex, UV or face capacity.");
-    for(auto point:points)validate(point);
-    for(auto uv:uvs)if(!valid_component(uv.x)||!valid_component(uv.y))
-        throw std::runtime_error("Texture coordinates must be finite and within +/-1e9.");
-    for(const auto& face:faces)for(std::size_t i=0;i<3;++i){
-        if(face.indices[i]>=points.size())throw std::runtime_error("Mesh face index is out of bounds.");
-        if(face.uv_indices[i]>=uvs.size())throw std::runtime_error("Mesh UV index is missing or out of bounds.");
-    }
+    validate_textured_mesh(points,uvs,faces);
     auto& e=engine();std::lock_guard lock(e.mutex);
-    auto& c=e.get_write(dst);const auto& texture=e.get(src);
+    auto& c=e.get(dst);const auto& texture=e.get(src);
     if(dst==src)throw std::runtime_error("Texture and destination must be distinct canvases.");
+    c.mark_external();
     for(const auto& f:faces)
         draw_triangle(c,{points[f.indices[0]],uvs[f.uv_indices[0]]},
                       {points[f.indices[1]],uvs[f.uv_indices[1]]},
@@ -1409,22 +1453,44 @@ std::vector<Vec3> transform3(std::span<const Vec3> vertices,Vec3 scales,Vec3 rad
     }
     return output;
 }
-void draw_mesh3(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 translation){
-    const auto rotations=model_rotations(scales,radians,translation);
-    auto& e=engine();std::lock_guard lock(e.mutex);
-    auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+namespace {
+const std::vector<Vec3>& prepare_mesh_view(Engine& e,const Canvas& canvas,const RetainedMesh3& mesh,
+                                           Vec3 scales,const std::array<PlaneRotation,3>& rotations,Vec3 translation){
     auto& scratch=e.mesh_view_scratch;
-    // The mesh's indices and input vertices were validated at creation.
-    // Complete all model transforms and bounds checks before any pixel or
-    // revision is changed, and transform each shared vertex once per draw.
+    // Input geometry and indices were validated at creation. Complete all
+    // model transforms before any destination mutation; reuse shared vertices.
     if(scratch.capacity()<mesh.vertices.size())scratch.reserve(mesh.vertices.size());
     scratch.resize(mesh.vertices.size());
     for(std::size_t i=0;i<mesh.vertices.size();++i)
         scratch[i]=view_space(canvas.view,model_point(mesh.vertices[i],scales,rotations,translation));
+    return scratch;
+}
+}
+void draw_mesh3(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 translation){
+    const auto rotations=model_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+    const auto* faces=std::get_if<std::vector<CompactMeshFace>>(&mesh.geometry);
+    if(!faces)throw std::runtime_error("Colored mesh draw requires a colored retained mesh.");
+    const auto& scratch=prepare_mesh_view(e,canvas,mesh,scales,rotations,translation);
     canvas.mark_external();
-    for(const auto& f:mesh.faces)
+    for(const auto& f:*faces)
         draw_triangle_view(canvas,{scratch[f.indices[0]]},{scratch[f.indices[1]]},
                            {scratch[f.indices[2]]},f.color);
+}
+void draw_textured_mesh3(Handle dst,Handle texture_id,Handle id,Vec3 scales,Vec3 radians,Vec3 translation){
+    const auto rotations=model_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& canvas=e.get(dst);const auto& texture=e.get(texture_id);const auto& mesh=e.get_mesh(id);
+    if(dst==texture_id)throw std::runtime_error("Texture and destination must be distinct canvases.");
+    const auto* textured=std::get_if<RetainedTextureGeometry>(&mesh.geometry);
+    if(!textured)throw std::runtime_error("Textured mesh draw requires a textured retained mesh.");
+    const auto& scratch=prepare_mesh_view(e,canvas,mesh,scales,rotations,translation);
+    canvas.mark_external();
+    for(const auto& f:textured->faces)
+        draw_triangle_view(canvas,{scratch[f.indices[0]],textured->uvs[f.uv_indices[0]]},
+                           {scratch[f.indices[1]],textured->uvs[f.uv_indices[1]]},
+                           {scratch[f.indices[2]],textured->uvs[f.uv_indices[2]]},f.tint,&texture);
 }
 std::vector<Vec4> transform4(std::span<const Vec4> vertices,Vec4 scales,
                             const std::array<double,6>& radians,Vec4 translation) {
