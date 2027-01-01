@@ -4091,3 +4091,61 @@ TEST(GraphicsTest, UnprojectAndDepthBuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"[1, 1, 2]\nnil\n2\n[0, 0, 2]\nnil nil\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, VirtualLogicalRowAlignmentDoesNotRebindOldSlots) {
+    namespace ui=gfx::ui;using A=ui::VirtualAlign;
+    auto t=ui::create({ui::Direction::Column,0,0,0,4,2});
+    ui::scrollable(t,0,true);ui::virtual_rows(t,0,1000000,20);
+    auto slot=ui::add(t,0,{ui::Direction::Leaf,0,20,0,0,0});
+    ui::layout(t,100,100);
+    ASSERT_TRUE(ui::virtual_scroll_to(t,0,500000,A::Center));
+    auto info=ui::scroll_info(t,0);EXPECT_EQ(info.offset,10999964);
+    auto range=ui::virtual_range(t,0);EXPECT_LE(range.first,500000);EXPECT_GT(range.end,500000);
+    EXPECT_EQ(ui::virtual_index(t,0,slot),0);
+    EXPECT_FALSE(ui::virtual_scroll_to(t,0,500000,A::Nearest));
+    EXPECT_TRUE(ui::virtual_scroll_to(t,0,999999,A::End));
+    EXPECT_EQ(ui::scroll_info(t,0).offset,ui::scroll_info(t,0).maximum);
+    EXPECT_EQ(ui::virtual_index(t,0,slot),0);
+    range=ui::virtual_range(t,0);ui::virtual_start(t,0,range.first);
+    EXPECT_EQ(ui::virtual_index(t,0,slot),range.first);
+    EXPECT_TRUE(ui::virtual_scroll_to(t,0,0,A::Start));EXPECT_EQ(ui::scroll_info(t,0).offset,0);
+    EXPECT_EQ(ui::virtual_index(t,0,slot),range.first);
+    EXPECT_THROW(ui::virtual_scroll_to(t,0,1000000,A::Nearest),std::runtime_error);
+    EXPECT_THROW(ui::virtual_scroll_to(t,0,-1,A::Nearest),std::runtime_error);
+    ui::virtual_rows(t,0,100,200);ui::layout(t,100,100);
+    EXPECT_TRUE(ui::virtual_scroll_to(t,0,1,A::Nearest));EXPECT_EQ(ui::scroll_info(t,0).offset,202);
+    ui::set_scroll(t,0,250);EXPECT_FALSE(ui::virtual_scroll_to(t,0,1,A::Nearest));
+    ui::set_scroll(t,0,420);EXPECT_TRUE(ui::virtual_scroll_to(t,0,1,A::Nearest));EXPECT_EQ(ui::scroll_info(t,0).offset,310);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, VirtualLogicalScrollBuiltinMatchesInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,4,2]);
+        gfx_ui_scrollable(t,0,true);gfx_ui_virtual_rows(t,0,1000000,20);
+        let slot=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);gfx_ui_layout(t,100,100);
+        println(gfx_ui_virtual_scroll_to(t,0,500000,"center"),gfx_ui_scroll_info(t,0)[0]);
+        println(gfx_ui_virtual_index(t,0,slot),gfx_ui_virtual_scroll_to(t,0,500000,"nearest"));
+        println(gfx_ui_virtual_scroll_to(t,0,999999,"end"),gfx_ui_scroll_info(t,0)[0]==gfx_ui_scroll_info(t,0)[1]);
+        println(gfx_ui_virtual_scroll_to(t,0,0,"start"),gfx_ui_scroll_info(t,0)[0]);
+        gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true 10999964\n0 false\ntrue true\ntrue 0\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+    // Native validation errors terminate a script, consistent with other
+    // graphics builtins; VM has its own error-result protocol.
+    Lexer bad_lexer("gfx_ui_virtual_scroll_to(0,0,0,\"bad\");");
+    Parser bad_parser(bad_lexer.tokenize());auto bad=bad_parser.parse();
+    ASSERT_FALSE(bad_parser.has_error());
+    std::ostringstream bad_ast;Interpreter bad_interp(bad_ast);
+    EXPECT_THROW(bad_interp.interpret(bad),std::runtime_error);
+    Chunk bad_chunk;Compiler bad_compiler(bad_chunk);ASSERT_TRUE(bad_compiler.compile(bad));
+    std::ostringstream bad_vm_out;VM bad_vm(bad_vm_out);
+    EXPECT_EQ(bad_vm.run(bad_chunk),InterpretResult::RuntimeError);
+    EXPECT_NE(bad_vm_out.str().find("Virtual row alignment"),std::string::npos);
+}

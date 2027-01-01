@@ -538,6 +538,36 @@ struct Tree {
         if(!ch)return {first,first};
         return {first,std::min(v->count,(scroll->offset+ch+stride-1)/stride)};
     }
+    bool scroll_virtual_to(NodeId id,int index,VirtualAlign align){
+        require_layout();auto& node=get(id);auto* v=virtual_state(id);auto* scroll=scroll_state(id);
+        if(!v||!scroll)throw std::runtime_error("UI column has no virtual rows.");
+        if(index<0||index>=v->count)throw std::runtime_error("Virtual logical row is out of range.");
+        const int viewport=node.bounds.height-2*std::min(node.spec.padding,node.bounds.height/2);
+        if(viewport<=0)return false;
+        const int first=index*(v->row_height+node.spec.gap),last=first+v->row_height;
+        const int offset=scroll->offset;
+        int desired=offset;
+        switch(align){
+            case VirtualAlign::Start:desired=first;break;
+            case VirtualAlign::Center:desired=first+(v->row_height-viewport)/2;break;
+            case VirtualAlign::End:desired=last-viewport;break;
+            case VirtualAlign::Nearest:
+                if(v->row_height>viewport){
+                    if(first>offset)desired=first;
+                    else if(last<offset+viewport)desired=last-viewport;
+                }else{
+                    if(first<offset)desired=first;
+                    else if(last>offset+viewport)desired=last-viewport;
+                }
+                break;
+            default:throw std::runtime_error("Invalid virtual row alignment.");
+        }
+        desired=std::clamp(desired,0,scroll->maximum);
+        if(desired==offset)return false;
+        scroll->offset=desired;
+        relayout_scroll(visible_bounds(id),id,desired-offset);
+        return true;
+    }
     int logical_virtual_index(NodeId id,NodeId descendant){
         get(id);get(descendant);auto* v=virtual_state(id);if(!v)throw std::runtime_error("UI column has no virtual rows.");
         if(descendant==id||!within(descendant,id))return -1;
@@ -1502,6 +1532,9 @@ VirtualRange virtual_range(TreeHandle h,NodeId id){
 }
 bool virtual_start(TreeHandle h,NodeId id,int first){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_virtual_start(id,first);
+}
+bool virtual_scroll_to(TreeHandle h,NodeId id,int index,VirtualAlign align){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).scroll_virtual_to(id,index,align);
 }
 int virtual_index(TreeHandle h,NodeId id,NodeId descendant){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).logical_virtual_index(id,descendant);

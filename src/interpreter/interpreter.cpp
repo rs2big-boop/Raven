@@ -808,6 +808,19 @@ void Interpreter::register_builtins() {
     def("gfx_ui_virtual_start",3,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::virtual_start(ui_handle(a[0]),ui_node(a[1]),gfx_int(a[2],"Virtual first row",0,graphics::ui::max_virtual_rows)));
     });
+    def("gfx_ui_virtual_scroll_to",4,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[3].is_string())throw std::runtime_error("Virtual row alignment must be a string.");
+        const auto& mode=a[3].as_string();
+        using Align=graphics::ui::VirtualAlign;
+        Align align;
+        if(mode=="nearest")align=Align::Nearest;
+        else if(mode=="start")align=Align::Start;
+        else if(mode=="center")align=Align::Center;
+        else if(mode=="end")align=Align::End;
+        else throw std::runtime_error("Virtual row alignment must be nearest, start, center or end.");
+        return Value(graphics::ui::virtual_scroll_to(ui_handle(a[0]),ui_node(a[1]),
+            gfx_int(a[2],"Virtual logical row",0,graphics::ui::max_virtual_rows),align));
+    });
     def("gfx_ui_virtual_index",3,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::virtual_index(ui_handle(a[0]),ui_node(a[1]),ui_node(a[2])));
     });

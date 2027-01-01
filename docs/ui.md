@@ -693,6 +693,17 @@ force a refresh if data changes without scrolling. A too-small pool reports
 an error instead of silently leaving rows unbound; a failed binder disables
 all slots and can be retried. Binders update row data without polling input.
 Consume activation events before refresh, as in the window example.
+For keyboard navigation or programmatic selection, call
+`gfx_ui_virtual_scroll_to(tree,column,index,alignment)` (or
+`graphics_ui_virtual_scroll_to(list,index,alignment="nearest")`).
+It accepts a zero-based logical row, even when there is no slot bound to it.
+Alignment is `nearest`, `start`, `center` or `end`, clamped to the padded
+column's scroll extent. Nearest leaves a row already visible unchanged;
+an oversized row is aligned to expose the nearest possible full viewport.
+The function changes only the column's offset, not the slot binding or
+application selection. Consume old events and refresh the pool before the
+next poll/render. Use ordinary ancestor reveal separately when needed.
+
 The
 `ui_virtual_rows_bench` target compares a 1,000-row retained list with a small
 pool using identical pixel output and reports a separate 1,000,000-row extent

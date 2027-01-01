@@ -64,6 +64,10 @@ void virtual_rows(TreeHandle,NodeId,int count,int row_height); // count=0,height
 struct VirtualRange {int first,end;}; // half-open candidate visible range
 VirtualRange virtual_range(TreeHandle,NodeId);
 bool virtual_start(TreeHandle,NodeId,int first); // bind slot 0 to logical first
+enum class VirtualAlign { Nearest, Start, Center, End };
+// Scroll to a logical row in the column's padded viewport without
+// changing its current slot mappings. Caller consumes old events first.
+bool virtual_scroll_to(TreeHandle,NodeId,int index,VirtualAlign align=VirtualAlign::Nearest);
 int virtual_index(TreeHandle,NodeId column,NodeId descendant); // -1 outside/inactive
 
 // Reveal a node through its scrollable ancestors in one layout pass.

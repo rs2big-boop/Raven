@@ -194,3 +194,8 @@ fn graphics_ui_virtual_refresh(list,bind_row,force=false) {
 fn graphics_ui_virtual_activation(list,node) {
     return gfx_ui_virtual_index(list.tree,list.column,node);
 }
+
+
+fn graphics_ui_virtual_scroll_to(list,index,alignment="nearest") {
+    return gfx_ui_virtual_scroll_to(list.tree,list.column,index,alignment);
+}

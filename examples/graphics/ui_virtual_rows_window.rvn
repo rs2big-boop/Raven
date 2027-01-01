@@ -21,11 +21,13 @@ while running {
         let index=graphics_ui_virtual_activation(list,a[0]);
         if index>=0 {gfx_ui_widget(t,status,["label","Selected record "+str(index+1),true,false]);}
     }
+    if gfx_key_pressed(w,"Home") {graphics_ui_virtual_scroll_to(list,0,"start");}
+    if gfx_key_pressed(w,"End") {graphics_ui_virtual_scroll_to(list,999999,"end");}
     graphics_ui_virtual_refresh(list,bind_record);
     if(gfx_ui_render(t,w,false)||e.exposed){gfx_present(w);}
     frames+=1;
     if(get_env("RAVEN_UI_SMOKE")=="1"){
-        if frames==1 {gfx_ui_set_scroll(t,column,gfx_ui_scroll_info(t,column)[1]);}
+        if frames==1 {graphics_ui_virtual_scroll_to(list,999999,"end");}
         if frames>=3 {running=false;}
     }
 }
