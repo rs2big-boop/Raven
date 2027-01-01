@@ -88,6 +88,8 @@ public:
     const Uint8* (*keyboard)(int*) = nullptr;
     int (*scancode_from_name)(const char*) = nullptr;
     Uint32 (*mouse)(int*, int*) = nullptr;
+    void (*get_version)(detail::Sdl2Version*) = nullptr;
+    detail::Sdl2Version version{};
 
     ~Sdl() { unload(); }
     bool load() {
@@ -126,6 +128,7 @@ public:
             bind(wait_event_timeout,"SDL_WaitEventTimeout");
             bind(get_clipboard_text,"SDL_GetClipboardText");
             bind(set_clipboard_text,"SDL_SetClipboardText");
+            if(bind(get_version,"SDL_GetVersion"))get_version(&version);
         }
         return ok;
     }
@@ -253,7 +256,7 @@ struct Canvas {
     SDL_Texture* texture = nullptr;
     bool quit = false, text_enabled=false, ordered_ui=false;
     bool drag_events=false,drag_pressed=false,drag_cancel_pending=false;
-    bool clipboard_events=false;
+    bool clipboard_events=false,wheel_events=false;
     bool full_upload=true,recreate_texture=false;
     std::optional<UiDamage> upload_damage;
     std::uint64_t revision=0;
@@ -624,6 +627,11 @@ void ordered_ui_input(Handle id,bool enabled){
     if(!enabled&&c.drag_pressed){c.drag_pressed=false;c.drag_cancel_pending=true;}
     c.ordered_ui=enabled;
 }
+void ordered_wheel_input(Handle id,bool enabled){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(!c.window)throw std::runtime_error("Ordered wheel input requires a window.");
+    c.wheel_events=enabled;
+}
 void ordered_drag_input(Handle id,bool enabled){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(!c.window)throw std::runtime_error("Ordered drag input requires a window.");
@@ -718,7 +726,10 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
         }
         if(c.ordered_ui)result.ui_overflow=true;
     };
-    auto append_ui=[&](UiAction action,int x=0,int y=0,std::string_view text={}){
+    // Old SDL versions do not include pointer coordinates in wheel events.
+    // Prefer the last preceding queued motion/button, otherwise the poll snapshot.
+    int event_mouse_x=result.mouse_x,event_mouse_y=result.mouse_y;
+    auto append_ui=[&](UiAction action,int x=0,int y=0,std::string_view text={},int delta=0){
         if(!c.ordered_ui)return;
         if(result.ui_overflow)return;
         // Consecutive motion samples only need their final position. Never
@@ -728,7 +739,7 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
             result.ui_events.back().x=x;result.ui_events.back().y=y;return;
         }
         if(result.ui_events.size()>=max_ui_events){result.ui_overflow=true;return;}
-        result.ui_events.push_back({action,x,y,std::string(text)});
+        result.ui_events.emplace_back(action,x,y,std::string(text),delta);
     };
     if(c.ordered_ui&&c.drag_cancel_pending){append_ui(UiAction::PointerCancel);c.drag_cancel_pending=false;}
     auto cancel_drag=[&]{
@@ -781,6 +792,7 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
         }
     };
     auto buttons=[&](const auto& event){
+        event_mouse_x=event.button_x();event_mouse_y=event.button_y();
         const bool down=event.type()==detail::sdl_buttondown;
         c.input.button_event(event.button(),down);
         if(event.button()==1){
@@ -802,14 +814,27 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
     if(c.ordered_ui){
         // One GETEVENT range preserves the physical order of focus changes,
         // committed text and editing keys, including same-timestamp events.
-        drain((ui_only||c.drag_events)?detail::sdl_windowevent:detail::sdl_keydown,detail::sdl_buttonup,[&](const auto& event){
+        drain((ui_only||c.drag_events)?detail::sdl_windowevent:detail::sdl_keydown,c.wheel_events?detail::sdl_wheel:detail::sdl_buttonup,[&](const auto& event){
             if(event.type()==detail::sdl_buttondown||event.type()==detail::sdl_buttonup)buttons(event);
             else if(event.type()==detail::sdl_motion){
+                event_mouse_x=event.motion_x();event_mouse_y=event.motion_y();
                 if(c.drag_events&&c.drag_pressed){
                     if(event.motion_buttons()&detail::sdl_primary_mask)
                         append_ui(UiAction::PointerMove,event.motion_x(),event.motion_y());
                     else cancel_drag();
                 }
+            }else if(event.type()==detail::sdl_wheel&&c.wheel_events){
+                double units=event.wheel_y();
+                if(e.sdl.version.precise_wheel()){
+                    const auto precise=event.wheel_precise_y();
+                    if(std::isfinite(precise)&&(precise!=0||units==0))units=precise;
+                }
+                if(event.wheel_direction()==detail::sdl_wheel_flipped)units=-units;
+                const auto delta=static_cast<int>(std::lround(std::clamp(-units*48.0,
+                    -static_cast<double>(max_ui_scroll_delta),static_cast<double>(max_ui_scroll_delta))));
+                if(delta)append_ui(UiAction::Wheel,
+                    e.sdl.version.wheel_position()?event.wheel_mouse_x():event_mouse_x,
+                    e.sdl.version.wheel_position()?event.wheel_mouse_y():event_mouse_y,{},delta);
             }else if(event.type()==detail::sdl_windowevent){
                 const auto kind=event.window_event();
                 if(kind==detail::sdl_focus_lost)cancel_drag();

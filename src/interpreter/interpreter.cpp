@@ -922,12 +922,16 @@ void Interpreter::register_builtins() {
         std::vector<graphics::UiInputEvent> events;
         events.reserve(raw.as_array()->size());
         for(const auto& entry:*raw.as_array()){
-            if(!entry.is_array()||entry.as_array()->size()!=4||!(*entry.as_array())[3].is_string())
-                throw std::runtime_error("Ordered UI event requires [action,x,y,text].");
+            if(!entry.is_array()||entry.as_array()->size()<4||entry.as_array()->size()>5||!(*entry.as_array())[3].is_string())
+                throw std::runtime_error("Ordered UI event requires [action,x,y,text] or wheel with delta.");
             const auto& e=*entry.as_array();
+            const auto action=static_cast<graphics::UiAction>(gfx_int(e[0],"UI action",0,26));
+            const bool wheel=action==graphics::UiAction::Wheel;
+            if((action>graphics::UiAction::PointerCancel&&!wheel)||e.size()!=(wheel?5u:4u))
+                throw std::runtime_error("Invalid synthetic UI action or event shape.");
             if(e[3].as_string().size()>256)throw std::runtime_error("UI event text exceeds 256 bytes.");
-            events.push_back({static_cast<graphics::UiAction>(gfx_int(e[0],"UI action",0,22)),
-                gfx_coord(e[1]),gfx_coord(e[2]),e[3].as_string()});
+            const int delta=wheel?gfx_int(e[4],"UI wheel delta",-graphics::max_ui_scroll_delta,graphics::max_ui_scroll_delta):0;
+            events.emplace_back(action,gfx_coord(e[1]),gfx_coord(e[2]),e[3].as_string(),delta);
         }
         const auto overflow=input.find("ui_overflow");
         if(overflow!=input.end()&&!overflow->second.is_bool())throw std::runtime_error("UI overflow must be boolean.");
@@ -1006,6 +1010,10 @@ void Interpreter::register_builtins() {
     def("gfx_text_input",2,[gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::text_input(gfx_handle(a[0]),ui_bool(a[1]));return Value();
     });
+    def("gfx_ui_wheel_input",2,[gfx_handle,ui_bool,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        gfx_require_window_permission(interp,"gfx_ui_wheel_input");
+        graphics::ordered_wheel_input(gfx_handle(a[0]),ui_bool(a[1]));return Value();
+    });
     def("gfx_ui_drag_input",2,[gfx_handle,ui_bool,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
         gfx_require_window_permission(interp,"gfx_ui_drag_input");
         graphics::ordered_drag_input(gfx_handle(a[0]),ui_bool(a[1]));return Value();
@@ -1042,7 +1050,9 @@ void Interpreter::register_builtins() {
             auto entry=std::make_shared<std::vector<Value>>();
             entry->emplace_back(static_cast<double>(e.action));
             entry->emplace_back(static_cast<double>(e.x));entry->emplace_back(static_cast<double>(e.y));
-            entry->emplace_back(e.text);ordered->emplace_back(entry);
+            entry->emplace_back(e.text);
+            if(e.action==graphics::UiAction::Wheel)entry->emplace_back(static_cast<double>(e.delta));
+            ordered->emplace_back(entry);
         }
         (*result)["ui_events"]=Value(ordered);
         (*result)["ui_overflow"]=Value(input.ui_overflow);

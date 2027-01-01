@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <vector>
+#include <utility>
 #include "raven/graphics/font.hpp"
 
 namespace raven::graphics {
@@ -24,8 +25,18 @@ struct TextEdit { EditAction action; std::string text; };
 inline constexpr std::size_t max_text_events=128;
 // IDs 0..6 align with logical EditAction, 7..10 focus/activation, 11..12 physical arrows.
 enum class UiAction { Insert=0, Backspace, Delete, Left, Right, Home, End,
-                      Press, TabForward, TabBackward, Activate, VisualLeft, VisualRight, SelectLeft, SelectRight, SelectVisualLeft, SelectVisualRight, SelectHome, SelectEnd, SelectAll, PointerMove, PointerRelease, PointerCancel, Copy, Cut, Paste };
-struct UiInputEvent { UiAction action; int x=0,y=0; std::string text{}; };
+                      Press, TabForward, TabBackward, Activate, VisualLeft, VisualRight, SelectLeft, SelectRight, SelectVisualLeft, SelectVisualRight, SelectHome, SelectEnd, SelectAll, PointerMove, PointerRelease, PointerCancel, Copy, Cut, Paste, Wheel };
+inline constexpr int max_ui_scroll_delta=4096;
+// Delta fits the old alignment padding on common 64-bit targets. The
+// constructor preserves the original action/x/y/text call convention.
+struct UiInputEvent {
+    UiAction action=UiAction::Insert;
+    int x=0,y=0,delta=0;
+    std::string text{};
+    UiInputEvent()=default;
+    UiInputEvent(UiAction a,int px=0,int py=0,std::string t={},int scroll_delta=0):
+        action(a),x(px),y(py),delta(scroll_delta),text(std::move(t)){}
+};
 inline constexpr std::size_t max_ui_events=256;
 struct Input {
     bool quit = false;
@@ -81,6 +92,7 @@ Input poll_ui(Handle,int width,int height);
 void wait_ui_event(Handle,int width,int height,int timeout_ms);
 void text_input(Handle,bool enabled);
 void ordered_ui_input(Handle,bool enabled);
+void ordered_wheel_input(Handle,bool enabled); // opt-in ordered vertical wheel pixels
 void ordered_drag_input(Handle,bool enabled); // opt-in motion/release/cancel events
 bool ordered_clipboard_input(Handle,bool enabled); // native UI poll only, false if unavailable
 // Explicitly enabled window, application text fields only. No generic Raven clipboard getter.

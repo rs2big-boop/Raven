@@ -518,7 +518,7 @@ and slider thumbs are clipped to their widget and the damage region.
 See `examples/graphics/ui_range_preview.rvn` and
 `ui_range_window.rvn`.
 
-## Scrollable columns (programmatic)
+## Scrollable columns and wheel input
 
 Opt in before layout with `gfx_ui_scrollable(tree,column,true)`. A scrollable
 column's minimum height describes its viewport, not all its children. Its
@@ -529,8 +529,7 @@ content area, including paint, damage repaint and pointer hit tests.
 - `gfx_ui_scroll_info(tree,column)` returns `[offset,max_offset]` after layout.
 - `gfx_ui_set_scroll(tree,column,offset)` clamps the pixel offset, immediately
   recomputes the current layout if changed, clears pointer capture, and returns
-  true on a change. It does not consume wheel events yet; applications can
-  drive it with a button, scrollbar-like slider, or custom input.
+  true on a change. Applications can also drive it with a button or slider.
 - `gfx_ui_visible_rect(tree,node)` returns the clipped canvas rectangle,
   `[0,0,0,0]` for a fully clipped node. `gfx_ui_rect` continues to return raw
   layout coordinates, which may now be outside the canvas.
@@ -543,5 +542,24 @@ Only trees with a scrollable column allocate clip and scissor arrays.
 records, excluding vector objects. Ordinary node and paint record sizes
 are unchanged.
 
+Enable ordered input with `gfx_ui_input(window,true)` and opt in to wheel
+events with `gfx_ui_wheel_input(window,true)`. Native `gfx_ui_poll` or
+`gfx_ui_wait` routes scrolling automatically to the innermost visible
+scroll column under the wheel event. Any unused pixel delta bubbles to
+outer columns, with a single re-layout per wheel event. Ordered later
+clicks use the new geometry. Query `gfx_ui_scroll_info` to synchronize
+application controls.
+
+Raw `gfx_poll` and synthetic `gfx_ui_dispatch_events` use the existing
+four-field event shape for other actions; wheel action 26 has
+`[26,x,y,"",delta_pixels]`, positive for scrolling down, signed
+-4096..4096. Native clipboard actions remain unavailable to synthetic
+maps. SDL2 normalizes flipped direction and uses 48 pixels per notch
+(precise vertical wheel amounts on SDL 2.0.18+); sub-half-pixel amounts
+round to zero. SDL 2.26+ supplies event-time pointer coordinates. Older
+runtimes use the last preceding mouse event or the poll snapshot.
+Horizontal wheel input is not routed by this vertical scroll API.
+
 Try `raven --vm examples/graphics/ui_scroll_preview.rvn` for a clipped
-scrolling list preview.
+scrolling list preview, or `raven run examples/graphics/ui_scroll_window.rvn`
+for an interactive wheel-driven list.

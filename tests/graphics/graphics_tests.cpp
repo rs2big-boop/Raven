@@ -2173,3 +2173,87 @@ TEST(GraphicsTest, RetainedUIScrollPaintCapacityTracksVisibleRows) {
     EXPECT_FALSE(ui::render(t,canvas));
     ui::close(t);gfx::close(canvas);
 }
+
+TEST(GraphicsTest, RetainedUIOrderedWheelRoutesClicksAgainstNewGeometry) {
+    namespace ui=gfx::ui;
+    using D=ui::Direction;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    ui::scrollable(t,0,true);
+    for(int i=0;i<5;++i){
+        auto id=ui::add(t,0,{D::Leaf,0,24,0,0,0});
+        ui::widget(t,id,{ui::WidgetKind::Button,"Row",true,false});
+    }
+    ui::layout(t,100,48);
+    auto result=ui::dispatch_events(t,5,5,std::array{gfx::UiInputEvent{A::Wheel,5,5,"",24},
+                                                     gfx::UiInputEvent{A::Press,5,5}});
+    EXPECT_EQ(ui::scroll_info(t,0).offset,24);
+    EXPECT_EQ(ui::stats(t).layout_passes,2u);
+    ASSERT_EQ(result.activations.size(),1u);
+    EXPECT_EQ(result.activations[0].id,2u);
+    EXPECT_EQ(result.hover,2u);
+    EXPECT_EQ(result.focus,2u);
+    EXPECT_EQ(ui::hit(t,5,5),2u);
+    EXPECT_THROW(ui::dispatch_events(t,5,5,std::array{gfx::UiInputEvent{A::Wheel,5,5,"",24},
+        gfx::UiInputEvent{A::Wheel,5,5,"",gfx::max_ui_scroll_delta+1}}),std::runtime_error);
+    EXPECT_THROW(ui::dispatch_events(t,5,5,std::array{gfx::UiInputEvent{A::Wheel,5,5,"",24},
+        gfx::UiInputEvent{A::Paste}}),std::runtime_error);
+    EXPECT_THROW(ui::dispatch_events(t,5,5,std::array{gfx::UiInputEvent{A::Press,5,5,"",1}}),std::runtime_error);
+    EXPECT_EQ(ui::scroll_info(t,0).offset,24);
+    ui::dispatch_events(t,5,5,std::array{gfx::UiInputEvent{A::Wheel,-1,5,"",24},
+                                         gfx::UiInputEvent{A::Wheel,5,5,"",0}});
+    EXPECT_EQ(ui::stats(t).layout_passes,2u);
+    ui::dispatch_events(t,5,5,std::array{gfx::UiInputEvent{A::Wheel,5,5,"",-gfx::max_ui_scroll_delta}});
+    EXPECT_EQ(ui::scroll_info(t,0).offset,0);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, RetainedUIWheelBubblesOnlyUnusedPixelsToOuterColumn) {
+    namespace ui=gfx::ui;
+    using D=ui::Direction;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    ui::scrollable(t,0,true);
+    auto inner=ui::add(t,0,{D::Column,0,40,0,0,0});
+    ui::scrollable(t,inner,true);
+    for(int i=0;i<3;++i)ui::add(t,inner,{D::Leaf,0,20,0,0,0});
+    for(int i=0;i<4;++i)ui::add(t,0,{D::Leaf,0,30,0,0,0});
+    ui::layout(t,100,60);
+    EXPECT_EQ(ui::scroll_info(t,inner).maximum,20);
+    EXPECT_EQ(ui::scroll_info(t,0).maximum,100);
+    ui::dispatch_events(t,5,5,std::array{gfx::UiInputEvent{A::Wheel,5,5,"",35}});
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,20);
+    EXPECT_EQ(ui::scroll_info(t,0).offset,15);
+    EXPECT_EQ(ui::stats(t).layout_passes,2u); // one reflow despite two consumers
+    ui::dispatch_events(t,5,5,std::array{gfx::UiInputEvent{A::Wheel,5,5,"",-35}});
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,0);
+    EXPECT_EQ(ui::scroll_info(t,0).offset,0);
+    EXPECT_EQ(ui::stats(t).layout_passes,3u);
+    // Wheel outside the inner viewport affects the outer viewport alone.
+    ui::dispatch_events(t,5,50,std::array{gfx::UiInputEvent{A::Wheel,5,50,"",10}});
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,0);
+    EXPECT_EQ(ui::scroll_info(t,0).offset,10);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, RetainedUIWheelBuiltinPreservesLegacyEventShape) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        gfx_ui_scrollable(t,0,true);
+        let a=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);
+        let b=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);
+        gfx_ui_widget(t,a,["button","A",true,false]);
+        gfx_ui_widget(t,b,["button","B",true,false]);
+        gfx_ui_layout(t,40,20);
+        let e=gfx_ui_dispatch_events(t,{"mouse_x":5,"mouse_y":5,"ui_events":[[26,5,5,"",20],[7,5,5,""]]});
+        println(gfx_ui_scroll_info(t,0));
+        println(e.focus);
+        println(gfx_ui_hit(t,5,5));
+        gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[20, 20]\n2\n2\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

@@ -4,6 +4,7 @@
 #include <SDL.h>
 #include <gtest/gtest.h>
 #include <cstddef>
+#include <limits>
 #include <sstream>
 #include <chrono>
 #include <thread>
@@ -582,4 +583,90 @@ TEST(GraphicsSDL2ABI, OrderedSliderDragAndKeyboardRangeChanges) {
     ui::render(t,window);gfx::present(window);
     gfx::pixel(window,0,0,{1,2,3});r=ui::poll_window(t,window);EXPECT_TRUE(r.ui.redraw);
     EXPECT_TRUE(ui::render(t,window));EXPECT_EQ(ui::stats(t).last_paint_pixels,8080u);
+}
+
+static_assert(SDL_MOUSEWHEEL==sdlabi::sdl_wheel);
+static_assert(SDL_MOUSEWHEEL_FLIPPED==sdlabi::sdl_wheel_flipped);
+static_assert(offsetof(SDL_MouseWheelEvent,y)==20&&offsetof(SDL_MouseWheelEvent,direction)==24);
+#if SDL_VERSION_ATLEAST(2,0,18)
+static_assert(offsetof(SDL_MouseWheelEvent,preciseY)==32);
+#endif
+#if SDL_VERSION_ATLEAST(2,26,0)
+static_assert(offsetof(SDL_MouseWheelEvent,mouseX)==36&&offsetof(SDL_MouseWheelEvent,mouseY)==40);
+#endif
+static_assert(sizeof(SDL_version)==sizeof(sdlabi::Sdl2Version));
+
+TEST(GraphicsSDL2ABI, NativeWheelIsOptInAndPreservesOrderedScrollCoordinates) {
+    namespace ui=gfx::ui;
+    auto w=gfx::open_window("Raven scroll ABI",32,24);
+    struct Guard{gfx::Handle id;~Guard(){gfx::close(id);}} guard{w};
+    gfx::poll(w);gfx::ordered_ui_input(w,true);
+    struct LegacyEvent {gfx::UiAction action;int x,y;std::string text;};
+    if(alignof(std::string)>=8&&sizeof(void*)>=8)
+        EXPECT_EQ(sizeof(gfx::UiInputEvent),sizeof(LegacyEvent));
+    SDL_version version{};SDL_GetVersion(&version);
+    auto wheel=[](int amount,Uint32 direction,int x,int y,float precise=0.f){
+        SDL_Event motion{};motion.motion.type=SDL_MOUSEMOTION;
+        motion.motion.x=x;motion.motion.y=y;
+        if(SDL_PushEvent(&motion)!=1)return 0;
+        SDL_Event event{};event.wheel.type=SDL_MOUSEWHEEL;event.wheel.y=amount;
+        event.wheel.direction=direction;
+#if SDL_VERSION_ATLEAST(2,0,18)
+        event.wheel.preciseY=precise;
+#else
+        (void)precise;
+#endif
+#if SDL_VERSION_ATLEAST(2,26,0)
+        event.wheel.mouseX=x;event.wheel.mouseY=y;
+#endif
+        return SDL_PushEvent(&event);
+    };
+    ASSERT_EQ(wheel(-1,SDL_MOUSEWHEEL_NORMAL,10,10),1);
+    EXPECT_TRUE(gfx::poll(w).ui_events.empty());
+    gfx::ordered_wheel_input(w,true);
+    ASSERT_EQ(wheel(-1,SDL_MOUSEWHEEL_NORMAL,10,11),1);
+    ASSERT_EQ(wheel(-1,SDL_MOUSEWHEEL_FLIPPED,8,9),1);
+    auto raw=gfx::poll(w);
+    ASSERT_EQ(raw.ui_events.size(),2u);
+    EXPECT_EQ(raw.ui_events[0].action,gfx::UiAction::Wheel);
+    EXPECT_EQ(raw.ui_events[0].delta,48);EXPECT_EQ(raw.ui_events[1].delta,-48);
+#if SDL_VERSION_ATLEAST(2,26,0)
+    EXPECT_EQ(raw.ui_events[0].x,10);EXPECT_EQ(raw.ui_events[0].y,11);
+    EXPECT_EQ(raw.ui_events[1].x,8);EXPECT_EQ(raw.ui_events[1].y,9);
+#else
+    const bool new_runtime=version.major==2&&version.minor>=26;
+    // A newer runtime sees zero-filled coordinates in synthetic events
+    // built with older headers; an older runtime uses preceding motion.
+    EXPECT_EQ(raw.ui_events[0].x,new_runtime?0:10);EXPECT_EQ(raw.ui_events[0].y,new_runtime?0:11);
+    EXPECT_EQ(raw.ui_events[1].x,new_runtime?0:8);EXPECT_EQ(raw.ui_events[1].y,new_runtime?0:9);
+#endif
+#if SDL_VERSION_ATLEAST(2,0,18)
+    if(version.major==2&&(version.minor>0||version.patch>=18)){
+        ASSERT_EQ(wheel(0,SDL_MOUSEWHEEL_NORMAL,4,5,-0.5f),1);
+        raw=gfx::poll(w);ASSERT_EQ(raw.ui_events.size(),1u);
+        EXPECT_EQ(raw.ui_events[0].delta,24);
+    }
+#endif
+    ASSERT_EQ(wheel(std::numeric_limits<int>::min(),SDL_MOUSEWHEEL_NORMAL,2,3),1);
+    raw=gfx::poll(w);ASSERT_EQ(raw.ui_events.size(),1u);
+    EXPECT_EQ(raw.ui_events[0].delta,gfx::max_ui_scroll_delta);
+
+    using D=ui::Direction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    ui::scrollable(t,0,true);
+    for(int i=0;i<8;++i){
+        auto n=ui::add(t,0,{D::Leaf,0,16,0,0,0});
+        ui::widget(t,n,{ui::WidgetKind::Button,"Row",true,false});
+    }
+    ui::layout(t,32,24);
+    ASSERT_EQ(wheel(-1,SDL_MOUSEWHEEL_NORMAL,10,10),1);
+    SDL_Event press{};press.button.type=SDL_MOUSEBUTTONDOWN;press.button.button=SDL_BUTTON_LEFT;
+    press.button.x=10;press.button.y=10;
+    ASSERT_EQ(SDL_PushEvent(&press),1);
+    auto result=ui::poll_window(t,w);
+    EXPECT_EQ(ui::scroll_info(t,0).offset,48);
+    ASSERT_EQ(result.ui.activations.size(),1u);
+    EXPECT_EQ(result.ui.activations[0].id,4u);
+    EXPECT_EQ(result.ui.focus,4u);
+    ui::close(t);
 }

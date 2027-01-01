@@ -616,12 +616,29 @@ struct Tree {
             }
         }
     }
+    bool wheel_scroll(int x,int y,int delta){
+        // A point can be inside only one sibling path. Descendants have
+        // larger IDs, so reverse scroll-state order visits the innermost
+        // visible viewport first. Pass any unused pixels to its ancestors.
+        int remaining=delta;
+        for(auto it=scroll_states.rbegin();it!=scroll_states.rend()&&remaining;++it){
+            if(!contains(visible_bounds(it->id),x,y))continue;
+            const int next=std::clamp(it->offset+remaining,0,it->maximum);
+            remaining-=next-it->offset;it->offset=next;
+        }
+        if(remaining==delta)return false;
+        dirty=true;layout(width,height);return true;
+    }
     OrderedResult dispatch_events(int x,int y,std::span<const UiInputEvent> events,bool overflow,Handle clipboard_window=0){
         require_layout();
         if(events.size()>max_ui_events)throw std::runtime_error("Too many ordered UI events.");
         // Validate the complete batch before changing any state.
         for(const auto& e:events){
-            if(e.action<UiAction::Insert||e.action>(clipboard_window?UiAction::Paste:UiAction::PointerCancel)||e.text.size()>256||
+            const bool valid=e.action>=UiAction::Insert&&
+                (e.action<=UiAction::PointerCancel||e.action==UiAction::Wheel||
+                 (clipboard_window&&e.action>=UiAction::Copy&&e.action<=UiAction::Paste));
+            if(!valid||e.delta < -max_ui_scroll_delta||e.delta>max_ui_scroll_delta||
+               (e.action!=UiAction::Wheel&&e.delta!=0)||e.text.size()>256||
                (e.action==UiAction::Insert?!detail::single_line_utf8(e.text):!e.text.empty()))
                 throw std::runtime_error("Invalid ordered UI event.");
         }
@@ -638,6 +655,7 @@ struct Tree {
         hover=interactive(target)?target:no_node;
         invalidate_transition(old_hover,hover);
         if(focus!=no_node&&!interactive(focus)){invalidate(focus);focus=no_node;}
+        bool moved_viewport=false;
         for(const auto& e:events){
             const auto old_focus=focus;
             if(e.action<=UiAction::End||(e.action>=UiAction::VisualLeft&&e.action<=UiAction::SelectAll)){
@@ -663,6 +681,8 @@ struct Tree {
                 }
             }else if(e.action==UiAction::PointerMove||e.action==UiAction::PointerRelease){
                 if(auto changed=drag_to(e.x,e.action==UiAction::PointerRelease))result.changes.push_back(*changed);
+            }else if(e.action==UiAction::Wheel){
+                moved_viewport=wheel_scroll(e.x,e.y,e.delta)||moved_viewport;
             }else if(e.action>=UiAction::Copy&&e.action<=UiAction::Paste){
                 drag=no_node;clipboard_edit(clipboard_window,e.action);
             }else if(e.action==UiAction::PointerCancel){
@@ -673,6 +693,12 @@ struct Tree {
                 drag=no_node;observe(activate_control(focus));
             }
             invalidate_transition(old_focus,focus);
+        }
+        if(moved_viewport){
+            // Layout clears hover and pointer capture; restore hover using
+            // the final sampled pointer against the new geometry.
+            const auto old=hover,target_after=hit(x,y);
+            hover=interactive(target_after)?target_after:no_node;invalidate_transition(old,hover);
         }
         if(overflow)drag=no_node; // a lost release must not leave a stale gesture
         result.focus=focus;result.hover=hover;result.redraw=redraw;

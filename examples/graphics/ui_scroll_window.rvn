@@ -1,0 +1,34 @@
+// Wheel-driven retained list. Click a visible row to select it.
+let W=480;let H=300;
+let w=gfx_open("Raven / Scroll list",W,H);
+let t=gfx_ui_create(["column",0,0,0,16,8]);
+let title=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+let list=gfx_ui_add(t,0,["column",0,0,1,4,6]);
+let status=gfx_ui_add(t,0,["leaf",0,28,0,0,0]);
+gfx_ui_widget(t,title,["label","Scroll and click a row",true,false]);
+gfx_ui_widget(t,list,["panel","",true,false]);
+gfx_ui_widget(t,status,["label","No selection",true,false]);
+gfx_ui_scrollable(t,list,true);
+let i=0;
+while(i<100){
+    let row=gfx_ui_add(t,list,["leaf",0,32,0,0,0]);
+    gfx_ui_widget(t,row,["button","Item "+str(i+1),true,false]);
+    i+=1;
+}
+gfx_ui_layout(t,W,H);
+gfx_ui_damage(t,true);
+gfx_ui_input(w,true);
+gfx_ui_wheel_input(w,true);
+let running=true;let frames=0;
+while(running){
+    let e=gfx_ui_wait(t,w,100);
+    if(e.quit||gfx_key(w,"Escape")){running=false;continue;}
+    for a in e.activations{
+        gfx_ui_widget(t,status,["label","Selected item "+str(a[0]-3),true,false]);
+    }
+    if(gfx_ui_render(t,w,false)||e.exposed){gfx_present(w);}
+    frames+=1;
+    if(get_env("RAVEN_UI_SMOKE")=="1"&&frames>=3){running=false;}
+}
+println(gfx_ui_stats(t).nodes);
+gfx_ui_close(t);gfx_close(w);
