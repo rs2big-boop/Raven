@@ -17,7 +17,7 @@ jobs:
     - name: Install Dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y cmake g++ libgtest-dev libssl-dev
+        sudo apt-get install -y cmake g++ libgtest-dev libssl-dev libsdl2-2.0-0
 
     - name: Configure CMake
       run: cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -27,6 +27,15 @@ jobs:
 
     - name: Run Full Test Suite
       run: ctest --test-dir build --output-on-failure --no-tests=error
+
+    - name: Test SDL2 window lifecycle (dummy video driver)
+      env:
+        SDL_VIDEODRIVER: dummy
+        SDL_RENDER_DRIVER: software
+      run: |
+        output=$(./build/raven run examples/graphics/window_smoke.rvn)
+        test "$output" = "[255, 120, 0]"
+        ./build/graphics_tests --gtest_filter=GraphicsTest.OptionalSDL2DummyWindow
 
     - name: Test Native AOT Compiler (ravenc --native / raven build)
       run: |

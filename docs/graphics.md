@@ -9,6 +9,13 @@ animation, full rigid-body physics, GPU rendering, and editor tooling are future
 ## Run
 
 No third-party build dependency is required for the headless engine.
+Runtime release archives include this guide and `examples/graphics` with
+their OBJ assets. Extract the archive, then copy the examples into a writable
+project directory (preserving their paths). The installed Raven tools can
+run them independently of the original checkout. The headless archive
+smoke test runs 2D, projected 4D, textured OBJ and collision examples
+through the interpreter, serialized bytecode and standalone runtime,
+checking that each produces the same image within that platform.
 
 ```sh
 raven run examples/graphics/render_demo.rvn
@@ -90,8 +97,8 @@ raven --vm examples/graphics/cube3d_window.rvn
 
 The renderer is a CPU software rasterizer, not a GPU 3D pipeline. It currently
 supports solid and textured opaque triangles, flat directional lighting,
-and wireframes. Mesh formats, shaders, transparency and GPU acceleration
-remain future milestones.
+and wireframes. Additional mesh formats, shaders, transparency and GPU
+acceleration remain future milestones.
 
 ## 4D geometry and projection
 

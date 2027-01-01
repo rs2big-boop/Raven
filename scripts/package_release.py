@@ -74,6 +74,60 @@ def smoke(bin_dir, work, env, version):
     run([standalone], cwd=work, env=env, expected="Raven")
 
 
+def graphics_smoke(bin_dir, examples, work, env):
+    """Exercise the packaged game/runtime APIs without a display or SDL2."""
+    work.mkdir()
+    suffix = ".exe" if os.name == "nt" else ""
+    raven, ravenc, rvm = (bin_dir / (name + suffix) for name in ("raven", "ravenc", "rvm"))
+    # Test the optional dependency's absence even on a developer machine with SDL2.
+    env = dict(env, RAVEN_SDL2_LIBRARY=str(work / "nonexistent SDL2 library"))
+    source = work / "graphics module.rvn"
+    source.write_text('import "stdlib/graphics";\n'
+                      'println(gfx_available());\n'
+                      'let f=graphics_canvas(1,1);\n'
+                      'graphics_clear(f,[1,2,3]);\n'
+                      'println(gfx_get_pixel(f,0,0));\n'
+                      'graphics_close(f);\n', encoding="utf-8")
+    run([raven, "run", source], cwd=work, env=env, expected="false\n[1, 2, 3]")
+    # Copy the archive's own source and external OBJ assets into a clean project.
+    project = work / "graphics examples"
+    shutil.copytree(examples, project / "examples" / "graphics")
+    cases = (
+        ("render_demo", "raven-scene.ppm", 320, 180, "true"),
+        ("tesseract4d_faces", "raven-tesseract-faces.ppm", 900, 470, "48\ntrue"),
+        ("obj_textured", "raven-textured-obj.ppm", 800, 500, "12\ntrue"),
+        ("physics_bounce", "raven-physics-bounce.ppm", 720, 440, "2\n0.5\n[0, 0, 0, -1]\ntrue"),
+    )
+    for name, filename, width, height, expected in cases:
+        source = project / "examples" / "graphics" / (name + ".rvn")
+        bytecode = project / "example.rvc"
+        standalone = project / ("game executable" + suffix)
+        image = project / filename
+        reference = None
+        for mode in ("AST", "serialized VM", "standalone"):
+            image.unlink(missing_ok=True)
+            if mode == "AST":
+                command = [raven, "run", source]
+            elif mode == "serialized VM":
+                run([ravenc, source, "-o", bytecode], cwd=project, env=env)
+                command = [rvm, bytecode]
+            else:
+                run([raven, "build", source, "-o", standalone], cwd=project, env=env)
+                command = [standalone]
+            run(command, cwd=project, env=env, expected=expected)
+            data = image.read_bytes()
+            header = f"P6\n{width} {height}\n255\n".encode("ascii")
+            if not data.startswith(header) or len(data) != len(header) + width * height * 3:
+                raise RuntimeError(f"{name} {mode}: invalid image dimensions or data")
+            pixels = data[len(header):]
+            if pixels == pixels[:3] * (width * height):
+                raise RuntimeError(f"{name} {mode}: rendered only a flat color")
+            if reference is not None and data != reference:
+                raise RuntimeError(f"{name} {mode}: image differs from interpreter")
+            reference = data
+        print(f"Graphics example {name}: identical AST, serialized VM and standalone images.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, required=True)
@@ -116,6 +170,10 @@ def main():
         for tool in tools:
             shutil.copy2(bin_source / tool, bin_dir / tool)
         shutil.copytree(root / "stdlib", package / "stdlib")
+        shutil.copytree(root / "examples" / "graphics", package / "examples" / "graphics")
+        (package / "docs").mkdir()
+        for document in ("graphics.md", "physics.md"):
+            shutil.copy2(root / "docs" / document, package / "docs" / document)
         for name_to_copy in ("README.md", "LICENSE", "install.sh", "install.ps1", "install.bat"):
             shutil.copy2(root / name_to_copy, package / name_to_copy)
         licenses = package / "licenses"
@@ -156,6 +214,8 @@ def main():
                 if os_name == "darwin" and ("/opt/homebrew/" in libraries or "/usr/local/Cellar/" in libraries):
                     raise RuntimeError(f"Package depends on the build machine's Homebrew libraries: {libraries}")
         smoke(extracted_bin, work, env, version)
+        graphics_smoke(extracted_bin, extracted / name / "examples" / "graphics",
+                       temp / "archive graphics", env)
 
         install_prefix = temp / "installed Raven"
         installer_env = dict(env, RAVEN_INSTALL_PREFIX=str(install_prefix),
@@ -171,6 +231,8 @@ def main():
         else:
             run(["/bin/bash", extracted / name / "install.sh"], cwd=work, env=installer_env)
         smoke(install_prefix / "bin", work, env, version)
+        graphics_smoke(install_prefix / "bin", extracted / name / "examples" / "graphics",
+                       temp / "installed graphics", env)
         if args.include_editor:
             installed_editor = home / ".vscode" / "extensions" / "raven-lang"
             for relative in ("package.json", "language-configuration.json", "out/extension.js"):
