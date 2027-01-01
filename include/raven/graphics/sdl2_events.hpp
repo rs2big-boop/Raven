@@ -45,7 +45,7 @@ struct alignas(8) Sdl2Event {
 static_assert(sizeof(Sdl2Event)==56);
 inline constexpr std::uint32_t sdl_keydown=0x300, sdl_keyup=0x301, sdl_textinput=0x303, sdl_textediting_ext=0x305;
 inline constexpr std::uint32_t sdl_windowevent=0x200, sdl_motion=0x400, sdl_buttondown=0x401, sdl_buttonup=0x402;
-inline constexpr std::uint8_t sdl_focus_lost=13;
+inline constexpr std::uint8_t sdl_shown=1,sdl_exposed=3,sdl_maximized=8,sdl_restored=9,sdl_focus_lost=13,sdl_close=14;
 inline constexpr std::uint32_t sdl_primary_mask=1;
 inline constexpr int sdl_getevent=2;
 

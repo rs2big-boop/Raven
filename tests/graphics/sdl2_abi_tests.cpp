@@ -5,6 +5,9 @@
 #include <gtest/gtest.h>
 #include <cstddef>
 #include <sstream>
+#include <chrono>
+#include <thread>
+#include <atomic>
 #include "raven/interpreter.hpp"
 #include "raven/lexer.hpp"
 #include "raven/parser.hpp"
@@ -425,4 +428,75 @@ TEST(GraphicsSDL2ABI, NativeUiPollBuiltinsMatchInterpreterAndVM) {
     std::ostringstream vm_out;raven::VM vm(vm_out);ASSERT_EQ(vm.run(chunk),raven::InterpretResult::Ok);
     EXPECT_EQ(vm_out.str(),ast.str());
     ASSERT_EQ(SDL_SetClipboardText(""),0);
+}
+
+static_assert(SDL_WINDOWEVENT_SHOWN==sdlabi::sdl_shown && SDL_WINDOWEVENT_EXPOSED==sdlabi::sdl_exposed);
+static_assert(SDL_WINDOWEVENT_MAXIMIZED==sdlabi::sdl_maximized && SDL_WINDOWEVENT_RESTORED==sdlabi::sdl_restored);
+static_assert(SDL_WINDOWEVENT_CLOSE==sdlabi::sdl_close);
+TEST(GraphicsSDL2ABI, IdleUiWaitPreservesFirstEventAndDoesNotHoldRegistryLocks) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    using Clock=std::chrono::steady_clock;using namespace std::chrono_literals;
+    auto window=gfx::open_window("Raven bounded wait",100,36);
+    struct WindowGuard {gfx::Handle handle;~WindowGuard(){gfx::close(handle);}} guard{window};
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle handle;~TreeGuard(){ui::close(handle);}} tree_guard{t};
+    auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,id,{K::TextField,"",true,false});ui::layout(t,100,36);ui::dispatch(t,{},1,false);
+    gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::text_input(window,true);
+    EXPECT_THROW(ui::wait_window(t,window,-1),std::runtime_error);
+    EXPECT_THROW(ui::wait_window(t,window,1001),std::runtime_error);
+    // Dirty first frame must not wait for a full timeout.
+    auto start=Clock::now();auto result=ui::wait_window(t,window,1000);
+    EXPECT_TRUE(result.ui.redraw);EXPECT_LT(Clock::now()-start,700ms);
+    ui::render(t,window);gfx::present(window);
+    (void)ui::poll_window(t,window);
+    ui::render(t,window);
+    // Drain known startup events before measuring a clean dummy form.
+    start=Clock::now();result=ui::wait_window(t,window,25);
+    EXPECT_GE(Clock::now()-start,15ms);EXPECT_FALSE(result.ui.redraw);
+    EXPECT_FALSE(ui::render(t,window));
+    std::atomic<bool> worker_done=false;
+    std::thread producer([&]{
+        std::this_thread::sleep_for(20ms);
+        // A worker must be able to use both registries while video waits.
+        auto other=gfx::canvas(2,2);gfx::close(other);
+        auto temp=ui::create({D::Leaf,0,0,0,0,0});ui::close(temp);
+        SDL_Event text{};text.text.type=SDL_TEXTINPUT;std::memcpy(text.text.text,"X",2);
+        worker_done=SDL_PushEvent(&text)==1;
+    });
+    start=Clock::now();result=ui::wait_window(t,window,1000);
+    const auto elapsed=Clock::now()-start;
+    producer.join();
+    EXPECT_TRUE(worker_done);EXPECT_LT(elapsed,700ms);EXPECT_EQ(ui::value(t,id),"X");
+    EXPECT_TRUE(result.ui.redraw);ui::render(t,window);
+    result=ui::poll_window(t,window);EXPECT_EQ(ui::value(t,id),"X"); // first event processed exactly once
+    ui::render(t,window);
+    SDL_Event exposed{};exposed.window.type=SDL_WINDOWEVENT;exposed.window.event=SDL_WINDOWEVENT_EXPOSED;
+    ASSERT_EQ(SDL_PushEvent(&exposed),1);result=ui::wait_window(t,window,1000);
+    EXPECT_TRUE(result.exposed);EXPECT_FALSE(ui::render(t,window)); // present cached frame instead
+    gfx::present(window);
+    SDL_Event closed{};closed.window.type=SDL_WINDOWEVENT;closed.window.event=SDL_WINDOWEVENT_CLOSE;
+    ASSERT_EQ(SDL_PushEvent(&closed),1);result=ui::wait_window(t,window,1000);EXPECT_TRUE(result.quit);
+}
+
+TEST(GraphicsSDL2ABI, NativeUiWaitBuiltinsMatchInterpreterAndVM) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto window=gfx::open_window("Raven wait builtin",100,36);
+    struct WindowGuard {gfx::Handle handle;~WindowGuard(){gfx::close(handle);}} guard{window};
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle handle;~TreeGuard(){ui::close(handle);}} tree_guard{t};
+    auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});ui::widget(t,id,{K::TextField,"",true,false});
+    ui::layout(t,100,36);ui::dispatch(t,{},1,false);
+    gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::text_input(window,true);
+    const auto source="let result=gfx_ui_wait("+std::to_string(t)+","+std::to_string(window)+",10);"
+        "println(result.quit,result.exposed,gfx_ui_value("+std::to_string(t)+","+std::to_string(id)+"));";
+    raven::Lexer lexer(source);raven::Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    auto push=[](){SDL_Event text{};text.text.type=SDL_TEXTINPUT;std::memcpy(text.text.text,"R",2);
+        SDL_Event expose{};expose.window.type=SDL_WINDOWEVENT;expose.window.event=SDL_WINDOWEVENT_RESTORED;
+        return SDL_PushEvent(&text)==1&&SDL_PushEvent(&expose)==1;};
+    ASSERT_TRUE(push());std::ostringstream ast;raven::Interpreter interp(ast);interp.interpret(statements);
+    EXPECT_EQ(ast.str(),"false true R\n");
+    ui::widget(t,id,{K::TextField,"",true,false});ASSERT_TRUE(push());
+    raven::Chunk chunk;raven::Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream vm_out;raven::VM vm(vm_out);ASSERT_EQ(vm.run(chunk),raven::InterpretResult::Ok);EXPECT_EQ(vm_out.str(),ast.str());
 }

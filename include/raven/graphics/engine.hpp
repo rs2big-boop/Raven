@@ -29,6 +29,7 @@ struct UiInputEvent { UiAction action; int x=0,y=0; std::string text{}; };
 inline constexpr std::size_t max_ui_events=256;
 struct Input {
     bool quit = false;
+    bool exposed = false; // native UI window needs presentation
     int mouse_x = 0, mouse_y = 0;
     std::uint32_t mouse_buttons = 0;
     std::uint32_t mouse_pressed = 0, mouse_released = 0;
@@ -75,6 +76,7 @@ void present(Handle);
 Input poll(Handle);
 // Ordered-only native route; validates window dimensions before consuming input.
 Input poll_ui(Handle,int width,int height);
+void wait_ui_event(Handle,int width,int height,int timeout_ms);
 void text_input(Handle,bool enabled);
 void ordered_ui_input(Handle,bool enabled);
 void ordered_drag_input(Handle,bool enabled); // opt-in motion/release/cancel events

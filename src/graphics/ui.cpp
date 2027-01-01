@@ -634,13 +634,26 @@ WindowPollResult poll_window(TreeHandle h,Handle window){
     t.require_layout();
     auto input=graphics::poll_ui(window,t.width,t.height);
     WindowPollResult result;
-    result.quit=input.quit;result.overflow=input.ui_overflow;
+    result.quit=input.quit;result.overflow=input.ui_overflow;result.exposed=input.exposed;
     result.mouse_x=input.mouse_x;result.mouse_y=input.mouse_y;
     if(input.quit){
         t.drag=no_node;
         result.ui.focus=t.focus;result.ui.hover=t.hover;result.ui.redraw=t.redraw;
     }else result.ui=t.dispatch_events(input.mouse_x,input.mouse_y,input.ui_events,input.ui_overflow,window);
     return result;
+}
+WindowPollResult wait_window(TreeHandle h,Handle window,int timeout_ms){
+    if(timeout_ms<0||timeout_ms>1000)throw std::runtime_error("UI wait timeout requires 0..1000 milliseconds.");
+    int width,height;bool idle;
+    {
+        auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+        t.require_layout();width=t.width;height=t.height;
+        idle=!t.redraw&&t.last_canvas==window;
+    }
+    // Don't keep the tree registry locked while waiting, either. A first
+    // or dirty frame is processed immediately; only a clean form sleeps.
+    if(idle)graphics::wait_ui_event(window,width,height,timeout_ms);
+    return poll_window(h,window);
 }
 bool render(TreeHandle h,Handle canvas,bool force){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).render(canvas,force);

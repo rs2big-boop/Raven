@@ -397,3 +397,33 @@ The optional Release target `ui_native_poll_bench` uses SDL dummy-driver
 synthetic events and calls the actual Raven builtins (128 events × 1000
 polls per sample). It compares raw-map dispatch with direct poll,
 excluding event enqueue time, painting and presentation.
+
+### Idle event waiting
+
+Static desktop forms can use `gfx_ui_wait(tree,window,timeout_ms)`
+in place of `gfx_ui_poll` and a short timer sleep. The bounded timeout
+is 0–1000 milliseconds. A dirty or first frame skips waiting so that
+the interface paints immediately; otherwise SDL2 waits for an event or
+timeout on its video/main thread. The wait leaves the first event in
+the queue and releases both Raven registries while sleeping, allowing
+worker threads to use headless canvases and layout trees. The ordered
+poll consumes the queue once, including irrelevant events, so the same
+stale event does not repeatedly wake the form.
+
+The summary map from both native routes includes `exposed`. When a
+window is exposed, shown, maximized or restored, present the last
+cached frame even if `gfx_ui_render` returns false. For example:
+
+```raven
+let e=gfx_ui_wait(tree,window,250);
+if(!e.quit){
+    if(gfx_ui_render(tree,window,false)||e.exposed){gfx_present(window);}
+}
+```
+
+A window-manager close event sets `quit`. Animation/game loops should
+continue using nonblocking polling. Timers can choose a shorter wait
+based on their deadline; no fixed polling interval is required.
+The optional SDL wait symbol must be available for idle waiting. The
+SDL dummy-driver idle benchmark compares the old 1ms polling loop
+with bounded waiting; it does not measure physical display latency.

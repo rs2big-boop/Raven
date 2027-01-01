@@ -900,13 +900,19 @@ void Interpreter::register_builtins() {
             overflow!=input.end()&&overflow->second.as_bool());
         return Value(ordered_ui_value(result));
     });
-    def("gfx_ui_poll",2,[ui_handle,gfx_handle,ordered_ui_value,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
-        gfx_require_window_permission(interp,"gfx_ui_poll");
-        const auto result=graphics::ui::poll_window(ui_handle(a[0]),gfx_handle(a[1]));
+    const auto window_ui_value=[ordered_ui_value](const graphics::ui::WindowPollResult& result){
         auto m=ordered_ui_value(result.ui);
-        (*m)["quit"]=Value(result.quit);(*m)["ui_overflow"]=Value(result.overflow);
+        (*m)["quit"]=Value(result.quit);(*m)["exposed"]=Value(result.exposed);(*m)["ui_overflow"]=Value(result.overflow);
         (*m)["mouse_x"]=Value(static_cast<double>(result.mouse_x));
         (*m)["mouse_y"]=Value(static_cast<double>(result.mouse_y));return Value(m);
+    };
+    def("gfx_ui_poll",2,[ui_handle,gfx_handle,window_ui_value,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        gfx_require_window_permission(interp,"gfx_ui_poll");
+        return window_ui_value(graphics::ui::poll_window(ui_handle(a[0]),gfx_handle(a[1])));
+    });
+    def("gfx_ui_wait",3,[ui_handle,gfx_handle,gfx_int,window_ui_value,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        gfx_require_window_permission(interp,"gfx_ui_wait");
+        return window_ui_value(graphics::ui::wait_window(ui_handle(a[0]),gfx_handle(a[1]),gfx_int(a[2],"UI wait timeout",0,1000)));
     });
     def("gfx_ui_render",3,[ui_handle,gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::render(ui_handle(a[0]),gfx_handle(a[1]),ui_bool(a[2])));

@@ -75,6 +75,7 @@ public:
     int (*render_copy)(SDL_Renderer*, SDL_Texture*, const void*, const void*) = nullptr;
     void (*render_present)(SDL_Renderer*) = nullptr;
     void (*pump_events)() = nullptr;
+    int (*wait_event_timeout)(detail::Sdl2Event*,int) = nullptr;
     void (*start_text_input)() = nullptr;
     void (*stop_text_input)() = nullptr;
     void (*free_memory)(void*) = nullptr;
@@ -121,6 +122,7 @@ public:
         if (!ok) unload();
         else {
             // Optional symbols: old/headless SDL deployments keep working.
+            bind(wait_event_timeout,"SDL_WaitEventTimeout");
             bind(get_clipboard_text,"SDL_GetClipboardText");
             bind(set_clipboard_text,"SDL_SetClipboardText");
         }
@@ -607,6 +609,25 @@ std::optional<std::string> ui_clipboard_read(Handle id){
     if(!detail::single_line_utf8(value))return std::nullopt;
     return std::string(value);
 }
+void wait_ui_event(Handle id,int width,int height,int timeout_ms){
+    if(timeout_ms<0||timeout_ms>1000)throw std::runtime_error("UI wait timeout requires 0..1000 milliseconds.");
+    auto& e=engine();
+    decltype(e.sdl.wait_event_timeout) wait=nullptr;
+    {
+        std::lock_guard lock(e.mutex);auto& c=e.get(id);
+        if(!c.window||!c.ordered_ui||c.width!=width||c.height!=height)
+            throw std::runtime_error("Native UI wait requires a matching window with ordered input enabled.");
+        if(c.quit||!timeout_ms)return;
+        wait=e.sdl.wait_event_timeout;
+    }
+    // Windows are restricted to the main/video thread, so no other thread
+    // can destroy the window/SDL subsystem while this call waits. Don't
+    // hold the graphics registry lock: workers may use headless canvases.
+    if(!wait)throw std::runtime_error("SDL2 event waiting is unavailable.");
+    // A null event pointer leaves the first event queued for the same
+    // ordered, bounded poll below. Timeout and stale wakeups are harmless.
+    wait(nullptr,timeout_ms);
+}
 static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id); Input result;
     if(ui_only&&(!c.window||!c.ordered_ui||c.width!=width||c.height!=height))
@@ -726,7 +747,7 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
     if(c.ordered_ui){
         // One GETEVENT range preserves the physical order of focus changes,
         // committed text and editing keys, including same-timestamp events.
-        drain(c.drag_events?detail::sdl_windowevent:detail::sdl_keydown,detail::sdl_buttonup,[&](const auto& event){
+        drain((ui_only||c.drag_events)?detail::sdl_windowevent:detail::sdl_keydown,detail::sdl_buttonup,[&](const auto& event){
             if(event.type()==detail::sdl_buttondown||event.type()==detail::sdl_buttonup)buttons(event);
             else if(event.type()==detail::sdl_motion){
                 if(c.drag_events&&c.drag_pressed){
@@ -735,7 +756,13 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
                     else cancel_drag();
                 }
             }else if(event.type()==detail::sdl_windowevent){
-                if(event.window_event()==detail::sdl_focus_lost)cancel_drag();
+                const auto kind=event.window_event();
+                if(kind==detail::sdl_focus_lost)cancel_drag();
+                if(ui_only){
+                    if(kind==detail::sdl_close){c.quit=true;result.quit=true;cancel_drag();}
+                    if(kind==detail::sdl_shown||kind==detail::sdl_exposed||kind==detail::sdl_maximized||kind==detail::sdl_restored)
+                        result.exposed=true;
+                }
             }else keyboard_text(event);
         });
         if(result.ui_overflow)c.drag_pressed=false;

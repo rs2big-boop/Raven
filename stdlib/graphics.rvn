@@ -124,3 +124,5 @@ fn graphics_ui_drag_input(window,enabled) { return gfx_ui_drag_input(window,enab
 fn graphics_ui_poll(tree,window) { return gfx_ui_poll(tree,window); }
 
 fn graphics_ui_clipboard_input(window,enabled) { return gfx_ui_clipboard_input(window,enabled); }
+
+fn graphics_ui_wait(tree,window,timeout_ms) { return gfx_ui_wait(tree,window,timeout_ms); }
