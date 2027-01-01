@@ -30,7 +30,7 @@ struct Stats {
     std::size_t widgets,widget_capacity_bytes,paint_capacity_bytes,label_bytes;
     std::uint64_t paint_passes,paint_hits;
     std::uint64_t partial_paints,paint_pixels,last_paint_pixels;
-    std::size_t hit_index_capacity_bytes;
+    std::size_t hit_index_capacity_bytes,scroll_capacity_bytes;
 };
 
 // Retained layout tree. Node IDs are stable until the tree is closed; root is 0.
@@ -41,6 +41,14 @@ void close(TreeHandle);
 // Returns true when recomputed, false on an unchanged cached layout.
 bool layout(TreeHandle, int width, int height);
 Rect rect(TreeHandle, NodeId);
+Rect visible_rect(TreeHandle,NodeId);
+// Opt-in vertical scrolling for a column. Its minimum height describes
+// the viewport, not the full content. Configure before layout.
+void scrollable(TreeHandle,NodeId,bool enabled);
+struct ScrollInfo {int offset,maximum;};
+ScrollInfo scroll_info(TreeHandle,NodeId);
+// Re-layout the current viewport immediately; returns true on a change.
+bool set_scroll(TreeHandle,NodeId,int offset);
 NodeId hit(TreeHandle, int x, int y);
 Stats stats(TreeHandle);
 

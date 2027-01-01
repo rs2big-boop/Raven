@@ -768,12 +768,28 @@ void Interpreter::register_builtins() {
         (*m)["partial_paints"]=Value(static_cast<double>(s.partial_paints));
         (*m)["paint_pixels"]=Value(static_cast<double>(s.paint_pixels));
         (*m)["last_paint_pixels"]=Value(static_cast<double>(s.last_paint_pixels));
-        (*m)["hit_index_capacity_bytes"]=Value(static_cast<double>(s.hit_index_capacity_bytes));return Value(m);
+        (*m)["hit_index_capacity_bytes"]=Value(static_cast<double>(s.hit_index_capacity_bytes));
+        (*m)["scroll_capacity_bytes"]=Value(static_cast<double>(s.scroll_capacity_bytes));return Value(m);
     });
     const auto ui_bool=[](const Value& v) {
         if(!v.is_bool())throw std::runtime_error("UI flag expects a boolean.");
         return v.as_bool();
     };
+    def("gfx_ui_scrollable",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::ui::scrollable(ui_handle(a[0]),ui_node(a[1]),ui_bool(a[2]));return Value();
+    });
+    def("gfx_ui_scroll_info",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto s=graphics::ui::scroll_info(ui_handle(a[0]),ui_node(a[1]));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(s.offset),Value(s.maximum)}));
+    });
+    def("gfx_ui_set_scroll",3,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::set_scroll(ui_handle(a[0]),ui_node(a[1]),
+            gfx_int(a[2],"UI scroll offset",-graphics::max_ui_geometry,graphics::max_ui_geometry)));
+    });
+    def("gfx_ui_visible_rect",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto b=graphics::ui::visible_rect(ui_handle(a[0]),ui_node(a[1]));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(b.x),Value(b.y),Value(b.width),Value(b.height)}));
+    });
     def("gfx_ui_widget",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         using graphics::ui::WidgetKind;
         if(!a[2].is_array()||a[2].as_array()->size()!=4)

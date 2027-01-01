@@ -2006,3 +2006,170 @@ TEST(GraphicsTest, RetainedUIHitCacheInvalidatesOnGeometryChanges) {
     EXPECT_EQ(ui::hit(tree,5,5),ui::no_node);
     ui::close(tree);
 }
+
+TEST(GraphicsTest, RetainedUIScrollPreservesGeometryAndClipsPaint) {
+    namespace ui=gfx::ui;
+    using D=ui::Direction;
+    using K=ui::WidgetKind;
+    const auto make_tree=[](bool scrolling){
+        auto tree=ui::create({D::Column,0,0,0,0,0});
+        if(scrolling)ui::scrollable(tree,0,true);
+        ui::widget(tree,0,{K::Panel,"",true,false});
+        auto button=ui::add(tree,0,{D::Leaf,0,40,0,0,0});
+        auto slider=ui::add(tree,0,{D::Leaf,0,40,0,0,0});
+        auto field=ui::add(tree,0,{D::Leaf,0,40,0,0,0});
+        ui::widget(tree,button,{K::Button,"Button",true,false});
+        ui::widget(tree,slider,{K::Slider,"Volume",true,false});
+        ui::widget(tree,field,{K::TextField,"Text field",true,false});
+        ui::set_number(tree,slider,710);
+        return tree;
+    };
+    auto full=make_tree(false),scroll=make_tree(true);
+    auto large=gfx::canvas(80,120),small=gfx::canvas(80,60);
+    ui::layout(full,80,120);
+    ui::layout(scroll,80,60);
+    EXPECT_EQ(ui::scroll_info(scroll,0).maximum,60);
+    EXPECT_EQ(ui::stats(full).scroll_capacity_bytes,0u);
+    EXPECT_GT(ui::stats(scroll).scroll_capacity_bytes,0u);
+    ASSERT_TRUE(ui::set_scroll(scroll,0,33));
+    EXPECT_EQ(ui::rect(scroll,1),(ui::Rect{0,-33,80,40}));
+    EXPECT_EQ(ui::visible_rect(scroll,1),(ui::Rect{0,0,80,7}));
+    EXPECT_EQ(ui::hit(scroll,10,6),1u);
+    EXPECT_EQ(ui::hit(scroll,10,7),2u);
+    EXPECT_EQ(ui::hit(scroll,10,47),3u);
+    ui::damage_repaint(full,true);
+    ui::damage_repaint(scroll,true);
+    ASSERT_TRUE(ui::render(full,large));
+    ASSERT_TRUE(ui::render(scroll,small));
+    EXPECT_EQ(ui::stats(full).scroll_capacity_bytes,0u);
+    for(int round=0;round<2;++round){
+        for(int y=0;y<60;++y)for(int x=0;x<80;++x)
+            ASSERT_EQ(gfx::get_pixel(small,x,y),gfx::get_pixel(large,x,y+33))<<x<<","<<y;
+        if(!round){
+            ui::set_number(full,2,320);
+            ui::set_number(scroll,2,320);
+            ASSERT_TRUE(ui::render(full,large));
+            ASSERT_TRUE(ui::render(scroll,small));
+        }
+    }
+    EXPECT_FALSE(ui::set_scroll(scroll,0,33));
+    EXPECT_TRUE(ui::set_scroll(scroll,0,std::numeric_limits<int>::max()));
+    EXPECT_EQ(ui::scroll_info(scroll,0).offset,60);
+    EXPECT_FALSE(ui::set_scroll(scroll,0,std::numeric_limits<int>::max()));
+    EXPECT_EQ(ui::visible_rect(scroll,1),ui::Rect{});
+    EXPECT_EQ(ui::hit(scroll,10,0),2u);
+    ASSERT_TRUE(ui::render(scroll,small));
+    ui::widget(scroll,1,{K::Button,"Offscreen edit",true,false});
+    EXPECT_FALSE(ui::render(scroll,small));
+    EXPECT_EQ(ui::dispatch(scroll,{10,0,10,0,true},0,false).focus,2u);
+    EXPECT_TRUE(ui::layout(scroll,80,120));
+    EXPECT_EQ(ui::scroll_info(scroll,0).offset,0);
+    EXPECT_EQ(ui::scroll_info(scroll,0).maximum,0);
+    ui::scrollable(scroll,0,false);
+    EXPECT_THROW(ui::scroll_info(scroll,0),std::runtime_error);
+    EXPECT_TRUE(ui::layout(scroll,80,60));
+    EXPECT_EQ(ui::stats(scroll).scroll_capacity_bytes,0u);
+    EXPECT_THROW(ui::scroll_info(scroll,0),std::runtime_error);
+    ui::close(full);ui::close(scroll);gfx::close(large);gfx::close(small);
+}
+
+TEST(GraphicsTest, RetainedUINestedScrollAndIndexedHitRespectPadding) {
+    namespace ui=gfx::ui;
+    using D=ui::Direction;
+    auto tree=ui::create({D::Row,0,0,0,0,0});
+    auto outer=ui::add(tree,0,{D::Column,40,0,0,2,3});
+    ui::scrollable(tree,outer,true);
+    auto inner=ui::add(tree,outer,{D::Column,0,25,0,1,1});
+    ui::scrollable(tree,inner,true);
+    for(int i=0;i<48;++i)ui::add(tree,inner,{D::Leaf,0,7,0,0,0});
+    for(int i=0;i<8;++i)ui::add(tree,outer,{D::Leaf,0,13,0,0,0});
+    auto side=ui::add(tree,0,{D::Leaf,0,0,1,0,0});
+    ui::layout(tree,100,50);
+    EXPECT_GT(ui::scroll_info(tree,inner).maximum,0);
+    EXPECT_GT(ui::scroll_info(tree,outer).maximum,0);
+    EXPECT_THROW(ui::scrollable(tree,side,true),std::runtime_error);
+    EXPECT_THROW(ui::set(tree,outer,{D::Row,40,0,0,2,3}),std::runtime_error);
+    for(int round=0;round<7;++round){
+        ui::set_scroll(tree,outer,round*7);
+        ui::set_scroll(tree,inner,round*11);
+        std::vector<ui::Rect> visible;
+        for(ui::NodeId id=0;id<=side;++id)visible.push_back(ui::visible_rect(tree,id));
+        for(int y=0;y<50;++y)for(int x=0;x<100;++x){
+            auto expected=ui::no_node;
+            for(std::size_t i=visible.size();i-->0;){
+                const auto b=visible[i];
+                if(x>=b.x&&y>=b.y&&x<b.x+b.width&&y<b.y+b.height){expected=static_cast<ui::NodeId>(i);break;}
+            }
+            EXPECT_EQ(ui::hit(tree,x,y),expected);
+        }
+        EXPECT_EQ(ui::hit(tree,80,25),side);
+        // No content is hittable through the outer column's top padding.
+        EXPECT_EQ(ui::hit(tree,5,1),outer);
+    }
+    ui::close(tree);
+}
+
+TEST(GraphicsTest, ExplicitUiPaintScissorsValidateBeforeMutation) {
+    auto c=gfx::canvas(20,20);
+    constexpr gfx::Color black{0,0,0},red{255,0,0},white{255,255,255};
+    gfx::clear(c,black);
+    const gfx::UiPaint p{0,-5,20,20,red,white,white,"",true,false,false,false};
+    const gfx::UiDamage good{4,4,6,6},bad{10,10,11,11};
+    auto rev=gfx::validate_ui_canvas(c,20,20);
+    EXPECT_THROW(gfx::paint_ui(c,20,20,black,1,std::span(&p,1)),std::runtime_error);
+    EXPECT_THROW(gfx::paint_ui(c,20,20,black,1,std::span(&p,1),std::nullopt,std::nullopt,std::span(&bad,1)),std::runtime_error);
+    EXPECT_EQ(gfx::validate_ui_canvas(c,20,20),rev);
+    ASSERT_TRUE(gfx::paint_ui(c,20,20,black,1,std::span(&p,1),std::nullopt,std::nullopt,std::span(&good,1)).has_value());
+    for(int y=0;y<20;++y)for(int x=0;x<20;++x)
+        EXPECT_EQ(gfx::get_pixel(c,x,y),(x>=4&&x<10&&y>=4&&y<10)?red:black);
+    gfx::close(c);
+}
+
+TEST(GraphicsTest, RetainedUIScrollBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        gfx_ui_scrollable(t,0,true);
+        let a=gfx_ui_add(t,0,["leaf",0,30,0,0,0]);
+        let b=gfx_ui_add(t,0,["leaf",0,30,0,0,0]);
+        gfx_ui_layout(t,60,30);
+        println(gfx_ui_scroll_info(t,0));
+        println(gfx_ui_set_scroll(t,0,19));
+        println(gfx_ui_rect(t,a));
+        println(gfx_ui_visible_rect(t,a));
+        println(gfx_ui_hit(t,10,11));
+        gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[0, 30]\ntrue\n[0, -19, 60, 30]\n[0, 0, 60, 11]\n2\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}
+
+TEST(GraphicsTest, RetainedUIScrollPaintCapacityTracksVisibleRows) {
+    namespace ui=gfx::ui;
+    using D=ui::Direction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    ui::scrollable(t,0,true);
+    for(int i=0;i<1000;++i){
+        auto id=ui::add(t,0,{D::Leaf,0,20,0,0,0});
+        ui::widget(t,id,{ui::WidgetKind::Button,"Row",true,false});
+    }
+    auto canvas=gfx::canvas(100,80);
+    ui::layout(t,100,80);
+    ui::damage_repaint(t,true);
+    ASSERT_TRUE(ui::render(t,canvas));
+    auto before=ui::stats(t);
+    EXPECT_LT(before.paint_capacity_bytes,16*sizeof(gfx::UiPaint));
+    ASSERT_TRUE(ui::set_scroll(t,0,10017));
+    ASSERT_TRUE(ui::render(t,canvas));
+    auto after=ui::stats(t);
+    EXPECT_LT(after.paint_capacity_bytes,16*sizeof(gfx::UiPaint));
+    EXPECT_EQ(ui::hit(t,50,0),501u);
+    EXPECT_EQ(ui::hit(t,50,3),502u);
+    ui::widget(t,1,{ui::WidgetKind::Button,"Hidden update",true,false});
+    EXPECT_FALSE(ui::render(t,canvas));
+    ui::close(t);gfx::close(canvas);
+}

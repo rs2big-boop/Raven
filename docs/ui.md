@@ -517,3 +517,31 @@ and preserve the old widget-spec shape and action IDs. Tracks, labels
 and slider thumbs are clipped to their widget and the damage region.
 See `examples/graphics/ui_range_preview.rvn` and
 `ui_range_window.rvn`.
+
+## Scrollable columns (programmatic)
+
+Opt in before layout with `gfx_ui_scrollable(tree,column,true)`. A scrollable
+column's minimum height describes its viewport, not all its children. Its
+children keep their minimum heights and requested gaps when they overflow.
+Nested scroll columns are supported; each clips descendants to its padded
+content area, including paint, damage repaint and pointer hit tests.
+
+- `gfx_ui_scroll_info(tree,column)` returns `[offset,max_offset]` after layout.
+- `gfx_ui_set_scroll(tree,column,offset)` clamps the pixel offset, immediately
+  recomputes the current layout if changed, clears pointer capture, and returns
+  true on a change. It does not consume wheel events yet; applications can
+  drive it with a button, scrollbar-like slider, or custom input.
+- `gfx_ui_visible_rect(tree,node)` returns the clipped canvas rectangle,
+  `[0,0,0,0]` for a fully clipped node. `gfx_ui_rect` continues to return raw
+  layout coordinates, which may now be outside the canvas.
+- Off-screen controls cannot receive pointer or keyboard focus. Scrolling
+  invalidates the full viewport; other widget edits retain damage repaint.
+- Turn off scrolling before changing a column to another direction.
+
+Only trees with a scrollable column allocate clip and scissor arrays.
+`scroll_capacity_bytes` reports their reserved storage plus scroll state
+records, excluding vector objects. Ordinary node and paint record sizes
+are unchanged.
+
+Try `raven --vm examples/graphics/ui_scroll_preview.rvn` for a clipped
+scrolling list preview.

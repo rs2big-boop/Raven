@@ -46,11 +46,22 @@ struct Widget {
 };
 constexpr std::uint32_t hit_index_threshold=16;
 struct HitGroup {NodeId parent,offset;};
+struct ScrollState {NodeId id;int offset=0,maximum=0;};
 bool contains(Rect b,int x,int y){
     return x>=b.x&&y>=b.y&&x<b.x+b.width&&y<b.y+b.height;
 }
+Rect intersection(Rect a,Rect b){
+    const int x=std::max(a.x,b.x),y=std::max(a.y,b.y);
+    const int end_x=std::min(a.x+a.width,b.x+b.width),end_y=std::min(a.y+a.height,b.y+b.height);
+    if(end_x<=x||end_y<=y)return {};
+    return {x,y,end_x-x,end_y-y};
+}
 struct Tree {
     std::vector<Node> nodes;
+    // No per-node clip or per-paint scissor allocation for ordinary trees.
+    std::vector<ScrollState> scroll_states;
+    std::vector<Rect> visible;
+    std::vector<UiDamage> paint_clips;
     // Only wide sibling lists need random access. Narrow and leaf nodes
     // retain their existing intrusive links and fixed-size Node record.
     std::vector<HitGroup> hit_groups;
@@ -75,13 +86,44 @@ struct Tree {
     std::uint64_t passes=0,hits=0,paint_passes=0,paint_hits=0;
 
     explicit Tree(Spec root){validate(root);nodes.push_back(Node{root});}
+    Rect visible_bounds(NodeId id) const {return visible.empty()?nodes[id].bounds:visible[id];}
+    auto scroll_at(NodeId id){
+        return std::lower_bound(scroll_states.begin(),scroll_states.end(),id,[](const ScrollState& s,NodeId key){return s.id<key;});
+    }
+    ScrollState* scroll_state(NodeId id){
+        if(scroll_states.empty())return nullptr;
+        auto it=scroll_at(id);
+        return it==scroll_states.end()||it->id!=id?nullptr:&*it;
+    }
+    void configure_scroll(NodeId id,bool enabled){
+        auto& n=get(id);
+        auto it=scroll_at(id);
+        const bool existing=it!=scroll_states.end()&&it->id==id;
+        if(existing==enabled)return;
+        if(enabled){
+            if(n.spec.direction!=Direction::Column)throw std::runtime_error("Only UI columns can scroll.");
+            scroll_states.insert(it,{id,0,0});
+        }else{
+            scroll_states.erase(it);
+            if(scroll_states.empty()){
+                std::vector<Rect>().swap(visible);
+                std::vector<UiDamage>().swap(paint_clips);
+                std::vector<ScrollState>().swap(scroll_states);
+            }
+        }
+        dirty=true;invalidate_all();
+    }
     void invalidate_all(){redraw=true;full_damage=true;damage={};}
     void invalidate(NodeId id){
         if(id==no_node)return;
+        if(!dirty&&!visible.empty()&&id<nodes.size()){
+            const auto clipped=visible_bounds(id);
+            if(!clipped.width||!clipped.height)return;
+        }
         redraw=true;
         if(!damage_enabled||full_damage)return;
         if(dirty||id>=nodes.size()){invalidate_all();return;}
-        const auto b=nodes[id].bounds;
+        const auto b=visible_bounds(id);
         if(!b.width||!b.height)return;
         if(!damage.width||!damage.height){damage=b;return;}
         const int x=std::min(b.x,damage.x),y=std::min(b.y,damage.y);
@@ -114,6 +156,7 @@ struct Tree {
     void set(NodeId id,Spec s){
         validate(s);
         auto& node=get(id);
+        if(s.direction!=Direction::Column&&scroll_state(id))throw std::runtime_error("Disable scrolling before changing a column direction.");
         const auto existing=widget_at(id);
         if(s.direction!=Direction::Leaf&&existing!=widgets.end()&&existing->id==id&&existing->spec.kind!=WidgetKind::Panel)
             throw std::runtime_error("Only panels can be container widgets.");
@@ -128,9 +171,14 @@ struct Tree {
         if(w<0||h<0||w>max_dimension||h>max_dimension)
             throw std::runtime_error("UI viewport dimensions require 0..4096.");
         if(!dirty&&w==width&&h==height){++hits;return false;}
+        // Choose once per layout, not once per node or child. The ordinary
+        // tree keeps its original tight loops and needs no clip lookups.
+        return scroll_states.empty()?layout_impl<false>(w,h):layout_impl<true>(w,h);
+    }
+    template<bool WithScroll> bool layout_impl(int w,int h){
         drag=no_node; // geometry changes invalidate the old pointer capture
         // Bottom-up measurement. Parent IDs always precede their children.
-        std::size_t group_count=0,index_count=0;
+        std::size_t group_count=0,index_count=0,scroll_index=scroll_states.size();
         for(std::size_t i=nodes.size();i-->0;){
             auto& n=nodes[i];const bool row=n.spec.direction==Direction::Row;
             if(n.children>=hit_index_threshold){++group_count;index_count+=n.children;}
@@ -146,6 +194,11 @@ struct Tree {
             }
             n.measured_width=std::max(n.spec.min_width,row?along:across);
             n.measured_height=std::max(n.spec.min_height,row?across:along);
+            if constexpr(WithScroll){
+                if(scroll_index&&scroll_states[scroll_index-1].id==i){
+                    --scroll_index;n.measured_height=n.spec.min_height;
+                }
+            }
         }
         // Reserve before changing any rectangles, so allocation failure
         // leaves the previous completed layout and hit index usable.
@@ -153,12 +206,21 @@ struct Tree {
             hit_groups.reserve(std::min(max_nodes/hit_index_threshold,std::max(group_count,hit_groups.capacity()*2)));
         if(index_count>hit_order.capacity())
             hit_order.reserve(std::min(max_nodes,std::max(index_count,hit_order.capacity()*2)));
+        if constexpr(WithScroll)visible.resize(nodes.size());
         hit_groups.clear();hit_order.clear();hit_cached=false;
         nodes[0].bounds={0,0,w,h};
-        // Top-down layout. Child rectangles never exceed parent content;
-        // undersized layouts shrink minimums proportionally and exactly.
+        if constexpr(WithScroll)visible[0]=nodes[0].bounds;
+        // Top-down layout. Ordinary children shrink within their parent;
+        // scroll columns preserve content heights and clip descendants.
+        scroll_index=0;
         for(auto& n:nodes){
-            if(!n.children)continue;
+            const auto id=static_cast<NodeId>(&n-nodes.data());
+            ScrollState* scrolling=nullptr;
+            if constexpr(WithScroll){
+                if(scroll_index<scroll_states.size()&&scroll_states[scroll_index].id==id)
+                    scrolling=&scroll_states[scroll_index++];
+            }
+            if(!n.children){if(scrolling)scrolling->offset=scrolling->maximum=0;continue;}
             const bool row=n.spec.direction==Direction::Row;
             const bool indexed=n.children>=hit_index_threshold;
             if(indexed)hit_groups.push_back({static_cast<NodeId>(&n-nodes.data()),static_cast<NodeId>(hit_order.size())});
@@ -166,17 +228,26 @@ struct Tree {
             const int px=std::min(n.spec.padding,b.width/2),py=std::min(n.spec.padding,b.height/2);
             const int cw=b.width-2*px,ch=b.height-2*py;
             const int main=row?cw:ch,cross=row?ch:cw;
-            const int gap=n.children>1?std::min(n.spec.gap,main/static_cast<int>(n.children-1)):0;
-            const int avail=main-gap*static_cast<int>(n.children-1);
+            const int gap=n.children>1?(scrolling?n.spec.gap:std::min(n.spec.gap,main/static_cast<int>(n.children-1))):0;
+            const int gaps=gap*static_cast<int>(n.children-1);
             std::int64_t wanted=0,weights=0;
             for(auto child=n.first;child!=no_node;child=nodes[child].next){
                 const auto& c=nodes[child];
                 wanted+=row?c.measured_width:c.measured_height;weights+=c.spec.weight;
             }
+            const int content=scrolling?static_cast<int>(std::max<std::int64_t>(main,wanted+gaps)):main;
+            const int avail=content-gaps;
+            if(scrolling){
+                scrolling->maximum=content-main;
+                scrolling->offset=std::clamp(scrolling->offset,0,scrolling->maximum);
+            }
+            Rect clipping{};
+            if constexpr(WithScroll)
+                clipping=scrolling?intersection(visible[id],{b.x+px,b.y+py,cw,ch}):visible[id];
             const bool shrink=wanted>avail;
             const int extra=shrink?0:avail-static_cast<int>(wanted);
             std::int64_t prefix=0,distributed=0;
-            int cursor=row?b.x+px:b.y+py;
+            int cursor=row?b.x+px:b.y+py-(scrolling?scrolling->offset:0);
             for(auto child=n.first;child!=no_node;child=nodes[child].next){
                 auto& c=nodes[child];
                 const int intrinsic=row?c.measured_width:c.measured_height;
@@ -192,20 +263,32 @@ struct Tree {
                 }
                 c.bounds=row?Rect{cursor,b.y+py,extent,cross}:Rect{b.x+px,cursor,cross,extent};
                 if(indexed)hit_order.push_back(child);
+                if constexpr(WithScroll)visible[child]=intersection(clipping,c.bounds);
                 cursor+=extent+gap;
             }
         }
-        width=w;height=h;dirty=false;invalidate_all();++passes;return true;
+        width=w;height=h;dirty=false;
+        if constexpr(WithScroll){
+            // An old hover or off-screen keyboard target must not survive
+            // a viewport movement. The next pointer poll restores hover.
+            hover=no_node;
+            if(focus!=no_node&&!interactive(focus))focus=no_node;
+        }
+        invalidate_all();++passes;return true;
     }
-    NodeId query_hit(int x,int y) const {
+    template<bool WithScroll> NodeId query_hit(int x,int y) const {
         if(!contains(nodes[0].bounds,x,y))return no_node;
+        const auto bounds=[&](NodeId id){
+            if constexpr(WithScroll)return visible[id];
+            else return nodes[id].bounds;
+        };
         // The old reverse scan remains ideal for small/narrow trees, and
         // recently added visible leaves can be returned directly.
         const std::size_t lower=hit_groups.empty()?0:nodes.size()-std::min<std::size_t>(nodes.size(),8);
         for(std::size_t i=nodes.size();i-->lower;)
-            if(contains(nodes[i].bounds,x,y))return static_cast<NodeId>(i);
-        // Children are disjoint along the main axis and contained in their
-        // parent. Descending the unique containing child gives the same
+            if(contains(bounds(static_cast<NodeId>(i)),x,y))return static_cast<NodeId>(i);
+        // Children are disjoint along the main axis; visible bounds are
+        // clipped to their parents. Descending the unique containing child gives the same
         // deepest hit as the old reverse-ID scan, regardless of append order.
         NodeId current=0;
         while(nodes[current].children){
@@ -223,11 +306,11 @@ struct Tree {
                     const auto b=nodes[id].bounds;
                     return value<(row?b.x+b.width:b.y+b.height);
                 });
-                if(it!=last&&contains(nodes[*it].bounds,x,y))child=*it;
+                if(it!=last&&contains(bounds(*it),x,y))child=*it;
             }else{
                 for(auto id=parent.first;id!=no_node;id=nodes[id].next){
                     const auto b=nodes[id].bounds;
-                    if(contains(b,x,y)){child=id;break;}
+                    if(contains(bounds(id),x,y)){child=id;break;}
                     if(coordinate<(row?b.x:b.y))break;
                 }
             }
@@ -239,11 +322,11 @@ struct Tree {
     NodeId hit(int x,int y) const {
         require_layout();
         if(hit_cached&&hit_x==x&&hit_y==y)return hit_result;
-        hit_result=query_hit(x,y);hit_x=x;hit_y=y;hit_cached=true;
+        hit_result=visible.empty()?query_hit<false>(x,y):query_hit<true>(x,y);hit_x=x;hit_y=y;hit_cached=true;
         return hit_result;
     }
     bool interactive(const Widget& w) const {
-        const auto b=nodes[w.id].bounds;
+        const auto b=visible_bounds(w.id);
         return w.spec.enabled&&b.width>0&&b.height>0&&
             (w.spec.kind==WidgetKind::Button||w.spec.kind==WidgetKind::CheckBox||w.spec.kind==WidgetKind::TextField||w.spec.kind==WidgetKind::Slider);
     }
@@ -605,11 +688,15 @@ struct Tree {
         const auto area=[](Rect b){return static_cast<std::uint64_t>(b.width)*b.height;};
         const bool partial=damage_enabled&&!force&&!full_damage&&surface_matches&&area(damage)>0&&
             area(damage)<=area({0,0,width,height})/2;
-        paint.clear();if(!partial)paint.reserve(widgets.size());
+        paint.clear();paint_clips.clear();
+        // A large scrolling list may have only a few visible widgets.
+        // Keep paint storage proportional to what is actually emitted.
+        if(!partial&&visible.empty())paint.reserve(widgets.size());
         for(const auto& w:widgets){
-            const auto b=nodes[w.id].bounds;
-            if(partial&&(b.x>=damage.x+damage.width||b.y>=damage.y+damage.height||
-                         b.x+b.width<=damage.x||b.y+b.height<=damage.y))continue;
+            const auto b=nodes[w.id].bounds,clip=visible_bounds(w.id);
+            if(!visible.empty()&&(!clip.width||!clip.height))continue;
+            if(partial&&(clip.x>=damage.x+damage.width||clip.y>=damage.y+damage.height||
+                         clip.x+clip.width<=damage.x||clip.y+clip.height<=damage.y))continue;
             const auto& s=w.spec;
             const bool field=s.kind==WidgetKind::TextField;
             const auto range_kind=s.kind==WidgetKind::Slider?UiRangeKind::Slider:
@@ -652,12 +739,13 @@ struct Tree {
                 s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret,selected,scroll,
                 static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
                 static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled});
+            if(!scroll_states.empty())paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
         }
         // UI registry -> graphics registry is the only lock order. The
         // renderer never calls back into the UI registry. No text copies.
         const auto painted=graphics::paint_ui(canvas,width,height,colors.background,colors.scale,paint,
             partial?std::optional<UiDamage>{{damage.x,damage.y,damage.width,damage.height}}:std::nullopt,
-            partial?std::optional<std::uint64_t>{last_revision}:std::nullopt);
+            partial?std::optional<std::uint64_t>{last_revision}:std::nullopt,paint_clips);
         // Another headless canvas writer may race the preflight. Retry
         // full, never leave an incomplete partial frame.
         if(!painted)return render(canvas,true);
@@ -707,6 +795,27 @@ Rect rect(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     t.require_layout();return t.get(id).bounds;
 }
+Rect visible_rect(TreeHandle h,NodeId id){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    t.require_layout();t.get(id);return t.visible_bounds(id);
+}
+void scrollable(TreeHandle h,NodeId id,bool enabled){
+    auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure_scroll(id,enabled);
+}
+ScrollInfo scroll_info(TreeHandle h,NodeId id){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    t.require_layout();t.get(id);auto* s=t.scroll_state(id);
+    if(!s)throw std::runtime_error("UI node is not scrollable.");
+    return {s->offset,s->maximum};
+}
+bool set_scroll(TreeHandle h,NodeId id,int offset){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    t.require_layout();t.get(id);auto* s=t.scroll_state(id);
+    if(!s)throw std::runtime_error("UI node is not scrollable.");
+    offset=std::clamp(offset,0,s->maximum);
+    if(offset==s->offset)return false;
+    s->offset=offset;t.dirty=true;t.layout(t.width,t.height);return true;
+}
 NodeId hit(TreeHandle h,int x,int y){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);t.require_layout();
     return t.hit(x,y);
@@ -718,7 +827,8 @@ Stats stats(TreeHandle h){
     return {t.nodes.size(),t.nodes.capacity()*sizeof(Node),t.passes,t.hits,
         t.widgets.size(),t.widgets.capacity()*sizeof(Widget),t.paint.capacity()*sizeof(UiPaint),
         label_bytes,t.paint_passes,t.paint_hits,t.partial_paints,t.paint_pixels,t.last_paint_pixels,
-        t.hit_groups.capacity()*sizeof(HitGroup)+t.hit_order.capacity()*sizeof(NodeId)};
+        t.hit_groups.capacity()*sizeof(HitGroup)+t.hit_order.capacity()*sizeof(NodeId),
+        t.scroll_states.capacity()*sizeof(ScrollState)+t.visible.capacity()*sizeof(Rect)+t.paint_clips.capacity()*sizeof(UiDamage)};
 }
 void widget(TreeHandle h,NodeId id,WidgetSpec s){
     auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure(id,std::move(s));

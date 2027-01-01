@@ -118,10 +118,13 @@ struct UiPaint {
 };
 std::uint64_t validate_ui_canvas(Handle,int width,int height);
 struct UiDamage {int x,y,width,height;};
+// Upper bound for raw off-screen geometry in explicitly clipped paint batches.
+inline constexpr int max_ui_geometry=1<<28;
 // Returns the new canvas revision, or nullopt if an expected revision changed
 // before a partial repaint (no pixels are modified).
 std::optional<std::uint64_t> paint_ui(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>,
-              std::optional<UiDamage> damage=std::nullopt,std::optional<std::uint64_t> expected=std::nullopt);
+              std::optional<UiDamage> damage=std::nullopt,std::optional<std::uint64_t> expected=std::nullopt,
+              std::span<const UiDamage> clips={});
 
 
 bool save_ppm(Handle, const std::string& path);

@@ -941,7 +941,7 @@ std::uint64_t validate_ui_canvas(Handle id,int width,int height){
     if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
     return c.revision;
 }
-std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage,std::optional<std::uint64_t> expected){
+std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage,std::optional<std::uint64_t> expected,std::span<const UiDamage> clips){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
     if(scale<1||scale>4)throw std::runtime_error("UI text scale must be 1..4.");
@@ -951,11 +951,25 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
        region.width<0||region.height<0||region.width>width-region.x||region.height>height-region.y)
         throw std::runtime_error("Invalid UI damage rectangle.");
     const int rx=region.x+region.width,ry=region.y+region.height;
+    // Explicit per-command scissors allow raw geometry outside the canvas,
+    // preserving text centering, borders and range tracks while scrolling.
+    // Legacy batches retain their strict on-canvas geometry contract.
+    if(!clips.empty()&&clips.size()!=widgets.size())
+        throw std::runtime_error("UI paint clip count must match commands.");
+    for(const auto& clip:clips){
+        if(clip.x<0||clip.y<0||clip.x>width||clip.y>height||
+           clip.width<0||clip.height<0||clip.width>width-clip.x||clip.height>height-clip.y)
+            throw std::runtime_error("Invalid UI paint clip.");
+    }
     // Validate all input before modifying the destination.
     font::Handle last_font=0;
     for(const auto& p:widgets){
-        if(p.x<0||p.y<0||p.width<0||p.height<0||p.x>width||p.y>height||
-           p.width>width-p.x||p.height>height-p.y||p.text.size()>256||
+        const bool invalid_geometry=clips.empty()?
+            (p.x<0||p.y<0||p.width<0||p.height<0||p.x>width||p.y>height||
+             p.width>width-p.x||p.height>height-p.y):
+            (p.x < -max_ui_geometry||p.y < -max_ui_geometry||p.x>max_ui_geometry||p.y>max_ui_geometry||
+             p.width<0||p.height<0||p.width>max_ui_geometry||p.height>max_ui_geometry);
+        if(invalid_geometry||p.text.size()>256||
            p.selection_begin>p.selection_end||p.selection_end>p.text.size()||
            p.range_kind>UiRangeKind::Progress||p.range_value>ui_range_max||
            (p.range_kind!=UiRangeKind::None&&(p.checkbox||p.caret>=0||p.selection_begin!=p.selection_end))||
@@ -975,16 +989,22 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
         std::fill_n(c.pixels.begin()+offset,region.width,background);
         if(!c.depth.empty())std::fill_n(c.depth.begin()+offset,region.width,0.f);
     }
-    auto clipped_rect=[&](int x,int y,int w,int h,Color color){
-        const int x0=std::max(x,region.x),y0=std::max(y,region.y);
-        const int x1=std::min(x+w,rx),y1=std::min(y+h,ry);
-        if(x0<x1&&y0<y1)fill_rect(c,x0,y0,x1-x0,y1-y0,color);
-    };
     font::Handle measured_font=0;int measured_line_height=0;
-    for(const auto& p:widgets){
-        const int cx0=std::max(p.x,region.x),cy0=std::max(p.y,region.y);
-        const int cx1=std::min(p.x+p.width,rx),cy1=std::min(p.y+p.height,ry);
+    for(std::size_t i=0;i<widgets.size();++i){
+        const auto& p=widgets[i];
+        int cx0=std::max(p.x,region.x),cy0=std::max(p.y,region.y);
+        int cx1=std::min(p.x+p.width,rx),cy1=std::min(p.y+p.height,ry);
+        if(!clips.empty()){
+            const auto clip=clips[i];
+            cx0=std::max(cx0,clip.x);cy0=std::max(cy0,clip.y);
+            cx1=std::min(cx1,clip.x+clip.width);cy1=std::min(cy1,clip.y+clip.height);
+        }
         if(cx0>=cx1||cy0>=cy1)continue;
+        const auto clipped_rect=[&](int x,int y,int w,int h,Color color){
+            const int x0=std::max(x,cx0),y0=std::max(y,cy0);
+            const int x1=std::min(x+w,cx1),y1=std::min(y+h,cy1);
+            if(x0<x1&&y0<y1)fill_rect(c,x0,y0,x1-x0,y1-y0,color);
+        };
         if(p.fill)clipped_rect(p.x,p.y,p.width,p.height,p.background);
         if(p.focus){
             clipped_rect(p.x,p.y,p.width,1,p.accent);
