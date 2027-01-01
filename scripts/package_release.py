@@ -135,6 +135,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
     project = work / "graphics examples"
     shutil.copytree(examples, project / "examples" / "graphics")
     cases = (
+        ("sprite_atlas_preview", "raven-sprite-atlas.ppm", 520, 240, "[0, 0, 0, 0] [76, 101, 236, 185]\ntrue"),
         ("render_demo", "raven-scene.ppm", 320, 180, "true"),
         ("orthographic_scene", "raven-orthographic.ppm", 640, 420, "true"),
         ("screen_to_world_preview", "raven-screen-to-world.ppm", 480, 320, "[0, 0, 2]\n[-3, 0, 4]\nnil\ntrue"),
@@ -145,8 +146,10 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("retained_texture_preview", "raven-retained-texture.ppm", 640, 420, "8 12 4 true\ntrue\n0"),
         ("tesseract4d_faces", "raven-tesseract-faces.ppm", 900, 470, "48\ntrue"),
         ("obj_textured", "raven-textured-obj.ppm", 800, 500, "12\ntrue"),
+        ("physics_broadphase_preview", "raven-broadphase.ppm", 460, 260, "[[0, 1], [4, 5], [7, 8]]\n[[0, 1]] []\ntrue"),
         ("physics_bounce", "raven-physics-bounce.ppm", 720, 440, "2\n0.5\n[0, 0, 0, -1]\ntrue"),
         ("sphere_collision_preview", "raven-sphere-collision.ppm", 480, 320, "376 208\n[-340, 0]\n0.5 [0, 0, 0, -1]\ntrue"),
+        ("ui_radio_preview", "raven-radio-settings.ppm", 520, 220, "false true true 1\ntrue false\n2\ntrue"),
         ("ui_grid_preview", "raven-grid-dashboard.ppm", 620, 270, "[14, 14, 190, 116] [415, 140, 191, 116]\ntrue false\ntrue"),
         ("ui_dashboard", "raven-ui-dashboard.ppm", 900, 540, "true\nfalse\n17\n1\n1\ntrue"),
         ("ui_controls_preview", "raven-ui-controls.ppm", 640, 360, "true\ntrue\nfalse\n7\ntrue"),

@@ -925,3 +925,29 @@ TEST(GraphicsSDL2ABI, MultipleWindowsKeepOrderedInputAndLifecycleIsolated) {
     for(std::size_t i=0;i<gfx::max_graphics_windows;++i)windows.open("cap",10,10);
     EXPECT_THROW(gfx::open_window("too many",10,10),std::runtime_error);
 }
+
+TEST(GraphicsSDL2ABI, RadioArrowNavigationWithAndWithoutTextInput) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto w=gfx::open_window("Radio controls",100,80);
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    struct Guard {gfx::Handle w;ui::TreeHandle t;~Guard(){ui::close(t);gfx::close(w);}} guard{w,t};
+    auto a=ui::add(t,0,{D::Leaf,0,40,0,0,0}),b=ui::add(t,0,{D::Leaf,0,40,0,0,0});
+    ui::widget(t,a,{K::Radio,"A",true,true});ui::widget(t,b,{K::Radio,"B",true,false});ui::layout(t,100,80);
+    gfx::ordered_ui_input(w,true);gfx::poll(w);ui::set_focus(t,a,false);
+    auto key=[](SDL_Scancode code){SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=code;return SDL_PushEvent(&e);};
+    ASSERT_EQ(key(SDL_SCANCODE_RIGHT),1);auto r=ui::poll_window(t,w);EXPECT_EQ(r.ui.focus,b);EXPECT_TRUE(ui::checked(t,b));EXPECT_FALSE(ui::checked(t,a));
+    gfx::text_input(w,true);ASSERT_EQ(key(SDL_SCANCODE_LEFT),1);r=ui::poll_window(t,w);EXPECT_EQ(r.ui.focus,a);EXPECT_TRUE(ui::checked(t,a));
+}
+
+TEST(GraphicsSDL2ABI, SpriteBatchUsesExactPartialPresentationWithoutNoopDamage) {
+    auto w=gfx::open_window("Sprite atlas damage",64,48);
+    auto src=gfx::canvas(2,2);
+    struct Guard{gfx::Handle w,src;~Guard(){gfx::close(src);gfx::close(w);}} guard{w,src};
+    gfx::clear(src,{230,90,50,128});gfx::present(w);const auto before=gfx::present_stats(w);
+    gfx::blit_sprites(w,src,std::array{gfx::Sprite{0,0,2,2,5,6,3,4}});
+    gfx::present(w);const auto after=gfx::present_stats(w);
+    EXPECT_EQ(after.partial_uploads,before.partial_uploads+1);EXPECT_EQ(after.last_upload_pixels,12u);
+    const auto revision=gfx::canvas_revision(w);
+    gfx::blit_sprites(w,src,std::array{gfx::Sprite{0,0,2,2,0,0,4,4,0}});gfx::present(w);
+    EXPECT_EQ(gfx::canvas_revision(w),revision);EXPECT_EQ(gfx::present_stats(w).skipped_uploads,after.skipped_uploads+1);
+}

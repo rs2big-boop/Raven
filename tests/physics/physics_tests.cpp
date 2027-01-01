@@ -236,3 +236,44 @@ TEST(PhysicsTest, SweptSphereBuiltinsMatchInterpreterAndCorvus){
     EXPECT_EQ(ast.str(),"0.5 [-1, 0] false\n[-8, 0]\n0.5 [0, 0, 0, -1]\nnil\n0.5 true\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(PhysicsTest, BroadphaseMatchesBruteForceAcrossDimensionsAndBudgets) {
+    namespace phys=raven::physics;
+    std::mt19937 rng(8023);
+    for(std::size_t dims=2;dims<=4;++dims)for(int run=0;run<100;++run){
+        const int n=1+rng()%180;std::vector<phys::AabbBounds> boxes(n);
+        for(auto& b:boxes)for(std::size_t k=0;k<dims;++k){b.min[k]=int(rng()%100)-50;b.max[k]=b.min[k]+1+rng()%20;}
+        std::vector<phys::OverlapPair> expected;
+        for(std::uint32_t i=0;i<boxes.size();++i)for(std::uint32_t j=i+1;j<boxes.size();++j){
+            bool hit=true;
+            for(std::size_t k=0;k<dims;++k)hit=hit&&boxes[i].min[k]<boxes[j].max[k]&&boxes[j].min[k]<boxes[i].max[k];
+            if(hit)expected.emplace_back(i,j);
+        }
+        ASSERT_EQ(phys::aabb_pairs(boxes,dims),expected);
+    }
+    std::vector<phys::AabbBounds> sparse(60000);
+    for(std::size_t i=0;i<sparse.size();++i){sparse[i].min={-100,double(i)*2,0,0};sparse[i].max={100,double(i)*2+1,1,1};}
+    EXPECT_TRUE(phys::aabb_pairs(sparse,4).empty());
+    std::vector<phys::AabbBounds> dense(7000,phys::AabbBounds{{0,0,0,0},{1,1,1,1}});
+    EXPECT_THROW(phys::aabb_pairs(dense,4),std::runtime_error);
+    dense.resize(800);EXPECT_THROW(phys::aabb_pairs(dense,2),std::runtime_error);
+    dense.resize(700);EXPECT_EQ(phys::aabb_pairs(dense,2).size(),700u*699/2);
+    dense.resize(1);dense[0].max[0]=std::numeric_limits<double>::infinity();EXPECT_THROW(phys::aabb_pairs(dense,2),std::runtime_error);
+    EXPECT_THROW(phys::aabb_pairs({},1),std::runtime_error);
+    const phys::AabbBounds a{{0,0,0,0},{1,1,1,1}},b{{1,0,0,0},{2,1,1,1}},c{{0.5,0,0,0},{1.5,1,1,1}};
+    EXPECT_EQ(phys::aabb_pairs(std::array{a,b,c},2),(std::vector<phys::OverlapPair>{{0,2},{1,2}}));
+}
+
+TEST(PhysicsTest, BroadphaseBuiltinMatchesInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let boxes=[[[0,0],[1,1]],[[1,0],[2,1]],[[0.5,0],[1.5,1]]];
+        println(phys_aabb_pairs(boxes),phys_aabb_pairs([]));
+        let higher=[[[0,0,0,0],[1,1,1,1]],[[0.5,0,0,0],[1.5,1,1,1]],[[0,0,0,1],[1,1,1,2]]];
+        println(phys_aabb_pairs(higher));
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[[0, 2], [1, 2]] []\n[[0, 1]]\n");EXPECT_EQ(out.str(),ast.str());
+}

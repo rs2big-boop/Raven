@@ -1400,7 +1400,8 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
            p.text_align>UiTextAlign::Right||
            (p.text_align!=UiTextAlign::Left&&(p.caret>=0||p.selection_begin!=p.selection_end||p.text_scroll))||
            p.range_kind>UiRangeKind::Progress||p.range_value>ui_range_max||
-           (p.range_kind!=UiRangeKind::None&&(p.checkbox||p.caret>=0||p.selection_begin!=p.selection_end))||
+           (p.radio&&(p.checkbox||p.caret>=0||p.selection_begin!=p.selection_end))||
+           (p.range_kind!=UiRangeKind::None&&(p.checkbox||p.radio||p.caret>=0||p.selection_begin!=p.selection_end))||
            p.text_scroll<0||p.text_scroll>1048576||(p.font&&!detail::single_line_utf8(p.text)))
             throw std::runtime_error("Invalid UI paint command.");
         if(p.font&&p.selection_begin<p.selection_end&&
@@ -1485,11 +1486,32 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
             clipped_rect(p.x+p.width-1,p.y,1,p.height,p.accent);
         }
         int text_x=p.x+std::min(8,p.width);
-        if(p.checkbox&&p.width>=14&&p.height>=14){
+        if((p.checkbox||p.radio)&&p.width>=14&&p.height>=14){
             const int side=std::min({14,p.width-4,p.height-4});
             const int bx=p.x+4,by=p.y+(p.height-side)/2;
-            clipped_rect(bx,by,side,side,p.accent);
-            if(!p.checked&&side>2)clipped_rect(bx+1,by+1,side-2,side-2,p.background);
+            if(p.radio){
+                // Integer discs with bounded 14-pixel spans. No floating
+                // point or extra raster allocation for the indicator.
+                const auto disc=[&](int diameter,Color color){
+                    if(diameter<=0)return;
+                    const int offset=(side-diameter)/2;
+                    for(int y=0;y<diameter;++y){
+                        const int dy=2*y+1-diameter;int x=0;
+                        while(x<diameter/2){
+                            const int dx=2*x+1-diameter;
+                            if(dx*dx+dy*dy<=diameter*diameter)break;
+                            ++x;
+                        }
+                        const int length=diameter-2*x;
+                        if(length>0)clipped_rect(bx+offset+x,by+offset+y,length,1,color);
+                    }
+                };
+                disc(side,p.accent);disc(side-2,p.background);
+                if(p.checked)disc(side-6,p.accent);
+            }else{
+                clipped_rect(bx,by,side,side,p.accent);
+                if(!p.checked&&side>2)clipped_rect(bx+1,by+1,side-2,side-2,p.background);
+            }
             text_x=bx+side+4;
         }
         // Keep the default path identical and avoid measuring left-aligned
@@ -1652,6 +1674,78 @@ void blit(Handle dst,Handle src,int x,int y,std::uint8_t opacity) {
     }
 }
 
+namespace {
+struct SpriteClip {int x0,y0,x1,y1;};
+SpriteClip sprite_clip(const Canvas& d,const Sprite& s){
+    return {static_cast<int>(std::clamp<std::int64_t>(s.x,0,d.width)),
+            static_cast<int>(std::clamp<std::int64_t>(s.y,0,d.height)),
+            static_cast<int>(std::clamp<std::int64_t>(static_cast<std::int64_t>(s.x)+s.width,0,d.width)),
+            static_cast<int>(std::clamp<std::int64_t>(static_cast<std::int64_t>(s.y)+s.height,0,d.height))};
+}
+inline void sprite_over(const Color& source,Color& dest,int opacity){
+    const int sa=(opacity*source.a+127)/255;
+    if(!sa)return;
+    if(sa==255){dest=source;dest.a=255;return;}
+    const int da=dest.a, inv=255-sa;
+    if(da==255){
+        const auto mix=[&](int s,int d){return static_cast<std::uint8_t>((s*sa+d*inv+127)/255);};
+        dest={mix(source.r,dest.r),mix(source.g,dest.g),mix(source.b,dest.b),255};return;
+    }
+    // Straight-alpha source-over; retain alpha for intermediate canvases.
+    // Denominator is nonzero because sa>0, and all products fit int32.
+    const int a=sa*255+da*inv;
+    const auto mix=[&](int s,int d){return static_cast<std::uint8_t>((s*sa*255+d*da*inv+a/2)/a);};
+    dest={mix(source.r,dest.r),mix(source.g,dest.g),mix(source.b,dest.b),static_cast<std::uint8_t>((a+127)/255)};
+}
+}
+void blit_sprites(Handle dst,Handle src,std::span<const Sprite> sprites){
+    if(sprites.size()>max_sprite_commands)throw std::runtime_error("Sprite batch capacity exceeded.");
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& d=e.get(dst);const auto& source=e.get(src);
+    if(dst==src)throw std::runtime_error("Sprite batch requires distinct canvases.");
+    // Complete validation before drawing, including invisible commands.
+    std::uint64_t pixels=0;
+    std::optional<UiDamage> damage;
+    for(const auto& s:sprites){
+        if(s.sx<0||s.sy<0||s.sw<1||s.sh<1||s.sx>source.width||s.sy>source.height||
+           s.sw>source.width-s.sx||s.sh>source.height-s.sy||
+           s.width<1||s.height<1||s.width>4096||s.height>4096)
+            throw std::runtime_error("Invalid sprite source or destination rectangle.");
+        const auto clip=sprite_clip(d,s);
+        if(!s.opacity||clip.x0>=clip.x1||clip.y0>=clip.y1)continue;
+        pixels+=static_cast<std::uint64_t>(clip.x1-clip.x0)*(clip.y1-clip.y0);
+        if(pixels>max_sprite_batch_pixels)throw std::runtime_error("Sprite batch pixel budget exceeded.");
+        if(!damage)damage=UiDamage{clip.x0,clip.y0,clip.x1-clip.x0,clip.y1-clip.y0};
+        else{
+            const int x=std::min(damage->x,clip.x0),y=std::min(damage->y,clip.y0);
+            const int right=std::max(damage->x+damage->width,clip.x1),bottom=std::max(damage->y+damage->height,clip.y1);
+            damage=UiDamage{x,y,right-x,bottom-y};
+        }
+    }
+    if(!damage)return;
+    // One revision and bounding upload damage per validated batch.
+    d.mark_ui(damage);
+    for(const auto& s:sprites){
+        const auto clip=sprite_clip(d,s);
+        if(!s.opacity||clip.x0>=clip.x1||clip.y0>=clip.y1)continue;
+        const int xstep=s.sw/s.width,xremainder=s.sw%s.width;
+        const auto xoffset=(static_cast<std::int64_t>(clip.x0)-s.x)*s.sw;
+        const int initial_x=static_cast<int>(xoffset/s.width),initial_error=static_cast<int>(xoffset%s.width);
+        for(int y=clip.y0;y<clip.y1;++y){
+            const auto iy=static_cast<int>((static_cast<std::int64_t>(y)-s.y)*s.sh/s.height);
+            const int sy=s.sy+(s.flip_y?s.sh-1-iy:iy);
+            const auto* row=source.pixels.data()+static_cast<std::size_t>(sy)*source.width+s.sx;
+            auto* out=d.pixels.data()+static_cast<std::size_t>(y)*d.width+clip.x0;
+            int ix=initial_x,error=initial_error;
+            // Incremental exact integer nearest sampling; no per-pixel division.
+            for(int x=clip.x0;x<clip.x1;++x){
+                sprite_over(row[s.flip_x?s.sw-1-ix:ix],*out++,s.opacity);
+                ix+=xstep;error+=xremainder;
+                if(error>=s.width){++ix;error-=s.width;}
+            }
+        }
+    }
+}
 void set_camera(Handle id,const Camera& camera) {
     View view=make_view(camera);
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);

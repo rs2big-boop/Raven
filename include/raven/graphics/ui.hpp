@@ -40,6 +40,7 @@ struct Stats {
     std::size_t hit_index_capacity_bytes,scroll_capacity_bytes;
     std::size_t placeholder_capacity_bytes,placeholder_bytes;
     std::size_t images,image_capacity_bytes,image_paint_capacity_bytes;
+    std::size_t radio_groups,radio_group_capacity_bytes;
 };
 
 // Retained layout tree. Node IDs are stable until the tree is closed; root is 0.
@@ -87,7 +88,7 @@ ScrollbarInfo scrollbar_info(TreeHandle,NodeId);
 NodeId hit(TreeHandle, int x, int y);
 Stats stats(TreeHandle);
 
-enum class WidgetKind { Panel, Label, Button, CheckBox, TextField, Slider, Progress, Image };
+enum class WidgetKind { Panel, Label, Button, CheckBox, TextField, Slider, Progress, Image, Radio };
 struct WidgetSpec {
     WidgetKind kind=WidgetKind::Label;
     std::string label;

@@ -68,6 +68,9 @@ struct Widget {
 };
 constexpr std::uint32_t hit_index_threshold=16;
 struct Placeholder {NodeId id;std::string text;};
+// A selected radio group is identified by its retained parent node.
+// No per-widget group allocation or scan on routine pointer movement.
+struct RadioSelection {NodeId parent,selected;};
 struct ImageState {
     NodeId id;Handle source;UiImageFit fit;std::uint8_t opacity;
     std::uint64_t revision=0;
@@ -136,6 +139,8 @@ struct Tree {
     mutable NodeId hit_result=no_node;
     // Widget state is separate: pure layout nodes retain their 64-byte record.
     std::vector<Widget> widgets;
+    std::vector<RadioSelection> radio_selections;
+    std::size_t radio_count=0;
     // Sparse optional strings: normal widgets keep their existing record.
     std::vector<Placeholder> placeholders;
     std::vector<ImageState> images;
@@ -842,7 +847,7 @@ struct Tree {
     }
     static bool focusable(const Widget& w){
         return w.spec.enabled&&
-            (w.spec.kind==WidgetKind::Button||w.spec.kind==WidgetKind::CheckBox||w.spec.kind==WidgetKind::TextField||w.spec.kind==WidgetKind::Slider);
+            (w.spec.kind==WidgetKind::Button||w.spec.kind==WidgetKind::CheckBox||w.spec.kind==WidgetKind::Radio||w.spec.kind==WidgetKind::TextField||w.spec.kind==WidgetKind::Slider);
     }
     bool interactive(const Widget& w) const {
         const auto b=visible_bounds(w.id);
@@ -925,16 +930,49 @@ struct Tree {
             if(sample.revision!=image.revision)invalidate(image.id);
         }
     }
+    auto radio_at(NodeId parent){
+        return std::lower_bound(radio_selections.begin(),radio_selections.end(),parent,
+            [](const RadioSelection& group,NodeId key){return group.parent<key;});
+    }
+    void prepare_radio(NodeId id){
+        const auto parent=nodes[id].parent_index();
+        auto it=radio_at(parent);
+        if((it==radio_selections.end()||it->parent!=parent)&&radio_selections.size()==radio_selections.capacity())
+            radio_selections.reserve(std::min(max_nodes,std::max<std::size_t>(1,radio_selections.capacity()*2)));
+    }
+    void remove_radio(NodeId id){
+        auto it=radio_at(nodes[id].parent_index());
+        if(it!=radio_selections.end()&&it->parent==nodes[id].parent_index()&&it->selected==id)
+            radio_selections.erase(it);
+    }
+    // The caller reserves before setting true so updating peer state
+    // cannot allocate halfway through an exclusive selection change.
+    bool select_radio(NodeId id,bool value){
+        auto& w=require_widget(id);
+        const bool changed=w.spec.checked!=value;
+        const auto parent=nodes[id].parent_index();
+        if(value){
+            auto group=radio_at(parent);
+            if(group==radio_selections.end()||group->parent!=parent)
+                radio_selections.insert(group,{parent,id});
+            else if(group->selected!=id){
+                auto& old=require_widget(group->selected);
+                old.spec.checked=false;invalidate(old.id);group->selected=id;
+            }
+        }else remove_radio(id);
+        if(changed){w.spec.checked=value;invalidate(id);}
+        return changed;
+    }
     void configure(NodeId id,WidgetSpec spec) {
         auto& n=get(id);
         if(spec.label.size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
         if(spec.kind!=WidgetKind::Panel&&spec.kind!=WidgetKind::Label&&
-           spec.kind!=WidgetKind::Button&&spec.kind!=WidgetKind::CheckBox&&spec.kind!=WidgetKind::TextField&&spec.kind!=WidgetKind::Slider&&spec.kind!=WidgetKind::Progress&&spec.kind!=WidgetKind::Image)
+           spec.kind!=WidgetKind::Button&&spec.kind!=WidgetKind::CheckBox&&spec.kind!=WidgetKind::TextField&&spec.kind!=WidgetKind::Slider&&spec.kind!=WidgetKind::Progress&&spec.kind!=WidgetKind::Image&&spec.kind!=WidgetKind::Radio)
             throw std::runtime_error("Invalid UI widget type.");
         if(spec.kind!=WidgetKind::Panel&&n.spec.direction!=Direction::Leaf)
             throw std::runtime_error("Only panels can be container widgets.");
-        if(spec.kind!=WidgetKind::CheckBox&&spec.checked)
-            throw std::runtime_error("Only checkboxes have checked state.");
+        if(spec.kind!=WidgetKind::CheckBox&&spec.kind!=WidgetKind::Radio&&spec.checked)
+            throw std::runtime_error("Only checkboxes and radio buttons have checked state.");
         if(spec.text_align>UiTextAlign::Right||
            (spec.kind==WidgetKind::TextField&&spec.text_align!=UiTextAlign::Left))
             throw std::runtime_error("Invalid UI text alignment (text fields are left-aligned).");
@@ -944,7 +982,10 @@ struct Tree {
             throw std::runtime_error("UI text field requires valid single-line UTF-8.");
         const auto end=static_cast<std::uint16_t>(spec.kind==WidgetKind::TextField?spec.label.size():0);
         const bool ascii=spec.kind!=WidgetKind::TextField||ascii_only(spec.label);
+        const bool new_radio=spec.kind==WidgetKind::Radio, new_checked=spec.checked;
+        if(new_radio&&new_checked)prepare_radio(id);
         auto it=widget_at(id);
+        const bool was_radio=it!=widgets.end()&&it->id==id&&it->spec.kind==WidgetKind::Radio;
         if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec),end,ascii});invalidate(id);}
         else if(it->spec!=spec){
             if(drag==id)drag=no_node;
@@ -957,6 +998,8 @@ struct Tree {
             }
             it->spec=std::move(spec);invalidate(id);
         }
+        if(new_radio&&!was_radio)++radio_count;else if(!new_radio&&was_radio)--radio_count;
+        if(new_radio)select_radio(id,new_checked);else if(was_radio)remove_radio(id);
         if(focus==id&&!interactive(id)){focus=no_node;invalidate(id);}
         if(hover==id&&!interactive(id)){hover=no_node;invalidate(id);}
     }
@@ -978,8 +1021,12 @@ struct Tree {
     }
     bool set_checked(NodeId id,bool value){
         auto& w=require_widget(id);
+        if(w.spec.kind==WidgetKind::Radio){
+            if(value)prepare_radio(id);
+            return select_radio(id,value);
+        }
         if(w.spec.kind!=WidgetKind::CheckBox)
-            throw std::runtime_error("UI checked state requires a checkbox.");
+            throw std::runtime_error("UI checked state requires a checkbox or radio button.");
         if(w.spec.checked==value)return false;
         w.spec.checked=value;invalidate(id);return true;
     }
@@ -1153,6 +1200,9 @@ struct Tree {
         if(spec.kind==WidgetKind::CheckBox){
             spec.checked=!spec.checked;invalidate(id);
             return {id,spec.checked};
+        }
+        if(spec.kind==WidgetKind::Radio){
+            set_checked(id,true);return {id,true};
         }
         return {id,false};
     }
@@ -1407,6 +1457,52 @@ struct Tree {
         // Multiple changed nested viewports retain the general layout path.
         relayout_scroll(affected,changed==1?only:no_node,displacement);return true;
     }
+    static int radio_direction(UiAction action){
+        switch(action){
+            case UiAction::Left:case UiAction::VisualLeft:case UiAction::RangeDecrease:return -1;
+            case UiAction::Right:case UiAction::VisualRight:case UiAction::RangeIncrease:return 1;
+            case UiAction::Home:case UiAction::RangeMinimum:return -2;
+            case UiAction::End:case UiAction::RangeMaximum:return 2;
+            default:return 0;
+        }
+    }
+    NodeId navigate_radio(int direction,bool& moved_viewport){
+        const auto original=focus;const auto parent=nodes[original].parent_index();
+        if(parent==no_parent)return no_node;
+        NodeId first=no_node,last=no_node,previous=no_node,next=no_node;bool passed=false;
+        for(auto id=nodes[parent].first;id!=no_node;id=nodes[id].next){
+            if(id==original){
+                passed=true;
+                if(direction==-2&&first==no_node)return no_node;
+                if(direction==-1&&previous!=no_node)break;
+                continue;
+            }
+            if(!passed&&(direction==2||(direction==1&&first!=no_node)))continue;
+            if(passed&&direction==-2)break;
+            auto w=widget_at(id);if(w==widgets.end()||w->id!=id||w->spec.kind!=WidgetKind::Radio||!focusable(*w))continue;
+            if(!interactive(*w)){
+                if(!focus_reveal_enabled||scroll_states.empty()||nodes[id].reveal_blocked()||!calculate_reveal(id,false).possible)
+                    continue;
+            }
+            if(first==no_node)first=id;last=id;
+            if(!passed)previous=id;else if(next==no_node)next=id;
+            if((direction==1&&passed)||(direction==-2&&!passed))break;
+        }
+        NodeId target=no_node;
+        if(direction==-2)target=first;else if(direction==2)target=last;
+        else if(direction<0)target=previous==no_node?last:previous;
+        else target=next==no_node?first:next;
+        if(target==no_node)return no_node;
+        // Home/end should not jump away if the focused radio is already
+        // the corresponding endpoint among eligible siblings.
+        if(direction==-2&&previous==no_node)return no_node;
+        if(direction==2&&next==no_node)return no_node;
+        prepare_radio(target);
+        const auto before=passes;
+        if(!set_focus(target,focus_reveal_enabled))return no_node;
+        moved_viewport=moved_viewport||passes!=before;
+        set_checked(target,true);return target;
+    }
     OrderedResult dispatch_events(int x,int y,std::span<const UiInputEvent> events,bool overflow,Handle clipboard_window=0){
         require_layout();
         if(events.size()>max_ui_events)throw std::runtime_error("Too many ordered UI events.");
@@ -1438,7 +1534,11 @@ struct Tree {
         bool moved_viewport=false;
         for(const auto& e:events){
             const auto old_focus=focus;
-            if(e.action<=UiAction::End||(e.action>=UiAction::VisualLeft&&e.action<=UiAction::SelectAll)){
+            const int radio_step=radio_count?radio_direction(e.action):0;
+            if(radio_step&&interactive(focus)&&widget_at(focus)->spec.kind==WidgetKind::Radio){
+                const auto selected=navigate_radio(radio_step,moved_viewport);
+                if(selected!=no_node)observe({selected,true});
+            }else if(e.action<=UiAction::End||(e.action>=UiAction::VisualLeft&&e.action<=UiAction::SelectAll)){
                 const auto action=e.action>=UiAction::VisualLeft?
                     static_cast<EditAction>(static_cast<int>(e.action)-4):static_cast<EditAction>(e.action);
                 const TextEdit edit_event{action,e.text};
@@ -1528,7 +1628,7 @@ struct Tree {
             const bool field=s.kind==WidgetKind::TextField;
             const auto range_kind=s.kind==WidgetKind::Slider?UiRangeKind::Slider:
                                   s.kind==WidgetKind::Progress?UiRangeKind::Progress:UiRangeKind::None;
-            const bool control=s.kind==WidgetKind::Button||s.kind==WidgetKind::CheckBox||field||range_kind!=UiRangeKind::None;
+            const bool control=s.kind==WidgetKind::Button||s.kind==WidgetKind::CheckBox||s.kind==WidgetKind::Radio||field||range_kind!=UiRangeKind::None;
             Color background=s.kind==WidgetKind::Panel||s.kind==WidgetKind::Image?colors.panel:colors.button;
             if(control){
                 if(!s.enabled)background=colors.disabled;
@@ -1576,7 +1676,7 @@ struct Tree {
             paint.push_back(UiPaint{b.x,b.y,b.width,b.height,background,foreground,colors.accent,visible,
                 s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret,selected,scroll,
                 static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
-                static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,s.text_align});
+                static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,s.text_align,s.kind==WidgetKind::Radio});
             if(!scroll_states.empty())paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
             if(s.kind==WidgetKind::Image&&clip.width&&clip.height){
                 const auto image=image_at(w.id);
@@ -1730,7 +1830,8 @@ Stats stats(TreeHandle h){
         t.hit_groups.capacity()*sizeof(HitGroup)+t.hit_order.capacity()*sizeof(NodeId),
         t.scroll_states.capacity()*sizeof(ScrollState)+t.virtual_states.capacity()*sizeof(VirtualRows)+t.visible.capacity()*sizeof(Rect)+t.paint_clips.capacity()*sizeof(UiDamage),
         t.placeholders.capacity()*sizeof(Placeholder),placeholder_bytes,
-        t.images.size(),t.images.capacity()*sizeof(ImageState),t.image_paint.capacity()*sizeof(UiImagePaint)};
+        t.images.size(),t.images.capacity()*sizeof(ImageState),t.image_paint.capacity()*sizeof(UiImagePaint),
+        t.radio_selections.size(),t.radio_selections.capacity()*sizeof(RadioSelection)};
 }
 void widget(TreeHandle h,NodeId id,WidgetSpec s){
     auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure(id,std::move(s));
@@ -1747,8 +1848,8 @@ bool image_region(TreeHandle h,NodeId id,Handle source,UiImageRegion region,UiIm
 bool checked(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     auto it=t.widget_at(id);
-    if(it==t.widgets.end()||it->id!=id||it->spec.kind!=WidgetKind::CheckBox)
-        throw std::runtime_error("UI checked state requires a checkbox.");
+    if(it==t.widgets.end()||it->id!=id||(it->spec.kind!=WidgetKind::CheckBox&&it->spec.kind!=WidgetKind::Radio))
+        throw std::runtime_error("UI checked state requires a checkbox or radio button.");
     return it->spec.checked;
 }
 bool set_checked(TreeHandle h,NodeId id,bool value){

@@ -103,10 +103,10 @@ measurements, not full window rendering or a comparison against Qt.
 
 Attach reusable widgets to layout nodes with
 `gfx_ui_widget(tree,node,[kind,label,enabled,checked])`. Supported kinds
-are `panel`, `label`, `button`, `checkbox`, `text`, `slider`, `progress` and `image`. Only panels can occupy
+are `panel`, `label`, `button`, `checkbox`, `radio`, `text`, `slider`, `progress` and `image`. Only panels can occupy
 container nodes; other widgets use leaves. Labels are UTF-8 strings up to
 256 bytes (the current bitmap font renders unsupported characters as a
-fallback). Checked state applies only to checkboxes; use
+fallback). Checked state applies to checkboxes and radio buttons; use
 `gfx_ui_checked(tree,node)` to read it. Widget state and paint commands are
 stored separately, so pure layout records remain compact.
 
@@ -597,6 +597,31 @@ the renderer's full presentation semantics.
 canvas these counts remain zero. The optional SDL dummy Release
 `ui_present_bench` compares updating one of 256 widgets, including
 the full SDL clear/copy/present path but not a physical GPU/display.
+
+### Exclusive radio buttons
+
+Use `gfx_ui_widget(tree,node,["radio",label,enabled,checked])`.
+Direct sibling radio widgets form one exclusive group: selecting one clears
+the previous selection in that parent, independent of other groups.
+Selecting an already checked radio does not toggle it off. Programmatic
+`gfx_ui_set_checked(tree,node,true)` selects it; false permits no selection.
+Reconfiguring a selected radio as another widget kind releases the group
+selection. Hidden or disabled radios retain selection until another
+member is selected, but cannot be activated by input.
+
+Click or Tab/Shift+Tab followed by Space/Enter to activate. In ordered
+input, Left/Up and Right/Down move to the preceding/next eligible sibling
+and wrap; Home/End choose endpoints. When focus reveal is enabled,
+an off-screen eligible sibling can be scrolled into view. The selected
+radio is reported in `activations` with checked=true; changes to the
+previous radio do not synthesize a separate activation. Ordinary text
+field editing and slider actions remain distinct. The round indicator
+and changed-state repaint are native software paint operations. Only
+groups with a selected radio retain a compact selection record; inspect
+`radio_groups` and `radio_group_capacity_bytes` in `gfx_ui_stats`.
+
+See `examples/graphics/ui_radio_preview.rvn` for two linked-independent
+settings groups.
 
 ### Slider and progress controls
 

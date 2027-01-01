@@ -4412,3 +4412,127 @@ TEST(GraphicsTest, UniformGridArithmeticHitMatchesEveryVisiblePixel) {
         ui::close(t);
     }
 }
+
+TEST(GraphicsTest, RadioGroupsPreserveExclusivityKeyboardAndDamage) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    auto group=ui::add(t,0,{D::Column,0,60,0,0,0}),other=ui::add(t,0,{D::Column,0,60,0,0,0});
+    auto a=ui::add(t,group,{D::Leaf,0,20,1,0,0}),b=ui::add(t,group,{D::Leaf,0,20,1,0,0}),c=ui::add(t,group,{D::Leaf,0,20,1,0,0});
+    auto x=ui::add(t,other,{D::Leaf,0,20,1,0,0}),y=ui::add(t,other,{D::Leaf,0,20,1,0,0});
+    ui::widget(t,a,{K::Radio,"A",true,true});ui::widget(t,b,{K::Radio,"B",true,false});ui::widget(t,c,{K::Radio,"C",true,false});
+    ui::widget(t,x,{K::Radio,"X",true,true});ui::widget(t,y,{K::Radio,"Y",true,false});
+    EXPECT_EQ(ui::stats(t).radio_groups,2u);
+    auto f=gfx::canvas(200,120);ui::layout(t,200,120);ui::damage_repaint(t,true);ui::render(t,f);
+    auto r=ui::dispatch_events(t,5,25,std::array{gfx::UiInputEvent{A::Press,5,25}});
+    ASSERT_EQ(r.activations.size(),1u);EXPECT_EQ(r.activations[0].id,b);EXPECT_TRUE(r.activations[0].checked);
+    EXPECT_FALSE(ui::checked(t,a));EXPECT_TRUE(ui::checked(t,b));EXPECT_TRUE(ui::checked(t,x));
+    EXPECT_TRUE(ui::render(t,f));EXPECT_LT(ui::stats(t).last_paint_pixels,200u*120);
+    auto full=gfx::canvas(200,120);ui::render(t,full,true);
+    for(int yy=0;yy<120;++yy)for(int xx=0;xx<200;++xx)ASSERT_EQ(gfx::get_pixel(f,xx,yy),gfx::get_pixel(full,xx,yy));
+    ui::set_enabled(t,c,false);r=ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::RangeIncrease}});
+    EXPECT_EQ(r.focus,a);EXPECT_TRUE(ui::checked(t,a));EXPECT_FALSE(ui::checked(t,b));
+    ui::set_enabled(t,c,true);r=ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::End}});
+    EXPECT_EQ(r.focus,c);EXPECT_TRUE(ui::checked(t,c));EXPECT_FALSE(ui::checked(t,a));
+    r=ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::RangeMinimum},gfx::UiInputEvent{A::VisualRight}});
+    EXPECT_EQ(r.focus,b);EXPECT_TRUE(ui::checked(t,b));EXPECT_FALSE(ui::checked(t,c));
+    ui::widget(t,b,{K::CheckBox,"B",true,true});EXPECT_EQ(ui::stats(t).radio_groups,1u);
+    ui::set_checked(t,c,true);EXPECT_TRUE(ui::checked(t,b));EXPECT_TRUE(ui::checked(t,c));EXPECT_EQ(ui::stats(t).radio_groups,2u);
+    ui::set_checked(t,c,false);EXPECT_EQ(ui::stats(t).radio_groups,1u);
+    ui::widget(t,y,{K::Radio,"Y",false,true});EXPECT_FALSE(ui::checked(t,x));EXPECT_TRUE(ui::checked(t,y));
+    ui::close(t);gfx::close(f);gfx::close(full);
+}
+
+TEST(GraphicsTest, RadioNavigationRevealsOffscreenSiblingsWhenEnabled) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    const auto t=ui::create({D::Column,0,0,0,0,0});ui::scrollable(t,0,true);ui::focus_reveal(t,true);
+    std::vector<ui::NodeId> radios;
+    for(int i=0;i<20;++i){auto id=ui::add(t,0,{D::Leaf,0,20,0,0,0});radios.push_back(id);ui::widget(t,id,{K::Radio,"Choice",true,i==0});}
+    ui::layout(t,100,40);ui::set_focus(t,radios[0],false);ui::set_enabled(t,radios[19],false);
+    auto r=ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::End}});
+    EXPECT_EQ(r.focus,radios[18]);EXPECT_TRUE(ui::checked(t,radios[18]));EXPECT_FALSE(ui::checked(t,radios[0]));
+    EXPECT_EQ(ui::visible_rect(t,radios[18]),ui::rect(t,radios[18]));
+    r=ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::RangeIncrease}});
+    EXPECT_EQ(r.focus,radios[0]);EXPECT_TRUE(ui::checked(t,radios[0]));EXPECT_EQ(ui::scroll_info(t,0).offset,0);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, RadioBuiltinSelectionMatchesInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+        let b=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+        gfx_ui_widget(t,a,["radio","A",true,true]);gfx_ui_widget(t,b,["radio","B",true,false]);
+        gfx_ui_layout(t,100,80);gfx_ui_set_focus(t,a,false);
+        let r=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[28,0,0,""]]});
+        println(gfx_ui_checked(t,a),gfx_ui_checked(t,b),r.activations,gfx_ui_stats(t).radio_groups);
+        gfx_ui_set_checked(t,b,false);println(gfx_ui_stats(t).radio_groups);gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"false true [[2, true]] 1\n0\n");EXPECT_EQ(ast.str(),out.str());
+}
+
+TEST(GraphicsTest, SpriteBatchAtlasScalingFlipsAndSourceOverMatchReference) {
+    constexpr int sw=17,sh=13,dw=48,dh=40;
+    std::mt19937 rng(793);
+    const auto src=gfx::canvas(sw,sh),dst=gfx::canvas(dw,dh);
+    std::vector<gfx::Color> source(sw*sh),target(dw*dh);
+    auto random=[&]{return gfx::Color{(uint8_t)rng(),(uint8_t)rng(),(uint8_t)rng(),(uint8_t)rng()};};
+    auto over=[](gfx::Color s,gfx::Color d,int opacity){
+        const std::uint64_t sa=(std::uint64_t(s.a)*opacity+127)/255,da=d.a;
+        if(!sa)return d;
+        const auto a=sa*255+da*(255-sa);
+        auto m=[&](int p,int q){return static_cast<std::uint8_t>((p*sa*255+q*da*(255-sa)+a/2)/a);};
+        return gfx::Color{m(s.r,d.r),m(s.g,d.g),m(s.b,d.b),static_cast<std::uint8_t>((a+127)/255)};
+    };
+    for(int y=0;y<sh;++y)for(int x=0;x<sw;++x){auto p=random();source[y*sw+x]=p;gfx::pixel(src,x,y,p);}
+    for(int run=0;run<30;++run){
+        for(int y=0;y<dh;++y)for(int x=0;x<dw;++x){auto p=random();target[y*dw+x]=p;gfx::pixel(dst,x,y,p);}
+        std::vector<gfx::Sprite> sprites;
+        for(int i=0;i<40;++i){
+            const int sx=rng()%sw,sy=rng()%sh;
+            gfx::Sprite s{sx,sy,1+int(rng()%(sw-sx)),1+int(rng()%(sh-sy)),int(rng()%90)-35,int(rng()%80)-30,
+                1+int(rng()%60),1+int(rng()%50),(uint8_t)rng(),bool(rng()%2),bool(rng()%2)};
+            sprites.push_back(s);
+            for(int y=0;y<dh;++y)for(int x=0;x<dw;++x){
+                if(x<s.x||x>=s.x+s.width||y<s.y||y>=s.y+s.height)continue;
+                int ix=(x-s.x)*s.sw/s.width,iy=(y-s.y)*s.sh/s.height;
+                if(s.flip_x)ix=s.sw-1-ix;
+                if(s.flip_y)iy=s.sh-1-iy;
+                target[y*dw+x]=over(source[(s.sy+iy)*sw+s.sx+ix],target[y*dw+x],s.opacity);
+            }
+        }
+        gfx::blit_sprites(dst,src,sprites);
+        for(int y=0;y<dh;++y)for(int x=0;x<dw;++x)ASSERT_EQ(gfx::get_pixel(dst,x,y),target[y*dw+x]);
+    }
+    const auto revision=gfx::canvas_revision(dst),old_revision=revision;
+    const auto old=gfx::get_pixel(dst,0,0);
+    EXPECT_THROW(gfx::blit_sprites(dst,src,std::array{gfx::Sprite{0,0,1,1,0,0,1,1},gfx::Sprite{16,0,2,1,0,0,1,1}}),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(dst),old_revision);EXPECT_EQ(gfx::get_pixel(dst,0,0),old);
+    EXPECT_THROW(gfx::blit_sprites(dst,dst,std::array{gfx::Sprite{0,0,1,1,0,0,1,1}}),std::runtime_error);
+    gfx::blit_sprites(dst,src,std::array{
+        gfx::Sprite{0,0,1,1,std::numeric_limits<int>::min(),0,4096,1},gfx::Sprite{0,0,1,1,0,0,1,1,0}});
+    EXPECT_EQ(gfx::canvas_revision(dst),revision);
+    const auto big=gfx::canvas(2048,2048);
+    std::vector<gfx::Sprite> many(17,gfx::Sprite{0,0,1,1,0,0,2048,2048});
+    EXPECT_THROW(gfx::blit_sprites(big,src,many),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(big),0u);
+    gfx::close(big);gfx::close(dst);gfx::close(src);
+}
+
+TEST(GraphicsTest, SpriteBatchRGBABuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let atlas=gfx_canvas(2,1);gfx_clear_rgba(atlas,0,0,0,0);
+        gfx_pixel_rgba(atlas,0,0,255,0,0,128);gfx_pixel_rgba(atlas,1,0,0,255,0,255);
+        let dst=gfx_canvas(4,1);gfx_clear_rgba(dst,0,0,255,128);
+        gfx_blit_sprites(dst,atlas,[[0,0,2,1,0,0,4,1,255,true,false]]);
+        println(gfx_get_pixel_rgba(dst,0,0),gfx_get_pixel_rgba(dst,3,0));
+        gfx_close(dst);gfx_close(atlas);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[0, 255, 0, 255] [170, 0, 85, 192]\n");EXPECT_EQ(ast.str(),out.str());
+}

@@ -235,9 +235,32 @@ Raven's existing filesystem-read policy.
 
 | Function | Meaning |
 | --- | --- |
-| `gfx_blit(dst,src,x,y,opacity)` | Clipped sprite overlay using opacity 0–255 |
+| `gfx_blit(dst,src,x,y,opacity)` | Legacy clipped sprite overlay, opaque destination RGB |
+| `gfx_blit_sprites(dst,src,sprites)` | Ordered atlas batch with source-over alpha, nearest scale and optional flips |
+| `gfx_clear_rgba(canvas,r,g,b,a)` | Replace all framebuffer pixels including alpha |
+| `gfx_pixel_rgba(canvas,x,y,r,g,b,a)` | Replace one clipped RGBA pixel |
+| `gfx_get_pixel_rgba(canvas,x,y)` | Read all four channels |
 | `gfx_triangle_tex(dst,texture,a,b,c,uv_a,uv_b,uv_c,r,g,b)` | Opaque textured triangle tinted by RGB |
 | `gfx_light3(a,b,c,direction,ambient,r,g,b)` | Lambert-lit RGB array |
+
+Sprite commands are `[sx,sy,sw,sh,x,y,width,height,opacity]` with
+optional boolean `flip_x,flip_y`. Each source rectangle must be wholly
+inside its atlas. Destination dimensions are 1–4096; positions may be
+clipped. Commands draw in supplied order under one renderer lock;
+all commands and a bounded total clipped-pixel budget are checked before
+any destination modification. At most 65,536 commands or 67,108,864
+covered pixels per batch are accepted; split unusually large batches.
+Nearest scaling uses exact incremental integer source coordinates.
+Straight-alpha composition combines source alpha with opacity and
+preserves destination alpha for intermediate canvases. RGB drawing
+creates opaque pixels; transparent RGBA canvases can be used as sprites.
+PPM remains RGB-only and does not store alpha; visible SDL windows are
+not made transparent at the OS level. A successful nonempty batch marks
+one bounding damage region for texture upload; fully clipped or
+zero-opacity batches do not change the destination revision.
+
+Run `raven --vm examples/graphics/sprite_atlas_preview.rvn` for
+scaled, flipped, and overlapping translucent atlas sprites.
 
 Texture UVs are two-number arrays, normalized to [0,1] with (0,0) at the
 top-left. Sampling uses clamped nearest-neighbor filtering; UVs interpolate

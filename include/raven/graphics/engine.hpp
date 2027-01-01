@@ -150,7 +150,8 @@ struct UiPaint {
     UiRangeKind range_kind=UiRangeKind::None;
     // Share the last byte for paint commands on common 64-bit ABIs.
     bool range_enabled:1=true;
-    UiTextAlign text_align:7=UiTextAlign::Left;
+    UiTextAlign text_align:6=UiTextAlign::Left;
+    bool radio:1=false;
 };
 std::uint64_t validate_ui_canvas(Handle,int width,int height);
 struct UiDamage {int x,y,width,height;};
@@ -187,6 +188,17 @@ bool save_ppm(Handle, const std::string& path);
 // P6 RGB images are ordinary headless canvases and share canvas limits.
 Handle load_ppm(const std::string& path);
 void blit(Handle destination, Handle source, int x, int y, std::uint8_t opacity);
+// Ordered sprite-atlas drawing. Source rectangles must be inside their
+// canvas; destination rectangles may be clipped. Nearest-neighbor scale,
+// flips and straight-alpha source-over. Distinct source/destination.
+struct Sprite {
+    int sx,sy,sw,sh,x,y,width,height;
+    std::uint8_t opacity=255;
+    bool flip_x=false,flip_y=false;
+};
+inline constexpr std::size_t max_sprite_commands=65536;
+inline constexpr std::uint64_t max_sprite_batch_pixels=64ull*1024*1024;
+void blit_sprites(Handle destination,Handle source,std::span<const Sprite>);
 
 
 // World-space geometry. Screen projection returns (x,y,view-depth), or

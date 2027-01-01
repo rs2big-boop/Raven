@@ -7,6 +7,7 @@ response for game logic, not a complete rigid-body simulator.
 | Builtin | Result |
 | --- | --- |
 | `phys_aabb_overlap(minA,maxA,minB,maxB)` | True when the axis-aligned boxes have positive interior overlap (touching faces are not overlap). |
+| `phys_aabb_pairs(boxes)` | Sorted unique zero-based index pairs of strictly overlapping boxes. |
 | `phys_sphere_overlap(centerA,radiusA,centerB,radiusB)` | True when circles, spheres or four-dimensional balls intersect or touch. |
 | `phys_sweep_aabb(minA,maxA,delta,minB,maxB)` | First blocking contact as a map, or nil if there is none. |
 | `phys_sweep_sphere(centerA,radiusA,delta,centerB,radiusB)` | First blocking contact of a moving circle, sphere or 4D ball with a static one. |
@@ -52,8 +53,21 @@ raven --vm examples/graphics/physics_drop_window.rvn
 ```
 
 The demos use fixed time steps and explicit gravity/velocity updates in Raven.
-For a full physics engine, broad-phase acceleration, dynamic multi-body
-constraints, friction, angular inertia and contact manifolds are still needed.
+For many entities, `phys_aabb_pairs([[minA,maxA],[minB,maxB],...])`
+uses an adaptive sweep axis, sorts intervals, and filters candidates on
+the remaining axes for exact strict interior overlap. All input boxes
+are validated first (same 2D, 3D or 4D dimension), and result pairs are
+unique and lexicographically ordered by original zero-based indices.
+Touching edges do not count. Inputs are bounded to 65,536 boxes,
+16,777,216 one-axis candidates and 262,144 returned pairs; overly dense
+scenes throw rather than allocate unbounded output. This is an
+instantaneous broadphase; for swept collision candidates expand
+bounds by the motion and perform the appropriate narrow-phase sweep.
+The engine still needs dynamic multi-body constraints, friction,
+angular inertia and contact manifolds for full rigid-body simulation.
+
+Run `raven --vm examples/graphics/physics_broadphase_preview.rvn` for
+a visual example (red boxes overlap; blue are isolated).
 The builtins work in the interpreter, Corvus and embedded standalone
 runtime; the optional C++ AOT backend does not yet expose these builtins.
 

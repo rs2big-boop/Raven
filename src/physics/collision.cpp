@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 
 namespace raven::physics {
@@ -34,6 +35,56 @@ bool aabb_overlap(Box a,Box b) {
     const auto n=a.min.size();
     validate_box(a,n);validate_box(b,n);
     return overlap_unchecked(a,b);
+}
+
+std::vector<OverlapPair> aabb_pairs(std::span<const AabbBounds> boxes,std::size_t n){
+    if(n<2||n>4)throw std::runtime_error("Physics box dimensions require 2, 3 or 4.");
+    if(boxes.size()>max_aabb_boxes)throw std::runtime_error("Physics broadphase box capacity exceeded.");
+    for(const auto& box:boxes)validate_box({Vector(box.min.data(),n),Vector(box.max.data(),n)},n);
+    if(boxes.size()<2)return {};
+    std::vector<std::uint32_t> order(boxes.size()),best;
+    std::iota(order.begin(),order.end(),std::uint32_t{0});
+    std::uint64_t best_count=std::numeric_limits<std::uint64_t>::max();
+    std::size_t axis=0;
+    // Choose a sweep axis with a low candidate count; skip needless sorts
+    // if an axis is already sparse. Dense scenes try every dimension.
+    for(std::size_t a=0;a<n;++a){
+        std::iota(order.begin(),order.end(),std::uint32_t{0});
+        std::sort(order.begin(),order.end(),[&](auto i,auto j){
+            const auto x=boxes[i].min[a],y=boxes[j].min[a];return x==y?i<j:x<y;
+        });
+        std::uint64_t count=0;
+        for(std::size_t i=0;i<order.size();++i){
+            const auto begin=order.begin()+static_cast<std::ptrdiff_t>(i+1);
+            const auto end=std::lower_bound(begin,order.end(),boxes[order[i]].max[a],
+                [&](auto index,double maximum){return boxes[index].min[a]<maximum;});
+            count+=static_cast<std::uint64_t>(end-begin);
+            if(count>=best_count)break; // cannot improve this axis
+        }
+        if(count<best_count){best_count=count;axis=a;best=order;}
+        if(best_count<=boxes.size()*8ull)break;
+    }
+    if(best_count>max_aabb_candidates)throw std::runtime_error("Physics broadphase candidate budget exceeded.");
+    std::vector<OverlapPair> result;
+    result.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(best_count,boxes.size()*4ull)));
+    for(std::size_t i=0;i<best.size();++i){
+        const auto a=best[i];const auto& first=boxes[a];
+        for(std::size_t j=i+1;j<best.size();++j){
+            const auto b=best[j];const auto& second=boxes[b];
+            if(second.min[axis]>=first.max[axis])break;
+            bool overlap=true;
+            for(std::size_t k=0;k<n;++k){
+                if(k==axis)continue; // sorted min and positive extents imply overlap on sweep axis
+                if(first.max[k]<=second.min[k]||first.min[k]>=second.max[k]){overlap=false;break;}
+            }
+            if(overlap){
+                if(result.size()>=max_aabb_pairs)throw std::runtime_error("Physics broadphase pair capacity exceeded.");
+                result.emplace_back(std::min(a,b),std::max(a,b));
+            }
+        }
+    }
+    std::sort(result.begin(),result.end());
+    return result;
 }
 
 bool sphere_overlap(Vector a,double ra,Vector b,double rb) {

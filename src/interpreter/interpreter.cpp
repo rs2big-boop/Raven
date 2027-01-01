@@ -778,7 +778,9 @@ void Interpreter::register_builtins() {
         (*m)["placeholder_bytes"]=Value(static_cast<double>(s.placeholder_bytes));
         (*m)["images"]=Value(static_cast<double>(s.images));
         (*m)["image_capacity_bytes"]=Value(static_cast<double>(s.image_capacity_bytes));
-        (*m)["image_paint_capacity_bytes"]=Value(static_cast<double>(s.image_paint_capacity_bytes));return Value(m);
+        (*m)["image_paint_capacity_bytes"]=Value(static_cast<double>(s.image_paint_capacity_bytes));
+        (*m)["radio_groups"]=Value(static_cast<double>(s.radio_groups));
+        (*m)["radio_group_capacity_bytes"]=Value(static_cast<double>(s.radio_group_capacity_bytes));return Value(m);
     });
     const auto ui_bool=[](const Value& v) {
         if(!v.is_bool())throw std::runtime_error("UI flag expects a boolean.");
@@ -858,6 +860,7 @@ void Interpreter::register_builtins() {
         else if(name=="label")kind=WidgetKind::Label;
         else if(name=="button")kind=WidgetKind::Button;
         else if(name=="checkbox")kind=WidgetKind::CheckBox;
+        else if(name=="radio")kind=WidgetKind::Radio;
         else if(name=="text")kind=WidgetKind::TextField;
         else if(name=="slider")kind=WidgetKind::Slider;
         else if(name=="progress")kind=WidgetKind::Progress;
@@ -1298,6 +1301,47 @@ void Interpreter::register_builtins() {
         graphics::blit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_coord(a[2]),gfx_coord(a[3]),
                        static_cast<uint8_t>(gfx_int(a[4],"opacity",0,255))); return Value();
     });
+    def("gfx_clear_rgba",5,[gfx_handle,gfx_color,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        auto color=gfx_color(a,1);color.a=static_cast<std::uint8_t>(gfx_int(a[4],"alpha",0,255));
+        graphics::clear(gfx_handle(a[0]),color);return Value();
+    });
+    def("gfx_pixel_rgba",7,[gfx_handle,gfx_coord,gfx_color,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        auto color=gfx_color(a,3);color.a=static_cast<std::uint8_t>(gfx_int(a[6],"alpha",0,255));
+        graphics::pixel(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]),color);return Value();
+    });
+    def("gfx_get_pixel_rgba",3,[gfx_handle,gfx_coord](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto c=graphics::get_pixel(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
+            Value(static_cast<double>(c.r)),Value(static_cast<double>(c.g)),Value(static_cast<double>(c.b)),Value(static_cast<double>(c.a))}));
+    });
+    def("gfx_blit_sprites",3,[gfx_handle,gfx_coord,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
+        if(!a[2].is_array()||!a[2].as_array())
+            throw std::runtime_error("Sprite batch expects a bounded array of sprite commands.");
+        std::vector<Value> entries;
+        {
+            const auto outer=a[2].as_array();
+            std::lock_guard lock(concurrency::ContainerLock::get_mutex(outer.get()));
+            if(outer->size()>graphics::max_sprite_commands)
+                throw std::runtime_error("Sprite batch capacity exceeded.");
+            entries=*outer;
+        }
+        std::vector<graphics::Sprite> sprites;sprites.reserve(entries.size());
+        for(const auto& entry:entries){
+            if(!entry.is_array()||!entry.as_array())
+                throw std::runtime_error("Sprite command requires an array.");
+            const auto inner=entry.as_array();
+            std::lock_guard lock(concurrency::ContainerLock::get_mutex(inner.get()));
+            const auto& row=*inner;
+            if(row.size()!=9&&row.size()!=11)
+                throw std::runtime_error("Sprite expects [sx,sy,sw,sh,x,y,w,h,opacity] with optional two flip flags.");
+            sprites.push_back({gfx_int(row[0],"source x",0,4096),gfx_int(row[1],"source y",0,4096),
+                gfx_int(row[2],"source width",1,4096),gfx_int(row[3],"source height",1,4096),
+                gfx_coord(row[4]),gfx_coord(row[5]),gfx_int(row[6],"sprite width",1,4096),gfx_int(row[7],"sprite height",1,4096),
+                static_cast<std::uint8_t>(gfx_int(row[8],"opacity",0,255)),
+                row.size()==11&&ui_bool(row[9]),row.size()==11&&ui_bool(row[10])});
+        }
+        graphics::blit_sprites(gfx_handle(a[0]),gfx_handle(a[1]),sprites);return Value();
+    });
     const auto gfx_number = [](const Value& value) -> double {
         if (!value.is_number() || !std::isfinite(value.as_number()))
             throw std::runtime_error("Graphics geometry expects finite numbers.");
@@ -1646,6 +1690,44 @@ void Interpreter::register_builtins() {
     def("phys_aabb_overlap", 4, [phys_vector](Interpreter&, const std::vector<Value>& a) -> Value {
         auto amin=phys_vector(a[0]),amax=phys_vector(a[1]),bmin=phys_vector(a[2]),bmax=phys_vector(a[3]);
         return Value(physics::aabb_overlap({amin,amax},{bmin,bmax}));
+    });
+    def("phys_aabb_pairs",1,[](Interpreter&,const std::vector<Value>& a)->Value{
+        if(!a[0].is_array()||!a[0].as_array())throw std::runtime_error("Physics broadphase expects a box array.");
+        std::vector<Value> entries;
+        {
+            const auto outer=a[0].as_array();
+            std::lock_guard lock(concurrency::ContainerLock::get_mutex(outer.get()));
+            if(outer->size()>physics::max_aabb_boxes)throw std::runtime_error("Physics broadphase box capacity exceeded.");
+            entries=*outer;
+        }
+        std::vector<physics::AabbBounds> boxes;boxes.reserve(entries.size());
+        std::size_t dims=0;
+        for(const auto& entry:entries){
+            if(!entry.is_array()||!entry.as_array())throw std::runtime_error("Physics box expects [min,max].");
+            Value lo,hi;
+            {
+                const auto pair=entry.as_array();std::lock_guard lock(concurrency::ContainerLock::get_mutex(pair.get()));
+                if(pair->size()!=2)throw std::runtime_error("Physics box expects [min,max].");
+                lo=(*pair)[0];hi=(*pair)[1];
+            }
+            physics::AabbBounds box;
+            const auto copy=[&](const Value& v,std::array<double,4>& out){
+                if(!v.is_array()||!v.as_array())throw std::runtime_error("Physics vector expects an array.");
+                const auto items=v.as_array();std::lock_guard lock(concurrency::ContainerLock::get_mutex(items.get()));
+                if(!dims)dims=items->size();
+                if(dims<2||dims>4||items->size()!=dims)throw std::runtime_error("Physics vectors must have matching dimensions of 2, 3 or 4.");
+                for(std::size_t i=0;i<dims;++i){
+                    if(!(*items)[i].is_number())throw std::runtime_error("Physics vector requires numbers.");
+                    out[i]=(*items)[i].as_number();
+                }
+            };
+            copy(lo,box.min);copy(hi,box.max);boxes.push_back(box);
+        }
+        const auto pairs=physics::aabb_pairs(boxes,dims?dims:2);
+        auto out=std::make_shared<std::vector<Value>>();out->reserve(pairs.size());
+        for(const auto& [i,j]:pairs)out->emplace_back(std::make_shared<std::vector<Value>>(
+            std::initializer_list<Value>{Value(static_cast<double>(i)),Value(static_cast<double>(j))}));
+        return Value(out);
     });
     def("phys_sphere_overlap", 4, [phys_vector,phys_scalar](Interpreter&, const std::vector<Value>& a) -> Value {
         auto ac=phys_vector(a[0]),bc=phys_vector(a[2]);
