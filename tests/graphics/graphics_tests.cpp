@@ -883,3 +883,88 @@ TEST(GraphicsTest, RetainedUIResourceCapsAndCloseReclaimNodes) {
     for(auto tree:trees)ui::close(tree);
     EXPECT_THROW(ui::create({D::Row,-1,0,0,0,0}),std::runtime_error);
 }
+
+TEST(GraphicsTest, RetainedWidgetsFocusActivationDisabledAndCachedPaint) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    const auto a=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    const auto b=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    const auto c=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,a,{K::Button,"Run",true,false});
+    ui::widget(t,b,{K::CheckBox,"Cache",true,false});
+    ui::widget(t,c,{K::Button,"Disabled",false,false});
+    ui::layout(t,120,32);
+    auto frame=gfx::canvas(120,32);
+    EXPECT_TRUE(ui::render(t,frame));EXPECT_FALSE(ui::render(t,frame));
+    EXPECT_EQ(ui::stats(t).widgets,3u);
+    EXPECT_EQ(ui::stats(t).paint_passes,1u);EXPECT_EQ(ui::stats(t).paint_hits,1u);
+    auto e=ui::dispatch(t,{100,5,0,0,false},1,false);
+    EXPECT_EQ(e.focus,a);EXPECT_EQ(e.hover,ui::no_node);
+    EXPECT_TRUE(ui::render(t,frame));EXPECT_FALSE(ui::render(t,frame));
+    e=ui::dispatch(t,{100,5,0,0,false},1,true);
+    EXPECT_EQ(e.focus,b);EXPECT_EQ(e.activated,b);EXPECT_TRUE(e.checked);
+    EXPECT_TRUE(ui::checked(t,b));EXPECT_TRUE(ui::render(t,frame));
+    e=ui::dispatch(t,{100,5,5,5,true},0,true); // one activation, press position wins
+    EXPECT_EQ(e.activated,a);EXPECT_EQ(e.focus,a);
+    e=ui::dispatch(t,{5,5,100,5,true},0,false);
+    EXPECT_EQ(e.activated,ui::no_node);EXPECT_EQ(e.focus,ui::no_node);
+    e=ui::dispatch(t,{5,5,0,0,false},-1,true);
+    EXPECT_EQ(e.activated,b);EXPECT_FALSE(ui::checked(t,b));
+    auto colors=ui::Theme{};colors.background={1,2,3};colors.button={10,20,30};
+    ui::theme(t,colors);EXPECT_TRUE(ui::render(t,frame));
+    ui::theme(t,colors);EXPECT_FALSE(ui::render(t,frame));
+    EXPECT_TRUE(ui::render(t,frame,true));
+    EXPECT_THROW(ui::widget(t,0,{K::Button,"invalid",true,false}),std::runtime_error);
+    EXPECT_THROW(ui::widget(t,a,{K::Label,std::string(257,'a'),true,false}),std::runtime_error);
+    EXPECT_THROW(ui::checked(t,a),std::runtime_error);
+    auto other=gfx::canvas(120,32);EXPECT_TRUE(ui::render(t,other));
+    gfx::close(other);EXPECT_THROW(ui::render(t,other),std::runtime_error);
+    gfx::close(frame);ui::close(t);
+}
+
+TEST(GraphicsTest, RetainedWidgetTextClipsToItsBounds) {
+    namespace ui=gfx::ui;using D=ui::Direction;
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    auto left=ui::add(t,0,{D::Leaf,14,0,0,0,0});
+    ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,left,{ui::WidgetKind::Label,"WWWWWWWW",true,false});
+    ui::layout(t,40,20);
+    auto frame=gfx::canvas(40,20);
+    auto theme=ui::Theme{};
+    theme.background={7,8,9};theme.foreground={255,255,255};theme.scale=1;
+    ui::theme(t,theme);ui::render(t,frame);
+    bool drawn=false;
+    for(int y=0;y<20;++y)for(int x=0;x<40;++x){
+        if(x>=14)EXPECT_EQ(gfx::get_pixel(frame,x,y),theme.background);
+        else if(gfx::get_pixel(frame,x,y)!=theme.background)drawn=true;
+    }
+    EXPECT_TRUE(drawn);
+    gfx::close(frame);ui::close(t);
+}
+
+TEST(GraphicsTest, RetainedWidgetBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let t=gfx_ui_create(["row",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        let b=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,a,["button","Run",true,false]);
+        gfx_ui_widget(t,b,["checkbox","Save",true,false]);
+        gfx_ui_layout(t,80,30);
+        let frame=gfx_canvas(80,30);
+        println(gfx_ui_render(t,frame,false));
+        println(gfx_ui_render(t,frame,false));
+        let input={"mouse_x":0,"mouse_y":0,"left_press_x":60,"left_press_y":10,"mouse_pressed":1};
+        let e=gfx_ui_dispatch(t,input,0,false);
+        println(e.activated,e.focus,e.checked,gfx_ui_checked(t,b));
+        println(gfx_ui_render(t,frame,false));
+        println(gfx_ui_render(t,frame,false));
+        gfx_close(frame);gfx_ui_close(t);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true\nfalse\n2 2 true true\ntrue\nfalse\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

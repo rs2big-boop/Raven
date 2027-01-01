@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include "raven/graphics/engine.hpp"
 
 namespace raven::graphics::ui {
 
@@ -25,6 +27,8 @@ struct Rect {
 struct Stats {
     std::size_t nodes,capacity_bytes;
     std::uint64_t layout_passes,cache_hits;
+    std::size_t widgets,widget_capacity_bytes,paint_capacity_bytes,label_bytes;
+    std::uint64_t paint_passes,paint_hits;
 };
 
 // Retained layout tree. Node IDs are stable until the tree is closed; root is 0.
@@ -37,5 +41,29 @@ bool layout(TreeHandle, int width, int height);
 Rect rect(TreeHandle, NodeId);
 NodeId hit(TreeHandle, int x, int y);
 Stats stats(TreeHandle);
+
+enum class WidgetKind { Panel, Label, Button, CheckBox };
+struct WidgetSpec {
+    WidgetKind kind=WidgetKind::Label;
+    std::string label;
+    bool enabled=true,checked=false;
+    bool operator==(const WidgetSpec&) const = default;
+};
+struct Theme {
+    Color background{14,21,34},panel{24,38,58},button{37,70,101},hover{42,105,143},
+          focus{49,128,190},disabled{45,52,64},foreground{230,242,251},accent{82,201,211};
+    int scale=2;
+    bool operator==(const Theme&) const = default;
+};
+struct PointerInput {int x=0,y=0,press_x=0,press_y=0;bool pressed=false;};
+struct Event {NodeId activated=no_node,focus=no_node,hover=no_node;bool checked=false,redraw=false;};
+void widget(TreeHandle,NodeId,WidgetSpec);
+bool checked(TreeHandle,NodeId);
+void theme(TreeHandle,Theme);
+// Tab direction -1/0/+1; keyboard activation is coalesced with pointer press.
+Event dispatch(TreeHandle,PointerInput,int tab_direction,bool activate);
+// Repaints the viewport in one renderer lock only when dirty, target changes,
+// or explicitly forced. Layout must match the destination canvas.
+bool render(TreeHandle,Handle canvas,bool force=false);
 
 }

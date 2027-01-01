@@ -5,6 +5,7 @@ All notable changes to the Raven programming language are documented in this fil
 ## [Unreleased]
 
 ### Added
+- Retained UI panel, label, button and checkbox controls, focus/event routing, theme colors and cached single-lock clipped painting.
 - Retained native GUI layout trees, weighted row/column containers, cached geometry and hit testing for Raven Graphics applications.
 - Bounded batch model-to-world scale, rotation and translation for 3D and 4D vertex arrays.
 - OBJ per-corner texture coordinates and validated indexed textured mesh batching, with a procedural textured model demo.

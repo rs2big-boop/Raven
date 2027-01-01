@@ -750,7 +750,75 @@ void Interpreter::register_builtins() {
         (*m)["nodes"]=Value(static_cast<double>(s.nodes));
         (*m)["capacity_bytes"]=Value(static_cast<double>(s.capacity_bytes));
         (*m)["layout_passes"]=Value(static_cast<double>(s.layout_passes));
-        (*m)["cache_hits"]=Value(static_cast<double>(s.cache_hits));return Value(m);
+        (*m)["cache_hits"]=Value(static_cast<double>(s.cache_hits));
+        (*m)["widgets"]=Value(static_cast<double>(s.widgets));
+        (*m)["widget_capacity_bytes"]=Value(static_cast<double>(s.widget_capacity_bytes));
+        (*m)["paint_capacity_bytes"]=Value(static_cast<double>(s.paint_capacity_bytes));
+        (*m)["label_bytes"]=Value(static_cast<double>(s.label_bytes));
+        (*m)["paint_passes"]=Value(static_cast<double>(s.paint_passes));
+        (*m)["paint_hits"]=Value(static_cast<double>(s.paint_hits));return Value(m);
+    });
+    const auto ui_bool=[](const Value& v) {
+        if(!v.is_bool())throw std::runtime_error("UI flag expects a boolean.");
+        return v.as_bool();
+    };
+    def("gfx_ui_widget",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        using graphics::ui::WidgetKind;
+        if(!a[2].is_array()||a[2].as_array()->size()!=4)
+            throw std::runtime_error("UI widget expects [kind,label,enabled,checked].");
+        const auto& spec=*a[2].as_array();
+        if(!spec[0].is_string()||!spec[1].is_string())
+            throw std::runtime_error("UI widget type and label must be strings.");
+        if(spec[1].as_string().size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
+        auto kind=WidgetKind::Label;
+        const auto& name=spec[0].as_string();
+        if(name=="panel")kind=WidgetKind::Panel;
+        else if(name=="label")kind=WidgetKind::Label;
+        else if(name=="button")kind=WidgetKind::Button;
+        else if(name=="checkbox")kind=WidgetKind::CheckBox;
+        else throw std::runtime_error("Invalid UI widget type.");
+        graphics::ui::widget(ui_handle(a[0]),ui_node(a[1]),{kind,spec[1].as_string(),ui_bool(spec[2]),ui_bool(spec[3])});
+        return Value();
+    });
+    def("gfx_ui_checked",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::checked(ui_handle(a[0]),ui_node(a[1])));
+    });
+    def("gfx_ui_theme",2,[ui_handle,gfx_color,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[1].is_array()||a[1].as_array()->size()!=9)
+            throw std::runtime_error("UI theme expects eight RGB arrays and text scale.");
+        const auto& values=*a[1].as_array();
+        auto color=[&](std::size_t i){
+            if(!values[i].is_array()||values[i].as_array()->size()!=3)
+                throw std::runtime_error("UI theme color must have three components.");
+            return gfx_color(*values[i].as_array(),0);
+        };
+        graphics::ui::theme(ui_handle(a[0]),{color(0),color(1),color(2),color(3),color(4),
+            color(5),color(6),color(7),gfx_int(values[8],"UI font scale",1,4)});
+        return Value();
+    });
+    def("gfx_ui_dispatch",4,[ui_handle,gfx_coord,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[1].is_map())throw std::runtime_error("UI dispatch expects a gfx_poll input map.");
+        const auto& input=*a[1].as_map();
+        auto field=[&](const char* name)->const Value& {
+            const auto it=input.find(name);
+            if(it==input.end())throw std::runtime_error(std::string("Missing UI input field: ")+name);
+            return it->second;
+        };
+        const auto& mask=field("mouse_pressed");
+        if(!mask.is_number()||!std::isfinite(mask.as_number())||mask.as_number()<0||
+           mask.as_number()>4294967295.0||std::trunc(mask.as_number())!=mask.as_number())
+            throw std::runtime_error("Invalid UI mouse pressed mask.");
+        const bool pressed=(static_cast<std::uint32_t>(mask.as_number())&1u)!=0;
+        auto event=graphics::ui::dispatch(ui_handle(a[0]),
+            {gfx_coord(field("mouse_x")),gfx_coord(field("mouse_y")),gfx_coord(field("left_press_x")),
+             gfx_coord(field("left_press_y")),pressed},gfx_int(a[2],"tab direction",-1,1),ui_bool(a[3]));
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        auto id=[](graphics::ui::NodeId n){return Value(n==graphics::ui::no_node?-1.:static_cast<double>(n));};
+        (*m)["activated"]=id(event.activated);(*m)["focus"]=id(event.focus);(*m)["hover"]=id(event.hover);
+        (*m)["checked"]=Value(event.checked);(*m)["redraw"]=Value(event.redraw);return Value(m);
+    });
+    def("gfx_ui_render",3,[ui_handle,gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::render(ui_handle(a[0]),gfx_handle(a[1]),ui_bool(a[2])));
     });
     def("gfx_available", 0, [gfx_require_window_permission](Interpreter& interp, const std::vector<Value>&) -> Value {
         gfx_require_window_permission(interp,"gfx_available");

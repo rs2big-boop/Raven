@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
+#include <utility>
 
 namespace raven::graphics::ui {
 namespace {
@@ -24,11 +25,22 @@ struct Node {
     int measured_width=0,measured_height=0;
     Rect bounds{};
 };
+struct Widget {
+    NodeId id;
+    WidgetSpec spec;
+};
 struct Tree {
     std::vector<Node> nodes;
+    // Widget state is separate: pure layout nodes retain their 64-byte record.
+    std::vector<Widget> widgets;
+    std::vector<UiPaint> paint;
+    Theme colors;
+    NodeId focus=no_node,hover=no_node;
+    Handle last_canvas=0;
+    bool redraw=true;
     bool dirty=true;
     int width=-1,height=-1;
-    std::uint64_t passes=0,hits=0;
+    std::uint64_t passes=0,hits=0,paint_passes=0,paint_hits=0;
 
     explicit Tree(Spec root){validate(root);nodes.push_back(Node{root});}
     Node& get(NodeId id){
@@ -48,9 +60,15 @@ struct Tree {
         p.last=child;++p.children;dirty=true;
         return child;
     }
+    auto widget_at(NodeId id) {
+        return std::lower_bound(widgets.begin(),widgets.end(),id,[](const Widget& w,NodeId key){return w.id<key;});
+    }
     void set(NodeId id,Spec s){
         validate(s);
         auto& node=get(id);
+        const auto existing=widget_at(id);
+        if(s.direction!=Direction::Leaf&&existing!=widgets.end()&&existing->id==id&&existing->spec.kind!=WidgetKind::Panel)
+            throw std::runtime_error("Only panels can be container widgets.");
         if(s.direction==Direction::Leaf&&node.children)
             throw std::runtime_error("A node with children cannot become a leaf.");
         if(node.spec!=s){node.spec=s;dirty=true;}
@@ -116,7 +134,98 @@ struct Tree {
                 cursor+=extent+gap;
             }
         }
-        width=w;height=h;dirty=false;++passes;return true;
+        width=w;height=h;dirty=false;redraw=true;++passes;return true;
+    }
+    NodeId hit(int x,int y) const {
+        require_layout();
+        for(std::size_t i=nodes.size();i-->0;){
+            const auto b=nodes[i].bounds;
+            if(x>=b.x&&y>=b.y&&x<b.x+b.width&&y<b.y+b.height)return static_cast<NodeId>(i);
+        }
+        return no_node;
+    }
+    bool interactive(const Widget& w) const {
+        const auto b=nodes[w.id].bounds;
+        return w.spec.enabled&&b.width>0&&b.height>0&&
+            (w.spec.kind==WidgetKind::Button||w.spec.kind==WidgetKind::CheckBox);
+    }
+    bool interactive(NodeId id){
+        auto it=widget_at(id);
+        return it!=widgets.end()&&it->id==id&&interactive(*it);
+    }
+    void configure(NodeId id,WidgetSpec spec) {
+        auto& n=get(id);
+        if(spec.label.size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
+        if(spec.kind!=WidgetKind::Panel&&spec.kind!=WidgetKind::Label&&
+           spec.kind!=WidgetKind::Button&&spec.kind!=WidgetKind::CheckBox)
+            throw std::runtime_error("Invalid UI widget type.");
+        if(spec.kind!=WidgetKind::Panel&&n.spec.direction!=Direction::Leaf)
+            throw std::runtime_error("Only panels can be container widgets.");
+        if(spec.kind!=WidgetKind::CheckBox&&spec.checked)
+            throw std::runtime_error("Only checkboxes have checked state.");
+        auto it=widget_at(id);
+        if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec)});redraw=true;}
+        else if(it->spec!=spec){it->spec=std::move(spec);redraw=true;}
+        if(focus==id&&!interactive(id)){focus=no_node;redraw=true;}
+        if(hover==id&&!interactive(id)){hover=no_node;redraw=true;}
+    }
+    NodeId cycle_focus(int direction){
+        if(widgets.empty())return no_node;
+        const auto it=widget_at(focus);
+        const auto count=widgets.size();
+        std::size_t start=it!=widgets.end()&&it->id==focus?
+            static_cast<std::size_t>(it-widgets.begin()):(direction>0?count-1:0);
+        for(std::size_t n=1;n<=count;++n){
+            const auto i=direction>0?(start+n)%count:(start+count-(n%count))%count;
+            if(interactive(widgets[i]))return widgets[i].id;
+        }
+        return no_node;
+    }
+    Event dispatch(PointerInput input,int tab,bool activate){
+        require_layout();
+        if(tab<-1||tab>1)throw std::runtime_error("UI tab direction requires -1, 0 or 1.");
+        const auto old_focus=focus,old_hover=hover;
+        auto target=hit(input.x,input.y);
+        hover=interactive(target)?target:no_node;
+        if(!interactive(focus))focus=no_node;
+        NodeId activated=no_node;
+        if(input.pressed){
+            target=hit(input.press_x,input.press_y);
+            focus=interactive(target)?target:no_node;
+            activated=focus;
+        }else{
+            if(tab)focus=cycle_focus(tab);
+            if(activate)activated=focus;
+        }
+        bool checked=false;
+        if(activated!=no_node){
+            auto& spec=widget_at(activated)->spec;
+            if(spec.kind==WidgetKind::CheckBox){spec.checked=!spec.checked;checked=spec.checked;redraw=true;}
+        }
+        if(old_focus!=focus||old_hover!=hover)redraw=true;
+        return {activated,focus,hover,checked,redraw};
+    }
+    bool render(Handle canvas,bool force){
+        require_layout();
+        if(!force&&!redraw&&last_canvas==canvas){graphics::validate_ui_canvas(canvas,width,height);++paint_hits;return false;}
+        paint.clear();paint.reserve(widgets.size());
+        for(const auto& w:widgets){
+            const auto b=nodes[w.id].bounds;
+            const auto& s=w.spec;
+            const bool control=s.kind==WidgetKind::Button||s.kind==WidgetKind::CheckBox;
+            Color background=s.kind==WidgetKind::Panel?colors.panel:colors.button;
+            if(control){
+                if(!s.enabled)background=colors.disabled;
+                else if(w.id==hover)background=colors.hover;
+                else if(w.id==focus)background=colors.focus;
+            }
+            paint.push_back({b.x,b.y,b.width,b.height,background,colors.foreground,colors.accent,s.label,
+                s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked});
+        }
+        // UI registry -> graphics registry is the only lock order. The
+        // renderer never calls back into the UI registry. No text copies.
+        graphics::paint_ui(canvas,width,height,colors.background,colors.scale,paint);
+        last_canvas=canvas;redraw=false;++paint_passes;return true;
     }
 };
 class Registry {
@@ -161,15 +270,35 @@ Rect rect(TreeHandle h,NodeId id){
 }
 NodeId hit(TreeHandle h,int x,int y){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);t.require_layout();
-    // Siblings are disjoint; newer descendants follow their ancestors.
-    for(std::size_t i=t.nodes.size();i-->0;){
-        const auto b=t.nodes[i].bounds;
-        if(x>=b.x&&y>=b.y&&x<b.x+b.width&&y<b.y+b.height)return static_cast<NodeId>(i);
-    }
-    return no_node;
+    return t.hit(x,y);
 }
 Stats stats(TreeHandle h){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
-    return {t.nodes.size(),t.nodes.capacity()*sizeof(Node),t.passes,t.hits};
+    std::size_t label_bytes=0;
+    for(const auto& w:t.widgets)label_bytes+=w.spec.label.size();
+    return {t.nodes.size(),t.nodes.capacity()*sizeof(Node),t.passes,t.hits,
+        t.widgets.size(),t.widgets.capacity()*sizeof(Widget),t.paint.capacity()*sizeof(UiPaint),
+        label_bytes,t.paint_passes,t.paint_hits};
+}
+void widget(TreeHandle h,NodeId id,WidgetSpec s){
+    auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure(id,std::move(s));
+}
+bool checked(TreeHandle h,NodeId id){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    auto it=t.widget_at(id);
+    if(it==t.widgets.end()||it->id!=id||it->spec.kind!=WidgetKind::CheckBox)
+        throw std::runtime_error("UI checked state requires a checkbox.");
+    return it->spec.checked;
+}
+void theme(TreeHandle h,Theme value){
+    if(value.scale<1||value.scale>4)throw std::runtime_error("UI theme text scale requires 1..4.");
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    if(t.colors!=value){t.colors=value;t.redraw=true;}
+}
+Event dispatch(TreeHandle h,PointerInput input,int tab,bool activate){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).dispatch(input,tab,activate);
+}
+bool render(TreeHandle h,Handle canvas,bool force){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).render(canvas,force);
 }
 }

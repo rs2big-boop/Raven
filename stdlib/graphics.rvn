@@ -87,3 +87,10 @@ fn graphics_ui_rect(tree,node) { return gfx_ui_rect(tree,node); }
 fn graphics_ui_clicked(tree,node,input) {
     return input.mouse_pressed%2==1 && gfx_ui_hit(tree,input.left_press_x,input.left_press_y)==node;
 }
+fn graphics_ui_widget(tree,node,kind,label,enabled,checked) {
+    gfx_ui_widget(tree,node,[kind,label,enabled,checked]);
+}
+fn graphics_ui_render(tree,canvas,force) { return gfx_ui_render(tree,canvas,force); }
+fn graphics_ui_dispatch(tree,input,tab,activate) {
+    return gfx_ui_dispatch(tree,input,tab,activate);
+}

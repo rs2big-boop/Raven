@@ -504,8 +504,8 @@ Color get_pixel(Handle id,int x,int y) {
     if (x<0||y<0||x>=c.width||y>=c.height) throw std::runtime_error("Pixel is outside canvas.");
     return c.pixels[static_cast<std::size_t>(y)*c.width+x];
 }
-void rectangle(Handle id,int x,int y,int w,int h,Color color) {
-    auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);
+namespace {
+void fill_rect(Canvas& c,int x,int y,int w,int h,Color color) {
     if(w<0||h<0) throw std::runtime_error("Rectangle dimensions must be nonnegative.");
     const int x0=std::max(x,0), y0=std::max(y,0);
     const auto x1=std::min<std::int64_t>(c.width,static_cast<std::int64_t>(x)+w);
@@ -515,6 +515,10 @@ void rectangle(Handle id,int x,int y,int w,int h,Color color) {
         auto first=c.pixels.begin()+static_cast<std::size_t>(yy)*c.width+x0;
         std::fill(first,first+(x1-x0),color);
     }
+}
+}
+void rectangle(Handle id,int x,int y,int w,int h,Color color) {
+    auto& e=engine();std::lock_guard lock(e.mutex);fill_rect(e.get(id),x,y,w,h,color);
 }
 void line(Handle id,int ax,int ay,int bx,int by,Color color) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);
@@ -642,17 +646,18 @@ bool key_released(Handle id,const std::string& name) {
 TextSize text_size(std::string_view str,int scale) {
     return layout_text(str,scale,[](char,int,int){});
 }
-void text(Handle id,int x,int y,std::string_view str,int scale,Color color) {
-    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+namespace {
+void text_clipped(Canvas& c,int x,int y,std::string_view str,int scale,Color color,
+                  int clip_x0,int clip_y0,int clip_x1,int clip_y1) {
     layout_text(str,scale,[&](char ch,int dx,int dy){
         const std::int64_t gx=static_cast<std::int64_t>(x)+dx,gy=static_cast<std::int64_t>(y)+dy;
-        if(gx>=c.width||gy>=c.height||gx+5*scale<=0||gy+7*scale<=0)return;
+        if(gx>=clip_x1||gy>=clip_y1||gx+5*scale<=clip_x0||gy+7*scale<=clip_y0)return;
         const auto& rows=detail::font5x7[static_cast<unsigned char>(ch)-32];
         for(int r=0;r<7;++r)for(int q=0;q<5;++q){
             if(!(rows[r]&(1<<(4-q))))continue;
             const auto ax=gx+q*scale,ay=gy+r*scale;
-            const auto x0=std::max<std::int64_t>(0,ax),y0=std::max<std::int64_t>(0,ay);
-            const auto x1=std::min<std::int64_t>(c.width,ax+scale),y1=std::min<std::int64_t>(c.height,ay+scale);
+            const auto x0=std::max<std::int64_t>(clip_x0,ax),y0=std::max<std::int64_t>(clip_y0,ay);
+            const auto x1=std::min<std::int64_t>(clip_x1,ax+scale),y1=std::min<std::int64_t>(clip_y1,ay+scale);
             if(x0>=x1||y0>=y1)continue;
             for(auto yy=y0;yy<y1;++yy){
                 auto first=c.pixels.begin()+static_cast<std::size_t>(yy)*c.width+x0;
@@ -660,6 +665,47 @@ void text(Handle id,int x,int y,std::string_view str,int scale,Color color) {
             }
         }
     });
+}
+}
+void text(Handle id,int x,int y,std::string_view str,int scale,Color color) {
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    text_clipped(c,x,y,str,scale,color,0,0,c.width,c.height);
+}
+void validate_ui_canvas(Handle id,int width,int height){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
+}
+void paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
+    if(scale<1||scale>4)throw std::runtime_error("UI text scale must be 1..4.");
+    // Validate all input before modifying the destination.
+    for(const auto& p:widgets){
+        if(p.x<0||p.y<0||p.width<0||p.height<0||p.x>width||p.y>height||
+           p.width>width-p.x||p.height>height-p.y||p.text.size()>256)
+            throw std::runtime_error("Invalid UI paint command.");
+    }
+    std::fill(c.pixels.begin(),c.pixels.end(),background);c.reset_depth();
+    for(const auto& p:widgets){
+        if(!p.width||!p.height)continue;
+        if(p.fill)fill_rect(c,p.x,p.y,p.width,p.height,p.background);
+        if(p.focus){
+            fill_rect(c,p.x,p.y,p.width,1,p.accent);
+            fill_rect(c,p.x,p.y+p.height-1,p.width,1,p.accent);
+            fill_rect(c,p.x,p.y,1,p.height,p.accent);
+            fill_rect(c,p.x+p.width-1,p.y,1,p.height,p.accent);
+        }
+        int text_x=p.x+std::min(8,p.width);
+        if(p.checkbox&&p.width>=14&&p.height>=14){
+            const int side=std::min({14,p.width-4,p.height-4});
+            const int bx=p.x+4,by=p.y+(p.height-side)/2;
+            fill_rect(c,bx,by,side,side,p.accent);
+            if(!p.checked&&side>2)fill_rect(c,bx+1,by+1,side-2,side-2,p.background);
+            text_x=bx+side+4;
+        }
+        const int ty=p.y+std::max(0,(p.height-8*scale)/2);
+        text_clipped(c,text_x,ty,p.text,scale,p.foreground,p.x,p.y,p.x+p.width,p.y+p.height);
+    }
 }
 bool save_ppm(Handle id,const std::string& path) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);

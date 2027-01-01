@@ -67,6 +67,17 @@ struct TextSize { int width, height; };
 TextSize text_size(std::string_view text, int scale);
 void text(Handle, int x, int y, std::string_view text, int scale, Color);
 
+// Single-lock software UI paint batch. Text is clipped to each widget.
+struct UiPaint {
+    int x,y,width,height;
+    Color background,foreground,accent;
+    std::string_view text;
+    bool fill,focus,checkbox,checked;
+};
+void validate_ui_canvas(Handle,int width,int height);
+void paint_ui(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>);
+
+
 bool save_ppm(Handle, const std::string& path);
 // P6 RGB images are ordinary headless canvases and share canvas limits.
 Handle load_ppm(const std::string& path);

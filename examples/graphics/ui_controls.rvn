@@ -1,0 +1,42 @@
+// Native retained widgets, theme, keyboard focus and cached repaint.
+let W=640;let H=320;
+let window=gfx_open("Raven UI Controls",W,H);
+let ui=gfx_ui_create(["column",0,0,0,20,12]);
+let title=gfx_ui_add(ui,0,["leaf",0,48,0,0,0]);
+let body=gfx_ui_add(ui,0,["column",0,0,1,12,8]);
+let run=gfx_ui_add(ui,body,["leaf",0,40,0,0,0]);
+let save=gfx_ui_add(ui,body,["leaf",0,40,0,0,0]);
+let disabled=gfx_ui_add(ui,body,["leaf",0,40,0,0,0]);
+let status=gfx_ui_add(ui,body,["leaf",0,0,1,0,0]);
+gfx_ui_widget(ui,title,["label","RAVEN / RETAINED CONTROLS",true,false]);
+gfx_ui_widget(ui,body,["panel","",true,false]);
+gfx_ui_widget(ui,run,["button","Run task",true,false]);
+gfx_ui_widget(ui,save,["checkbox","Save automatically",true,false]);
+gfx_ui_widget(ui,disabled,["button","Disabled",false,false]);
+gfx_ui_widget(ui,status,["label","Tab / Shift+Tab / Space / Enter",true,false]);
+gfx_ui_theme(ui,[[14,21,34],[24,38,58],[37,70,101],[42,105,143],
+    [49,128,190],[45,52,64],[230,242,251],[82,201,211],2]);
+let running=true;let frames=0;
+while(running){
+    gfx_ui_layout(ui,W,H);
+    let input=gfx_poll(window);
+    if(input.quit||gfx_key(window,"Escape")){running=false;continue;}
+    let tab=0;
+    if(gfx_key_pressed(window,"Tab")){
+        tab=1;
+        if(gfx_key(window,"Left Shift")||gfx_key(window,"Right Shift")){tab=-1;}
+    }
+    let e=gfx_ui_dispatch(ui,input,tab,gfx_key_pressed(window,"Space")||gfx_key_pressed(window,"Return"));
+    if(e.activated==run){gfx_ui_widget(ui,status,["label","Task activated",true,false]);}
+    if(e.activated==save){
+        let title="Save: OFF";
+        if(e.checked){title="Save: ON";}
+        gfx_ui_widget(ui,status,["label",title,true,false]);
+    }
+    if(gfx_ui_render(ui,window,false)){gfx_present(window);}
+    frames=frames+1;
+    if(get_env("RAVEN_UI_SMOKE")=="1"&&frames>=3){running=false;}
+    sleep(1);
+}
+println(gfx_ui_stats(ui).nodes);
+gfx_ui_close(ui);gfx_close(window);
