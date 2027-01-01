@@ -26,6 +26,9 @@ bool sphere_overlap(Vector a, double radius_a, Vector b, double radius_b); // in
 // Move a by delta against static b. A pure grazing contact is not blocking.
 // Starting interior overlap reports t=0 with a minimum translation axis.
 std::optional<SweepHit> sweep_aabb(Box a, Vector delta, Box b);
+// Swept circles/spheres/4D balls; contact normals are radial. Pure tangency
+// and a pair of zero-radius points do not block.
+std::optional<SweepHit> sweep_sphere(Vector a,double radius_a,Vector delta,Vector b,double radius_b);
 // Remove/reflect inward velocity along the contact normal; no friction.
 std::vector<double> bounce(Vector velocity, Vector normal, double restitution);
 

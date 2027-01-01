@@ -91,6 +91,81 @@ std::optional<SweepHit> sweep_aabb(Box a,Vector delta,Box b) {
     return hit;
 }
 
+std::optional<SweepHit> sweep_sphere(Vector a,double ra,Vector delta,Vector b,double rb){
+    const auto n=a.size();
+    validate(a,n);validate(b,n);validate(delta,n);validate_radius(ra);validate_radius(rb);
+    const double radius=ra+rb;
+    if(radius==0)return std::nullopt; // no interior to enter
+    std::array<double,4> offset{},direction{};
+    double distance=0,max_speed=0;
+    for(std::size_t i=0;i<n;++i){
+        offset[i]=a[i]-b[i];
+        distance=std::hypot(distance,offset[i]);
+        max_speed=std::max(max_speed,std::abs(delta[i]));
+    }
+    auto normalize=[n](std::array<double,4>& normal){
+        double largest=0;
+        for(std::size_t i=0;i<n;++i)largest=std::max(largest,std::abs(normal[i]));
+        if(largest==0)return false;
+        double length=0;
+        for(std::size_t i=0;i<n;++i){normal[i]/=largest;length+=normal[i]*normal[i];}
+        length=std::sqrt(length);
+        for(std::size_t i=0;i<n;++i)normal[i]/=length;
+        return true;
+    };
+    if(distance<radius){
+        SweepHit hit;hit.started_overlapping=true;hit.penetration=radius-distance;hit.normal=offset;
+        if(!normalize(hit.normal))hit.normal[0]=-1; // deterministic coincident centers
+        return hit;
+    }
+    if(max_speed==0)return std::nullopt;
+    // Normalize a scaled motion to avoid squaring very small displacements.
+    double norm=0;
+    for(std::size_t i=0;i<n;++i){direction[i]=delta[i]/max_speed;norm+=direction[i]*direction[i];}
+    norm=std::sqrt(norm);
+    double toward=0;
+    for(std::size_t i=0;i<n;++i){
+        direction[i]/=norm;toward=std::fma(-offset[i],direction[i],toward);
+    }
+    if(toward<=0)return std::nullopt; // moving away or tangentially
+    if(distance==radius){
+        SweepHit hit;hit.normal=offset;normalize(hit.normal);
+        return hit;
+    }
+    // Distance to the infinite motion line from wedge products. Avoid
+    // subtracting squared large distances near a small obstacle.
+    std::array<double,4> perpendicular{};
+    double perpendicular_length=0;
+    for(std::size_t i=0;i<n;++i)for(std::size_t j=i+1;j<n;++j){
+        const double wedge=offset[i]*direction[j]-offset[j]*direction[i];
+        perpendicular_length=std::hypot(perpendicular_length,wedge);
+        perpendicular[i]=std::fma(wedge,direction[j],perpendicular[i]);
+        perpendicular[j]=std::fma(-wedge,direction[i],perpendicular[j]);
+    }
+    if(perpendicular_length>=radius)return std::nullopt; // pure graze
+    const double half_chord=std::sqrt(radius-perpendicular_length)*std::sqrt(radius+perpendicular_length);
+    // Rationalize the entry root to avoid subtracting nearly equal large
+    // longitudinal distances when starting just outside contact.
+    const double entry=((distance-radius)/(toward+half_chord))*(distance+radius);
+    double time=(entry/max_speed)/norm;
+    if(!std::isfinite(time)||time<0)return std::nullopt;
+    if(time>1){
+        // A rounded root just outside the interval is still an endpoint hit
+        // if the actual final center is on or inside the expanded ball.
+        double end_distance=0;
+        for(std::size_t i=0;i<n;++i)end_distance=std::hypot(end_distance,offset[i]+delta[i]);
+        if(end_distance>radius)return std::nullopt;
+        time=1;
+    }
+    SweepHit hit;hit.time=time;
+    for(std::size_t i=0;i<n;++i)hit.normal[i]=std::fma(-half_chord,direction[i],perpendicular[i]);
+    if(!normalize(hit.normal)){
+        // Underflow at the smallest representable positive radius.
+        for(std::size_t i=0;i<n;++i)hit.normal[i]=-direction[i];
+    }
+    return hit;
+}
+
 std::vector<double> bounce(Vector velocity,Vector normal,double restitution) {
     const auto n=velocity.size();
     validate(velocity,n);validate(normal,n);

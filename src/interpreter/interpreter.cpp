@@ -1597,6 +1597,17 @@ void Interpreter::register_builtins() {
         auto ac=phys_vector(a[0]),bc=phys_vector(a[2]);
         return Value(physics::sphere_overlap(ac,phys_scalar(a[1]),bc,phys_scalar(a[3])));
     });
+    def("phys_sweep_sphere", 5, [phys_vector,phys_scalar,phys_value](Interpreter&, const std::vector<Value>& a) -> Value {
+        auto ac=phys_vector(a[0]),delta=phys_vector(a[2]),bc=phys_vector(a[3]);
+        auto hit=physics::sweep_sphere(ac,phys_scalar(a[1]),delta,bc,phys_scalar(a[4]));
+        if(!hit)return Value();
+        auto result=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*result)["time"]=Value(hit->time);
+        (*result)["normal"]=phys_value(std::span<const double>(hit->normal.data(),ac.size()));
+        (*result)["penetration"]=Value(hit->penetration);
+        (*result)["started_overlapping"]=Value(hit->started_overlapping);
+        return Value(result);
+    });
     def("phys_sweep_aabb", 5, [phys_vector,phys_value](Interpreter&, const std::vector<Value>& a) -> Value {
         auto amin=phys_vector(a[0]),amax=phys_vector(a[1]),delta=phys_vector(a[2]);
         auto bmin=phys_vector(a[3]),bmax=phys_vector(a[4]);

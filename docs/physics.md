@@ -9,6 +9,7 @@ response for game logic, not a complete rigid-body simulator.
 | `phys_aabb_overlap(minA,maxA,minB,maxB)` | True when the axis-aligned boxes have positive interior overlap (touching faces are not overlap). |
 | `phys_sphere_overlap(centerA,radiusA,centerB,radiusB)` | True when circles, spheres or four-dimensional balls intersect or touch. |
 | `phys_sweep_aabb(minA,maxA,delta,minB,maxB)` | First blocking contact as a map, or nil if there is none. |
+| `phys_sweep_sphere(centerA,radiusA,delta,centerB,radiusB)` | First blocking contact of a moving circle, sphere or 4D ball with a static one. |
 | `phys_bounce(velocity,normal,restitution)` | Velocity after removing/reflecting the inward normal component. |
 
 Use arrays of matching length 2, 3 or 4. Components must be finite and within
@@ -19,8 +20,8 @@ cannot be skipped just because the final position lies on the other side.
 
 The result contains:
 - `time`: fraction 0..1 of the requested displacement.
-- `normal`: outward unit contact normal along an axis.
-- `penetration`: minimum separation distance for a box that starts inside.
+- `normal`: outward unit contact normal (axis for boxes, radial for balls).
+- `penetration`: minimum separation distance for a shape that starts inside.
 - `started_overlapping`: distinguishes initial interior overlap from a sweep hit.
 
 Touching faces that move into each other block at time zero; moving away,
@@ -55,3 +56,12 @@ For a full physics engine, broad-phase acceleration, dynamic multi-body
 constraints, friction, angular inertia and contact manifolds are still needed.
 The builtins work in the interpreter, Corvus and embedded standalone
 runtime; the optional C++ AOT backend does not yet expose these builtins.
+
+
+Swept balls report initial strict overlap at time zero, with penetration
+equal to the sum of radii minus the distance between centers. Coincident
+centers use the negative first axis as a deterministic separating normal.
+Touching surfaces block only while moving inward; pure tangency and two
+zero-radius points do not block. Use the normal with `phys_bounce` for
+continuous circle/sphere/4D-ball motion. A zero-radius point may still enter
+a positive-radius ball.

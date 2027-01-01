@@ -143,3 +143,96 @@ TEST(PhysicsTest, BuiltinsMatchInterpreterAndCorvus) {
     EXPECT_EQ(ast.str(),"true\nfalse\ntrue\n0.5\n[0, 0, 0, -1]\nfalse\n[2, 3, 1]\nnil\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(PhysicsTest, SweptSpheresBlockContinuousMotionInTwoToFourDimensions){
+    std::array<double,4> a{},b{},d{},zero{};
+    for(std::size_t n=2;n<=4;++n){
+        a.fill(0);b.fill(0);d.fill(0);b[n-1]=5;d[n-1]=8;
+        auto v=[&](const auto& p){return phys::Vector(p.data(),n);};
+        auto hit=phys::sweep_sphere(v(a),.5,v(d),v(b),.5);
+        ASSERT_TRUE(hit);EXPECT_NEAR(hit->time,.5,1e-12);EXPECT_NEAR(hit->normal[n-1],-1,1e-12);
+        EXPECT_FALSE(hit->started_overlapping);EXPECT_EQ(hit->penetration,0);
+        for(std::size_t i=0;i<n-1;++i)EXPECT_NEAR(hit->normal[i],0,1e-12);
+        d[n-1]=4;hit=phys::sweep_sphere(v(a),.5,v(d),v(b),.5);
+        ASSERT_TRUE(hit);EXPECT_NEAR(hit->time,1,1e-12);
+        b[n-1]=.75;hit=phys::sweep_sphere(v(a),.5,v(zero),v(b),.5);
+        ASSERT_TRUE(hit);EXPECT_TRUE(hit->started_overlapping);EXPECT_NEAR(hit->penetration,.25,1e-12);
+        hit=phys::sweep_sphere(v(a),.5,v(zero),v(a),.5);
+        ASSERT_TRUE(hit);EXPECT_EQ(hit->normal[0],-1);EXPECT_DOUBLE_EQ(hit->penetration,1);
+    }
+}
+
+TEST(PhysicsTest, SweptSphereTangencyOverlapAndExtremeScales){
+    const std::array<double,2> a{0,0},touch{2,0},inside{1.5,0},tangent{5,2},right{10,0},left{-10,0},up{0,10},zero{};
+    auto hit=phys::sweep_sphere(a,1,right,touch,1);ASSERT_TRUE(hit);EXPECT_EQ(hit->time,0);
+    EXPECT_FALSE(phys::sweep_sphere(a,1,left,touch,1));EXPECT_FALSE(phys::sweep_sphere(a,1,up,touch,1));
+    EXPECT_FALSE(phys::sweep_sphere(a,1,zero,touch,1));EXPECT_FALSE(phys::sweep_sphere(a,1,right,tangent,1));
+    hit=phys::sweep_sphere(a,1,left,inside,1);ASSERT_TRUE(hit);EXPECT_TRUE(hit->started_overlapping);EXPECT_DOUBLE_EQ(hit->penetration,.5);
+    EXPECT_FALSE(phys::sweep_sphere(a,0,right,touch,0));
+    EXPECT_THROW(phys::sweep_sphere(a,-1,right,touch,1),std::runtime_error);
+    const std::array<double,2> far{1e9,0},fast{1e9,0};hit=phys::sweep_sphere(a,1e-8,fast,far,1e-8);
+    ASSERT_TRUE(hit);EXPECT_NEAR(hit->time,1,1e-12);EXPECT_NEAR(hit->normal[0],-1,1e-12);
+    const std::array<double,2> small{5e-200,0},smallstep{8e-200,0};
+    hit=phys::sweep_sphere(a,5e-201,smallstep,small,5e-201);
+    ASSERT_TRUE(hit);EXPECT_NEAR(hit->time,.5,1e-12);EXPECT_NEAR(hit->normal[0],-1,1e-12);
+    const std::array<double,2> endpoint{3,4},endpoint_step{2.4,3.2};
+    hit=phys::sweep_sphere(a,.5,endpoint_step,endpoint,.5);
+    ASSERT_TRUE(hit);EXPECT_NEAR(hit->time,1,1e-12);
+    const double denorm=std::numeric_limits<double>::denorm_min();
+    const std::array<double,2> subnormal_center{denorm,denorm};
+    hit=phys::sweep_sphere(a,denorm,zero,subnormal_center,denorm);
+    ASSERT_TRUE(hit);EXPECT_TRUE(hit->started_overlapping);
+    EXPECT_NEAR(std::hypot(hit->normal[0],hit->normal[1]),1,1e-12);
+    const std::array<double,2> near_tangent{5,std::nextafter(2.0,0.0)};
+    hit=phys::sweep_sphere(a,1,right,near_tangent,1);
+    ASSERT_TRUE(hit);EXPECT_NEAR(hit->time,.5,1e-6);
+}
+
+TEST(PhysicsTest, RandomSphereSweepsAgreeWithIndependentQuadratic){
+    std::mt19937 rng(0xB411);
+    std::uniform_real_distribution<double> point(-10,10),motion(-20,20),radii(.1,5);
+    for(int t=0;t<12000;++t){
+        const std::size_t n=2+t%3;
+        std::vector<double>a(n),b(n),d(n);
+        const double ra=radii(rng),rb=radii(rng);
+        long double aa=0,bb=0,cc=-static_cast<long double>(ra+rb)*(ra+rb);
+        for(std::size_t i=0;i<n;++i){
+            a[i]=point(rng);b[i]=point(rng);d[i]=motion(rng);
+            const long double q=static_cast<long double>(a[i])-b[i];
+            aa+=static_cast<long double>(d[i])*d[i];bb+=q*d[i];cc+=q*q;
+        }
+        const long double disc=bb*bb-aa*cc;
+        long double first=100;
+        if(cc<0)first=0;
+        else if(bb<0&&disc>0)first=(-bb-std::sqrt(disc))/aa;
+        const bool expected=first>=0&&first<=1;
+        auto hit=phys::sweep_sphere(a,ra,d,b,rb);
+        ASSERT_EQ(bool(hit),expected)<<t;
+        if(hit){
+            EXPECT_NEAR(hit->time,static_cast<double>(first),1e-12)<<t;
+            EXPECT_EQ(hit->started_overlapping,cc<0);
+            double length=0,contact=0,dot=0;
+            for(std::size_t i=0;i<n;++i){length+=hit->normal[i]*hit->normal[i];dot+=hit->normal[i]*d[i];contact=std::hypot(contact,a[i]-b[i]+hit->time*d[i]);}
+            EXPECT_NEAR(length,1,1e-12);
+            if(!hit->started_overlapping){EXPECT_LT(dot,0);EXPECT_NEAR(contact,ra+rb,1e-10);}
+        }
+    }
+}
+
+TEST(PhysicsTest, SweptSphereBuiltinsMatchInterpreterAndCorvus){
+    const std::string source=R"(
+        let h=phys_sweep_sphere([0,0],0.5,[8,0],[5,0],0.5);
+        println(h.time,h.normal,h.started_overlapping);println(phys_bounce([8,0],h.normal,1));
+        let h4=phys_sweep_sphere([0,0,0,0],0.5,[0,0,0,8],[0,0,0,5],0.5);
+        println(h4.time,h4.normal);
+        println(phys_sweep_sphere([0,0],1,[10,0],[5,2],1));
+        let overlap=phys_sweep_sphere([0,0],1,[0,0],[1.5,0],1);
+        println(overlap.penetration,overlap.started_overlapping);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"0.5 [-1, 0] false\n[-8, 0]\n0.5 [0, 0, 0, -1]\nnil\n0.5 true\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}
