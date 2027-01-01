@@ -699,6 +699,14 @@ void Interpreter::register_builtins() {
             throw RuntimeError(Token{TokenType::Identifier,name,0,0},
                                "Security violation: SDL2 native library loading is blocked by sandbox policy.");
     };
+    const auto font_handle=[gfx_int](const Value& v){
+        return static_cast<graphics::font::Handle>(gfx_int(v,"font handle",1,std::numeric_limits<int>::max()));
+    };
+    const auto require_font_permission=[](Interpreter& interp,const char* name){
+        if(interp.sandbox().enabled&&!interp.sandbox().allow_ffi)
+            throw RuntimeError(Token{TokenType::Identifier,name,0,0},
+                               "Security violation: FreeType native font loading is blocked by sandbox policy.");
+    };
     // Persistent UI layout is separate from the framebuffer and can be used headlessly.
     const auto ui_handle=[gfx_int](const Value& v){
         return static_cast<graphics::ui::TreeHandle>(gfx_int(v,"UI tree handle",1,std::numeric_limits<int>::max()));
@@ -800,6 +808,11 @@ void Interpreter::register_builtins() {
             events.push_back({static_cast<graphics::EditAction>(gfx_int(e[0],"edit action",0,6)),e[1].as_string()});
         }
         return Value(graphics::ui::edit(ui_handle(a[0]),events));
+    });
+    def("gfx_ui_font",2,[ui_handle,gfx_int,require_font_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        const auto font=static_cast<graphics::font::Handle>(gfx_int(a[1],"font handle",0,std::numeric_limits<int>::max()));
+        if(font)require_font_permission(interp,"gfx_ui_font");
+        graphics::ui::set_font(ui_handle(a[0]),font);return Value();
     });
     def("gfx_ui_theme",2,[ui_handle,gfx_color,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
         if(!a[1].is_array()||a[1].as_array()->size()!=9)
@@ -968,6 +981,37 @@ void Interpreter::register_builtins() {
         auto size=graphics::text_size(a[0].as_string(),gfx_int(a[1],"text scale",1,64));
         return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
             Value(static_cast<double>(size.width)),Value(static_cast<double>(size.height))}));
+    });
+    def("gfx_font_available",0,[require_font_permission](Interpreter& interp,const std::vector<Value>&)->Value {
+        require_font_permission(interp,"gfx_font_available");return Value(graphics::font::available());
+    });
+    def("gfx_font_load",2,[gfx_int,require_font_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        require_font_permission(interp,"gfx_font_load");
+        if(!a[0].is_string())throw std::runtime_error("gfx_font_load expects a path.");
+        return Value(static_cast<double>(graphics::font::load(a[0].as_string(),gfx_int(a[1],"font pixels",4,128))));
+    });
+    def("gfx_font_close",1,[font_handle](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::font::close(font_handle(a[0]));return Value();
+    });
+    def("gfx_font_measure",2,[font_handle,require_font_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        require_font_permission(interp,"gfx_font_measure");
+        if(!a[1].is_string())throw std::runtime_error("gfx_font_measure expects text.");
+        const auto m=graphics::font::measure(font_handle(a[0]),a[1].as_string());
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(static_cast<double>(m.width)),
+            Value(static_cast<double>(m.line_height)),Value(static_cast<double>(m.ascender))}));
+    });
+    def("gfx_font_text",8,[gfx_handle,font_handle,gfx_coord,gfx_color,require_font_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        require_font_permission(interp,"gfx_font_text");
+        if(!a[4].is_string())throw std::runtime_error("gfx_font_text expects text.");
+        graphics::font_text(gfx_handle(a[0]),font_handle(a[1]),gfx_coord(a[2]),gfx_coord(a[3]),a[4].as_string(),gfx_color(a,5));
+        return Value();
+    });
+    def("gfx_font_stats",1,[font_handle](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto s=graphics::font::stats(font_handle(a[0]));
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*m)["glyphs"]=Value(static_cast<double>(s.glyphs));(*m)["mask_bytes"]=Value(static_cast<double>(s.mask_bytes));
+        (*m)["file_bytes"]=Value(static_cast<double>(s.file_bytes));(*m)["hits"]=Value(static_cast<double>(s.hits));
+        (*m)["misses"]=Value(static_cast<double>(s.misses));(*m)["evictions"]=Value(static_cast<double>(s.evictions));return Value(m);
     });
     def("gfx_save_ppm", 2, [gfx_handle](Interpreter& interp, const std::vector<Value>& a) -> Value {
         if (interp.sandbox().enabled && !interp.sandbox().allow_fs_write)

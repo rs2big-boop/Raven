@@ -81,14 +81,16 @@ def graphics_smoke(bin_dir, examples, work, env):
     raven, ravenc, rvm = (bin_dir / (name + suffix) for name in ("raven", "ravenc", "rvm"))
     # Test the optional dependency's absence even on a developer machine with SDL2.
     env = dict(env, RAVEN_SDL2_LIBRARY=str(work / "nonexistent SDL2 library"))
+    no_font = dict(env, RAVEN_FREETYPE_LIBRARY=str(work / "nonexistent FreeType library"))
     source = work / "graphics module.rvn"
     source.write_text('import "stdlib/graphics";\n'
                       'println(gfx_available());\n'
+                      'println(gfx_font_available());\n'
                       'let f=graphics_canvas(1,1);\n'
                       'graphics_clear(f,[1,2,3]);\n'
                       'println(gfx_get_pixel(f,0,0));\n'
                       'graphics_close(f);\n', encoding="utf-8")
-    run([raven, "run", source], cwd=work, env=env, expected="false\n[1, 2, 3]")
+    run([raven, "run", source], cwd=work, env=no_font, expected="false\nfalse\n[1, 2, 3]")
     # Copy the archive's own source and external OBJ assets into a clean project.
     project = work / "graphics examples"
     shutil.copytree(examples, project / "examples" / "graphics")
@@ -102,6 +104,8 @@ def graphics_smoke(bin_dir, examples, work, env):
         ("ui_text_preview", "raven-ui-text.ppm", 480, 180, "Raven U!\ntrue\nfalse\ntrue"),
         ("ui_ordered_preview", "raven-ui-ordered.ppm", 480, 240, "First field\nSecond field\n3\ntrue\nfalse\ntrue"),
     )
+    if env.get("RAVEN_TEST_FONT"):
+        cases += (("font_preview", "raven-font-preview.ppm", 560, 340, "true\ntrue\nfalse\ntrue"),)
     for name, filename, width, height, expected in cases:
         source = project / "examples" / "graphics" / (name + ".rvn")
         bytecode = project / "example.rvc"
@@ -160,6 +164,14 @@ def main():
         home.mkdir()
         work.mkdir()
         env = isolated_env(home)
+        # The optional test font is an explicitly selected fixture, never
+        # a runtime search-path override. Keep all other Raven vars isolated.
+        font_fixture = os.environ.get("RAVEN_TEST_FONT")
+        if font_fixture:
+            font_path = Path(font_fixture).resolve(strict=True)
+            if not font_path.is_file():
+                raise RuntimeError("RAVEN_TEST_FONT must identify a font file")
+            env["RAVEN_TEST_FONT"] = str(font_path)
         banner = run([bin_source / tools[0], "--version"], cwd=work, env=env)
         match = re.match(r"^Raven (\d+\.\d+\.\d+)(?:\s|$)", banner)
         if not match:

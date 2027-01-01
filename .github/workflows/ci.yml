@@ -17,7 +17,7 @@ jobs:
     - name: Install Dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y cmake g++ libgtest-dev libssl-dev libsdl2-dev
+        sudo apt-get install -y cmake g++ libgtest-dev libssl-dev libsdl2-dev libfreetype-dev fonts-dejavu-core
 
     - name: Configure CMake
       run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON
@@ -26,6 +26,8 @@ jobs:
       run: cmake --build build --config Release
 
     - name: Run Full Test Suite
+      env:
+        RAVEN_TEST_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
       run: ctest --test-dir build --output-on-failure --no-tests=error
 
     - name: Test SDL2 window lifecycle (dummy video driver)
@@ -119,7 +121,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          vcpkg install openssl:x64-windows gtest:x64-windows sdl2:x64-windows
+          vcpkg install openssl:x64-windows gtest:x64-windows sdl2:x64-windows freetype:x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -128,8 +130,8 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          brew install googletest openssl@3 sdl2
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DSDL2_DIR="$(brew --prefix sdl2)/lib/cmake/SDL2"
+          brew install googletest openssl@3 sdl2 freetype
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DSDL2_DIR="$(brew --prefix sdl2)/lib/cmake/SDL2" -DRAVEN_FREETYPE_INCLUDE_DIR="$(brew --prefix freetype)/include/freetype2"
 
       - name: Build all tools and tests
         run: cmake --build build --config Release --parallel 2
@@ -144,6 +146,7 @@ jobs:
           if errorlevel 1 exit /b 1
           rem Standalone binaries still need the runtime's shared dependencies.
           set "PATH=%CD%\build\Release;%VCPKG_INSTALLATION_ROOT%\installed\x64-windows\bin;%PATH%"
+          set "RAVEN_TEST_FONT=%WINDIR%\Fonts\arial.ttf"
           ctest --test-dir build -C Release --output-on-failure --no-tests=error
 
       - name: Run tests on macOS

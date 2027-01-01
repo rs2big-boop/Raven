@@ -186,3 +186,22 @@ deterministic headless tests. Extended IME preedit messages are released,
 but preedit composition/rendering is not implemented.
 
 See `examples/graphics/ui_ordered.rvn` and `ui_ordered_preview.rvn`.
+
+## Scalable text in retained widgets
+
+`gfx_ui_font(tree,font)` selects an optional font face loaded at a specific
+pixel size using `gfx_font_load`. Pass handle 0 to restore the fast,
+dependency-free bitmap font. Single-line UTF-8 widget labels and text fields
+use clipped antialiased rasterization and a pixel-positioned caret. The fixed
+bitmap renderer remains the fallback for malformed or multiline labels.
+Keep the font alive until the tree stops using it; closing a font invalidates
+further paint calls on trees that reference it. Check `gfx_font_available()`
+before requesting a font in portable apps. The layout is still logical
+left-to-right without bidi/shaping/grapheme handling. See
+`examples/graphics/font_preview.rvn`; set `RAVEN_TEST_FONT` to an installed
+outline font to exercise scalable glyphs.
+
+With the Release `ui_widgets_bench` target, pass an optional font path to
+measure the same 256 controls with a 16-pixel scalable font and report its
+cache hits, misses and mask storage alongside software repaint timings.
+This still does not measure visible presentation or Qt.

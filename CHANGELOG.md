@@ -5,6 +5,7 @@ All notable changes to the Raven programming language are documented in this fil
 ## [Unreleased]
 
 ### Added
+- Optional FreeType scalable Unicode glyph rasterization, bounded LRU glyph masks, and retained UI font selection with bitmap fallback.
 - Opt-in ordered GUI input routing for mixed text, Tab and pointer events within one SDL2 poll.
 - Single-line retained text fields with bounded ordered SDL2 UTF-8 edit events, codepoint-safe caret and headless editing.
 - Retained UI panel, label, button and checkbox controls, focus/event routing, theme colors and cached single-lock clipped painting.

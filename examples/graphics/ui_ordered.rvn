@@ -11,6 +11,11 @@ gfx_ui_widget(t,a,["text","First",true,false]);
 gfx_ui_widget(t,b,["text","Second",true,false]);
 gfx_ui_widget(t,button,["button","Print values",true,false]);
 gfx_ui_layout(t,W,H);
+let font=0;
+let path=get_env("RAVEN_TEST_FONT");
+if(path!=""&&gfx_font_available()){
+    font=gfx_font_load(path,20);gfx_ui_font(t,font);
+}
 gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""]]});
 gfx_ui_input(window,true);
 // Keep committed text enabled for the desktop form, including across focus
@@ -31,4 +36,4 @@ while(running){
     sleep(1);
 }
 println(gfx_ui_value(t,a),gfx_ui_value(t,b));
-gfx_ui_close(t);gfx_close(window);
+gfx_ui_close(t);gfx_close(window);if(font>0){gfx_font_close(font);}

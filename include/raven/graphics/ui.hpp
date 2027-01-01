@@ -64,6 +64,7 @@ std::string value(TreeHandle,NodeId);
 // Text and caret are limited to UTF-8 codepoint boundaries, not graphemes.
 bool edit(TreeHandle,std::span<const TextEdit>);
 void theme(TreeHandle,Theme);
+void set_font(TreeHandle,font::Handle); // 0 restores the bitmap font
 // Tab direction -1/0/+1; keyboard activation is coalesced with pointer press.
 Event dispatch(TreeHandle,PointerInput,int tab_direction,bool activate);
 struct Activation {NodeId id;bool checked;};

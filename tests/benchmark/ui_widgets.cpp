@@ -6,7 +6,7 @@
 namespace ui=raven::graphics::ui;
 namespace gfx=raven::graphics;
 using Clock=std::chrono::steady_clock;
-int main(){
+int main(int argc,char** argv){
     auto tree=ui::create({ui::Direction::Column,0,0,0,4,2});
     for(int y=0;y<16;++y){
         auto row=ui::add(tree,0,{ui::Direction::Row,0,0,1,0,2});
@@ -14,6 +14,11 @@ int main(){
             auto node=ui::add(tree,row,{ui::Direction::Leaf,0,0,1,0,0});
             ui::widget(tree,node,{ui::WidgetKind::Button,"OK",true,false});
         }
+    }
+    gfx::font::Handle font=0;
+    if(argc>1){
+        if(!gfx::font::available())return 3;
+        font=gfx::font::load(argv[1],16);ui::set_font(tree,font);
     }
     auto canvas=gfx::canvas(1024,768);
     ui::layout(tree,1024,768);
@@ -36,5 +41,10 @@ int main(){
              <<" label_bytes="<<s.label_bytes<<" median_100_full_frames_ms="<<full[3]
              <<" median_100000_cached_frames_ms="<<cached[3]<<" paint_passes="<<s.paint_passes
              <<" paint_hits="<<s.paint_hits<<"\n";
-    gfx::close(canvas);ui::close(tree);
+    if(font){
+        const auto f=gfx::font::stats(font);
+        std::cout<<"font_glyphs="<<f.glyphs<<" font_mask_bytes="<<f.mask_bytes<<" font_file_bytes="<<f.file_bytes
+                 <<" font_hits="<<f.hits<<" font_misses="<<f.misses<<" font_evictions="<<f.evictions<<"\n";
+    }
+    gfx::close(canvas);ui::close(tree);if(font)gfx::font::close(font);
 }

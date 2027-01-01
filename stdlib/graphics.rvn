@@ -101,3 +101,9 @@ fn graphics_text_input(window,enabled) { gfx_text_input(window,enabled); }
 
 fn graphics_ui_input(window,enabled) { gfx_ui_input(window,enabled); }
 fn graphics_ui_dispatch_events(tree,input) { return gfx_ui_dispatch_events(tree,input); }
+
+fn graphics_font_available() { return gfx_font_available(); }
+fn graphics_font_load(path,pixels) { return gfx_font_load(path,pixels); }
+fn graphics_font_close(font) { gfx_font_close(font); }
+fn graphics_font_measure(font,text) { return gfx_font_measure(font,text); }
+fn graphics_ui_font(tree,font) { gfx_ui_font(tree,font); }

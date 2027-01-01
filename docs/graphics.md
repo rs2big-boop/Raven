@@ -323,3 +323,40 @@ canvas or a P6 image loaded with `gfx_load_ppm`.
 raven --vm examples/graphics/obj_textured.rvn
 # outputs raven-textured-obj.ppm
 ```
+
+## Optional scalable fonts
+
+Raven's built-in ASCII bitmap renderer requires no external font library.
+For antialiased scalable glyphs, configure with FreeType 2 development
+headers available (`RAVEN_FREETYPE_INCLUDE_DIR` may point at the directory
+containing `ft2build.h`). `RAVEN_ENABLE_FREETYPE=OFF` disables this optional
+feature. No FreeType library is linked into Raven; it loads a compatible
+FreeType 2 runtime only on demand. Install FreeType at runtime, or set
+`RAVEN_FREETYPE_LIBRARY` to a full path if ordinary library discovery fails.
+Fonts and the external renderer are not bundled; use fonts that you are
+authorized to use.
+
+| Function | Description |
+| --- | --- |
+| `gfx_font_available()` | True if optional font support and the runtime library are available |
+| `gfx_font_load(path,pixels)` | Open a scalable Unicode face at 4–128 pixels, returning a font handle |
+| `gfx_font_measure(font,text)` | Return [logical advance width,line height,ascender] in pixels |
+| `gfx_font_text(canvas,font,x,y,text,r,g,b)` | Blend grayscale coverage into the software canvas, clipped to its bounds |
+| `gfx_font_stats(font)` | Glyph count, mask bytes, file bytes, hits, misses, evictions |
+| `gfx_font_close(font)` | Release the face, file bytes and glyph cache |
+
+The text API accepts up to 4,096 bytes of valid single-line UTF-8.
+It uses Unicode character lookup, scalable outline rasterization and simple
+pair kerning in logical left-to-right order. It is **not** a Unicode shaping,
+bidirectional layout or font-fallback engine. In particular, Hebrew and
+Arabic glyphs may be rasterized, but visual RTL order, joining and compound
+graphemes are not yet correct. Unsupported codepoints use the font's missing
+glyph; embedded color/bitmap-only fonts are not supported. The optional
+library is loaded only after the Raven FFI sandbox permission check.
+
+There are at most 16 live font handles, 16 MiB per input file, 64 MiB of
+retained font file bytes globally, 512 cached glyphs and 1 MiB of grayscale
+masks per face. Cache entries use least-recently-used eviction. Individual
+glyphs are bounded to 512×512. These bounds measure Raven-owned file and mask
+storage, not FreeType's internal allocations or whole-process RSS. Use
+trusted fonts and keep the external runtime updated.

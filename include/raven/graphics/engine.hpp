@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <vector>
+#include "raven/graphics/font.hpp"
 
 namespace raven::graphics {
 
@@ -80,6 +81,7 @@ bool key_released(Handle, const std::string& name);
 struct TextSize { int width, height; };
 TextSize text_size(std::string_view text, int scale);
 void text(Handle, int x, int y, std::string_view text, int scale, Color);
+void font_text(Handle,font::Handle,int x,int y,std::string_view,Color);
 
 // Single-lock software UI paint batch. Text is clipped to each widget.
 struct UiPaint {
@@ -87,7 +89,9 @@ struct UiPaint {
     Color background,foreground,accent;
     std::string_view text;
     bool fill,focus,checkbox,checked;
-    int caret=-1; // visible fixed-cell column, -1 for no caret
+    int caret=-1; // fixed-cell column or font pixel offset; -1 for no caret
+    font::Handle font=0;
+    int text_scroll=0;
 };
 void validate_ui_canvas(Handle,int width,int height);
 void paint_ui(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>);

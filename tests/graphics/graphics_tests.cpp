@@ -1082,3 +1082,86 @@ TEST(GraphicsTest, OrderedUIBuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"X Y 2 0\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, FontLoadingBlockedByFFISandbox) {
+    std::ostringstream out;Interpreter interp(out);
+    SandboxConfig config;config.enabled=true;interp.set_sandbox(config);
+    const auto call=[&](const char* name,std::vector<Value> args) {
+        return interp.globals()->get(Token{TokenType::Identifier,name,1,1})
+            .as_callable()->call(interp,args);
+    };
+    EXPECT_THROW(call("gfx_font_available",{}),RuntimeError);
+    EXPECT_THROW(call("gfx_font_load",{Value("x.ttf"),Value(16.0)}),RuntimeError);
+}
+
+TEST(GraphicsTest, OptionalScalableFontsAndBoundedCache) {
+    const auto* path=std::getenv("RAVEN_TEST_FONT");
+    if(!path||!*path)GTEST_SKIP()<<"Set RAVEN_TEST_FONT to an installed scalable font.";
+    ASSERT_TRUE(gfx::font::available());
+    namespace f=gfx::font;namespace u=gfx::ui;using D=u::Direction;using K=u::WidgetKind;
+    const auto font=f::load(path,24);
+    struct Guard {f::Handle h;~Guard(){f::close(h);}} guard{font};
+    const auto m=f::measure(font,"Raven");
+    EXPECT_GT(m.width,0);EXPECT_GT(m.line_height,0);EXPECT_GT(m.ascender,0);
+    const auto first=f::stats(font);EXPECT_GT(first.glyphs,0u);EXPECT_GT(first.mask_bytes,0u);
+    EXPECT_EQ(f::measure(font,"Raven").width,m.width);
+    const auto second=f::stats(font);EXPECT_EQ(second.misses,first.misses);EXPECT_GT(second.hits,first.hits);
+    auto canvas=gfx::canvas(200,60);gfx::clear(canvas,{0,0,0});
+    gfx::font_text(canvas,font,2,0,"Raven \xce\xa9 \xd0\x96",{255,255,255});
+    int partial=0,bright=0;
+    for(int y=0;y<60;++y)for(int x=0;x<200;++x){
+        auto p=gfx::get_pixel(canvas,x,y);if(p.r>0&&p.r<255)++partial;if(p.r==255)++bright;
+    }
+    EXPECT_GT(partial,0);EXPECT_GT(bright,0);
+    EXPECT_THROW(f::measure(font,"\xc0\x80"),std::runtime_error);
+    EXPECT_THROW(f::measure(font,"a\nb"),std::runtime_error);
+    EXPECT_THROW(f::measure(font,std::string(4097,'x')),std::runtime_error);
+    EXPECT_THROW(f::load(path,129),std::runtime_error);
+    EXPECT_THROW(f::load("Raven-font-file-does-not-exist.ttf",24),std::runtime_error);
+    gfx::font_text(canvas,font,std::numeric_limits<int>::min(),std::numeric_limits<int>::max(),"test",{255,255,255});
+    auto t=u::create({D::Row,0,0,0,0,0});
+    auto id=u::add(t,0,{D::Leaf,0,0,1,0,0});
+    u::widget(t,id,{K::TextField,"Raven \xce\xa9",true,false});
+    u::layout(t,200,60);u::dispatch(t,{},1,false);
+    u::set_font(t,font);EXPECT_TRUE(u::render(t,canvas));EXPECT_FALSE(u::render(t,canvas));
+    EXPECT_TRUE(u::edit(t,std::array{gfx::TextEdit{gfx::EditAction::Insert,"!"}}));
+    EXPECT_TRUE(u::render(t,canvas));EXPECT_FALSE(u::render(t,canvas));
+    u::set_font(t,0);EXPECT_TRUE(u::render(t,canvas));
+    const auto large=f::load(path,128);
+    for(unsigned cp=0x100;cp<0x800;++cp){
+        std::string text{static_cast<char>(0xc0|(cp>>6)),static_cast<char>(0x80|(cp&63))};
+        f::measure(large,text);
+    }
+    const auto bounded=f::stats(large);
+    EXPECT_LE(bounded.glyphs,512u);EXPECT_LE(bounded.mask_bytes,1024u*1024u);EXPECT_GT(bounded.evictions,0u);
+    f::close(large);EXPECT_THROW(f::measure(large,"a"),std::runtime_error);
+    u::close(t);gfx::close(canvas);
+}
+
+TEST(GraphicsTest, OptionalFontBuiltinsMatchInterpreterAndVM) {
+    const auto* path=std::getenv("RAVEN_TEST_FONT");
+    if(!path||!*path)GTEST_SKIP()<<"Set RAVEN_TEST_FONT to an installed scalable font.";
+    ASSERT_TRUE(gfx::font::available());
+    const std::string source=R"(
+        let f=gfx_font_load(get_env("RAVEN_TEST_FONT"),24);
+        let s=gfx_font_measure(f,"Raven");
+        println(s[0]>0,s[1]>0,gfx_font_available());
+        let c=gfx_canvas(140,48);
+        gfx_font_text(c,f,3,2,"Raven",255,255,255);
+        let t=gfx_ui_create(["row",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,a,["label","Scalable text",true,false]);
+        gfx_ui_layout(t,140,48);
+        gfx_ui_font(t,f);
+        println(gfx_ui_render(t,c,false),gfx_ui_render(t,c,false));
+        println(gfx_font_stats(f).hits>0);
+        gfx_ui_close(t);gfx_close(c);gfx_font_close(f);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true true true\ntrue false\ntrue\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

@@ -33,14 +33,14 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ libssl-dev
+          sudo apt-get install -y cmake g++ libssl-dev libfreetype-dev fonts-dejavu-core
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_BUILD_TESTS=OFF -DOPENSSL_USE_STATIC_LIBS=TRUE
 
       - name: Configure macOS release
         if: runner.os == 'macOS'
         run: |
-          brew install openssl@3
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_BUILD_TESTS=OFF -DOPENSSL_USE_STATIC_LIBS=TRUE -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+          brew install openssl@3 freetype
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_BUILD_TESTS=OFF -DOPENSSL_USE_STATIC_LIBS=TRUE -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DRAVEN_FREETYPE_INCLUDE_DIR="$(brew --prefix freetype)/include/freetype2"
 
       - name: Configure Windows release
         if: runner.os == 'Windows'
@@ -48,7 +48,7 @@ jobs:
         run: |
           # Static OpenSSL, dynamic MSVC CRT: no app-local crypto DLL is needed
           # when the standalone runtime is copied into a different directory.
-          vcpkg install openssl:x64-windows-static-md
+          vcpkg install openssl:x64-windows-static-md freetype:x64-windows-static-md
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DRAVEN_BUILD_TESTS=OFF -DOPENSSL_USE_STATIC_LIBS=TRUE "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -71,6 +71,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         env:
+          RAVEN_TEST_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
           EXPECTED_VERSION: ${{ inputs.expected_version }}
           INCLUDE_EDITOR: ${{ inputs.include_editor }}
         run: |

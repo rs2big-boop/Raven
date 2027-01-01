@@ -37,6 +37,7 @@ struct Tree {
     std::vector<Widget> widgets;
     std::vector<UiPaint> paint;
     Theme colors;
+    font::Handle font_id=0;
     NodeId focus=no_node,hover=no_node;
     Handle last_canvas=0;
     bool redraw=true;
@@ -293,6 +294,7 @@ struct Tree {
     }
     bool render(Handle canvas,bool force){
         require_layout();
+        if(font_id)font::validate(font_id);
         if(!force&&!redraw&&last_canvas==canvas){graphics::validate_ui_canvas(canvas,width,height);++paint_hits;return false;}
         paint.clear();paint.reserve(widgets.size());
         for(const auto& w:widgets){
@@ -306,16 +308,25 @@ struct Tree {
                 else if(w.id==hover)background=colors.hover;
                 else if(w.id==focus)background=colors.focus;
             }
-            std::string_view visible=s.label;int caret=-1;
+            std::string_view visible=s.label;int caret=-1,scroll=0;
+            // Preserve legacy multiline/malformed-label rendering by using
+            // the bitmap fallback for those labels.
+            const auto selected=font_id&&detail::single_line_utf8(visible)?font_id:0;
             if(field&&w.id==focus){
-                const int cell=6*colors.scale;
-                const int max_col=std::max(0,(b.width-10)/cell);
-                int column=0;for(std::size_t p=0;p<w.cursor;p+=detail::utf8_width(visible,p))++column;
-                while(column>max_col){visible.remove_prefix(detail::utf8_width(visible,0));--column;}
-                caret=column;
+                if(selected){
+                    const int pos=font::measure(selected,visible.substr(0,w.cursor)).width;
+                    const int max_px=std::max(0,b.width-10);
+                    scroll=std::max(0,pos-max_px);caret=pos-scroll;
+                }else{
+                    const int cell=6*colors.scale;
+                    const int max_col=std::max(0,(b.width-10)/cell);
+                    int column=0;for(std::size_t p=0;p<w.cursor;p+=detail::utf8_width(visible,p))++column;
+                    while(column>max_col){visible.remove_prefix(detail::utf8_width(visible,0));--column;}
+                    caret=column;
+                }
             }
             paint.push_back({b.x,b.y,b.width,b.height,background,colors.foreground,colors.accent,visible,
-                s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret});
+                s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret,selected,scroll});
         }
         // UI registry -> graphics registry is the only lock order. The
         // renderer never calls back into the UI registry. No text copies.
@@ -394,6 +405,11 @@ std::string value(TreeHandle h,NodeId id){
 }
 bool edit(TreeHandle h,std::span<const TextEdit> events){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).edit(events);
+}
+void set_font(TreeHandle h,font::Handle value){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    if(value)font::validate(value);
+    if(t.font_id!=value){t.font_id=value;t.redraw=true;}
 }
 void theme(TreeHandle h,Theme value){
     if(value.scale<1||value.scale>4)throw std::runtime_error("UI theme text scale requires 1..4.");

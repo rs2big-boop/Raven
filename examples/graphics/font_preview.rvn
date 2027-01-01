@@ -1,0 +1,31 @@
+// Optional scalable font demo. Set RAVEN_TEST_FONT to an installed TTF/OTF.
+// The current text layout is logical left-to-right, not a bidi/shaping engine.
+let W=560;let H=340;
+let t=gfx_ui_create(["column",0,0,0,16,10]);
+let a=gfx_ui_add(t,0,["leaf",0,46,0,0,0]);
+let b=gfx_ui_add(t,0,["leaf",0,50,0,0,0]);
+let c=gfx_ui_add(t,0,["leaf",0,48,0,0,0]);
+let d=gfx_ui_add(t,0,["leaf",0,48,0,0,0]);
+let e=gfx_ui_add(t,0,["leaf",0,48,0,0,0]);
+let status=gfx_ui_add(t,0,["leaf",0,32,0,0,0]);
+gfx_ui_widget(t,a,["label","Raven UI / Scalable type",true,false]);
+gfx_ui_widget(t,b,["text","Edit this text",true,false]);
+gfx_ui_widget(t,c,["label","Greek: Ωμέγα   Cyrillic: Живой",true,false]);
+gfx_ui_widget(t,d,["label","Latin: café, déjà vu, naïve",true,false]);
+gfx_ui_widget(t,e,["label","Hebrew glyphs (isolated): א ב ג ש",true,false]);
+gfx_ui_widget(t,status,["button","Apply",true,false]);
+gfx_ui_layout(t,W,H);
+let f=0;
+let path=get_env("RAVEN_TEST_FONT");
+if(path!=""&&gfx_font_available()){
+    f=gfx_font_load(path,22);
+    gfx_ui_font(t,f);
+}
+let ignored=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""]]});
+let frame=gfx_canvas(W,H);
+println(f>0);
+println(gfx_ui_render(t,frame,false));
+println(gfx_ui_render(t,frame,false));
+println(gfx_save_ppm(frame,"raven-font-preview.ppm"));
+gfx_close(frame);gfx_ui_close(t);
+if(f>0){gfx_font_close(f);}

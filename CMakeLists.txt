@@ -117,6 +117,7 @@ add_library(raven_core
 
     # Platform Subsystem (Sockets, HTTP Client, Crypto, Filesystem, System Info)
     src/graphics/engine.cpp
+    src/graphics/font.cpp
     src/graphics/ui.cpp
     src/graphics/obj.cpp
     src/physics/collision.cpp
@@ -140,6 +141,20 @@ add_library(raven_core
 target_include_directories(raven_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+
+# Optional font rasterizer: compile against public FreeType headers but
+# dynamically load the runtime only when requested. No linked dependency.
+option(RAVEN_ENABLE_FREETYPE "Enable optional FreeType font support when headers are available" ON)
+if(RAVEN_ENABLE_FREETYPE)
+    find_path(RAVEN_FREETYPE_INCLUDE_DIR ft2build.h PATH_SUFFIXES freetype2)
+    if(RAVEN_FREETYPE_INCLUDE_DIR)
+        target_include_directories(raven_core SYSTEM PRIVATE "${RAVEN_FREETYPE_INCLUDE_DIR}")
+        target_compile_definitions(raven_core PRIVATE RAVEN_FREETYPE_HEADERS)
+        message(STATUS "Raven FreeType runtime font support enabled")
+    else()
+        message(STATUS "FreeType headers not found; Raven bitmap font remains available")
+    endif()
+endif()
 
 option(RAVEN_COMPACT_VALUES "Share immutable strings to shrink Value slots" OFF)
 if(RAVEN_COMPACT_VALUES)

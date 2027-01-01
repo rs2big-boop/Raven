@@ -736,10 +736,31 @@ void text_clipped(Canvas& c,int x,int y,std::string_view str,int scale,Color col
         }
     });
 }
+void font_text_clipped(Canvas& c,font::Handle font_id,int x,int y,std::string_view str,Color color,
+                       int clip_x0,int clip_y0,int clip_x1,int clip_y1){
+    font::layout(font_id,str,[&](font::GlyphView glyph){
+        const auto gx=static_cast<std::int64_t>(x)+glyph.x,gy=static_cast<std::int64_t>(y)+glyph.y;
+        const auto x0=std::max<std::int64_t>(clip_x0,gx),y0=std::max<std::int64_t>(clip_y0,gy);
+        const auto x1=std::min<std::int64_t>(clip_x1,gx+glyph.width),y1=std::min<std::int64_t>(clip_y1,gy+glyph.height);
+        for(auto yy=y0;yy<y1;++yy)for(auto xx=x0;xx<x1;++xx){
+            const auto coverage=glyph.mask[static_cast<std::size_t>(yy-gy)*glyph.width+static_cast<std::size_t>(xx-gx)];
+            if(!coverage)continue;
+            auto& dest=c.pixels[static_cast<std::size_t>(yy)*c.width+static_cast<std::size_t>(xx)];
+            const int alpha=(coverage*color.a+127)/255;
+            if(alpha==255){dest={color.r,color.g,color.b,255};continue;}
+            const auto mix=[alpha](int source,int old){return static_cast<std::uint8_t>((source*alpha+old*(255-alpha)+127)/255);};
+            dest={mix(color.r,dest.r),mix(color.g,dest.g),mix(color.b,dest.b),255};
+        }
+    });
+}
 }
 void text(Handle id,int x,int y,std::string_view str,int scale,Color color) {
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     text_clipped(c,x,y,str,scale,color,0,0,c.width,c.height);
+}
+void font_text(Handle id,font::Handle font_id,int x,int y,std::string_view str,Color color){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    font_text_clipped(c,font_id,x,y,str,color,0,0,c.width,c.height);
 }
 void validate_ui_canvas(Handle id,int width,int height){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
@@ -750,12 +771,16 @@ void paint_ui(Handle id,int width,int height,Color background,int scale,std::spa
     if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
     if(scale<1||scale>4)throw std::runtime_error("UI text scale must be 1..4.");
     // Validate all input before modifying the destination.
+    font::Handle last_font=0;
     for(const auto& p:widgets){
         if(p.x<0||p.y<0||p.width<0||p.height<0||p.x>width||p.y>height||
-           p.width>width-p.x||p.height>height-p.y||p.text.size()>256)
+           p.width>width-p.x||p.height>height-p.y||p.text.size()>256||
+           p.text_scroll<0||p.text_scroll>1048576||(p.font&&!detail::single_line_utf8(p.text)))
             throw std::runtime_error("Invalid UI paint command.");
+        if(p.font&&p.font!=last_font){font::validate(p.font);last_font=p.font;}
     }
     std::fill(c.pixels.begin(),c.pixels.end(),background);c.reset_depth();
+    font::Handle measured_font=0;int measured_line_height=0;
     for(const auto& p:widgets){
         if(!p.width||!p.height)continue;
         if(p.fill)fill_rect(c,p.x,p.y,p.width,p.height,p.background);
@@ -773,12 +798,16 @@ void paint_ui(Handle id,int width,int height,Color background,int scale,std::spa
             if(!p.checked&&side>2)fill_rect(c,bx+1,by+1,side-2,side-2,p.background);
             text_x=bx+side+4;
         }
-        const int ty=p.y+std::max(0,(p.height-8*scale)/2);
-        text_clipped(c,text_x,ty,p.text,scale,p.foreground,p.x,p.y,p.x+p.width,p.y+p.height);
-        if(p.caret>=0&&p.caret<=256){
-            const int cx=text_x+p.caret*6*scale;
+        if(p.font&&p.font!=measured_font){measured_font=p.font;measured_line_height=font::measure(p.font,"").line_height;}
+        const int line_height=p.font?measured_line_height:8*scale;
+        const int ty=p.y+std::max(0,(p.height-line_height)/2);
+        if(p.font)font_text_clipped(c,p.font,text_x-p.text_scroll,ty,p.text,p.foreground,
+                                  text_x,p.y,p.x+p.width,p.y+p.height);
+        else text_clipped(c,text_x,ty,p.text,scale,p.foreground,p.x,p.y,p.x+p.width,p.y+p.height);
+        if(p.caret>=0&&p.caret<=(p.font?4096:256)){
+            const int cx=text_x+(p.font?p.caret:p.caret*6*scale);
             if(cx<p.x+p.width-1&&ty<p.y+p.height-1)
-                fill_rect(c,cx,ty,1,std::min(7*scale,p.y+p.height-1-ty),p.accent);
+                fill_rect(c,cx,ty,1,std::min(p.font?line_height:7*scale,p.y+p.height-1-ty),p.accent);
         }
     }
 }
