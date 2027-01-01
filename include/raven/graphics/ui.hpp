@@ -40,13 +40,19 @@ struct Stats {
     std::size_t hit_index_capacity_bytes,scroll_capacity_bytes;
     std::size_t placeholder_capacity_bytes,placeholder_bytes;
     std::size_t images,image_capacity_bytes,image_paint_capacity_bytes;
-    std::size_t radio_groups,radio_group_capacity_bytes;
+    std::size_t radio_groups,radio_group_capacity_bytes,tab_order_capacity_bytes;
 };
 
 // Retained layout tree. Node IDs are stable until the tree is closed; root is 0.
 TreeHandle create(Spec root);
 NodeId add(TreeHandle, NodeId parent, Spec);
 void set(TreeHandle, NodeId, Spec);
+// Move a child before another sibling, or append with no_node. IDs and
+// all widget state stay stable; direct virtual-list slots cannot be moved.
+bool reorder(TreeHandle,NodeId child,NodeId before);
+// Opt-in Tab traversal subset in the supplied order. Empty restores the
+// original creation order; pointer and radio-arrow navigation are unchanged.
+bool tab_order(TreeHandle,std::span<const NodeId>);
 // Hidden subtrees take no layout space. Node IDs and widget state persist.
 bool shown(TreeHandle,NodeId);
 bool set_shown(TreeHandle,NodeId,bool);

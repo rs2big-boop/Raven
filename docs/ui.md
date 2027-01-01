@@ -850,3 +850,20 @@ control using the same one-layout reveal operation, and then focuses it.
 Later events in an ordered batch (including activation and text edits)
 target the newly focused control. Existing focus traversal remains
 visible-only when this option is disabled.
+
+### Stable sibling ordering and custom keyboard navigation
+
+`gfx_ui_reorder(tree,node,before)` inserts a node before another sibling;
+pass -1 to move it to the end. The root and direct virtual-row pool slots
+cannot be reordered. Node IDs, widget values, radio groups, and the current
+focus remain stable; call `gfx_ui_layout` before rendering/input after a
+change. Normal layout retains its compact parent-before-child storage.
+
+`gfx_ui_tab_order(tree,[ids...])` selects an explicit Tab traversal subset.
+Empty restores creation-order traversal and releases the optional vector.
+IDs need not have configured widgets yet; disabled, hidden, absent and
+non-focusable widgets are skipped, with normal opt-in scroll reveal.
+Duplicates or invalid IDs are rejected before mutation. Pointer navigation
+and radio-group arrow navigation retain their own semantics.
+`gfx_ui_stats(tree).tab_order_capacity_bytes` reports extra retained storage
+(0 for ordinary trees). See `examples/graphics/ui_reorder_preview.rvn`.

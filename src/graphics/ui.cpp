@@ -3,6 +3,7 @@
 #include "raven/graphics/grapheme.hpp"
 
 #include <algorithm>
+#include <bitset>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -139,6 +140,9 @@ struct Tree {
     mutable NodeId hit_result=no_node;
     // Widget state is separate: pure layout nodes retain their 64-byte record.
     std::vector<Widget> widgets;
+    // Optional custom traversal order, no additional per-node storage.
+    std::vector<NodeId> tab_order_ids;
+    std::size_t tab_cursor=0;
     std::vector<RadioSelection> radio_selections;
     std::size_t radio_count=0;
     // Sparse optional strings: normal widgets keep their existing record.
@@ -286,6 +290,47 @@ struct Tree {
         else p.first=child;
         p.last=child;++p.children;dirty=true;
         return child;
+    }
+    bool reorder(NodeId id,NodeId before){
+        auto& child=get(id);
+        const auto parent=child.parent_index();
+        if(id==0||parent==no_parent)throw std::runtime_error("Cannot reorder the UI root.");
+        auto& p=nodes[parent];
+        if(before!=no_node&&get(before).parent_index()!=parent)
+            throw std::runtime_error("UI reorder target must be a sibling.");
+        if(before==id||child.next==before)return false;
+        if(virtual_state(parent))throw std::runtime_error("Cannot reorder direct virtual row slots.");
+        NodeId previous=no_node,before_previous=no_node,last=no_node;
+        for(auto current=p.first;current!=no_node;current=nodes[current].next){
+            if(current==id)previous=last;
+            if(current==before)before_previous=last;
+            last=current;
+        }
+        // All checks complete before changing links. Parents still have
+        // smaller IDs than every child, so the hot layout loops are intact.
+        if(previous==no_node)p.first=child.next;else nodes[previous].next=child.next;
+        if(p.last==id)p.last=previous;
+        if(before==no_node){
+            if(p.last!=no_node)nodes[p.last].next=id;else p.first=id;
+            p.last=id;child.next=no_node;
+        }else{
+            child.next=before;
+            if(before_previous==no_node)p.first=id;else nodes[before_previous].next=id;
+        }
+        drag=scroll_drag=no_node;dirty=true;invalidate_all();return true;
+    }
+    bool set_tab_order(std::span<const NodeId> order){
+        if(order.size()>nodes.size())throw std::runtime_error("UI tab order exceeds node count.");
+        std::bitset<max_nodes> seen;
+        for(auto id:order){
+            get(id);
+            if(seen.test(id))throw std::runtime_error("UI tab order contains a duplicate node.");
+            seen.set(id);
+        }
+        if(std::equal(order.begin(),order.end(),tab_order_ids.begin(),tab_order_ids.end()))return false;
+        if(order.empty())std::vector<NodeId>().swap(tab_order_ids);
+        else tab_order_ids.assign(order.begin(),order.end());
+        tab_cursor=0;return true;
     }
     auto widget_at(NodeId id) {
         return std::lower_bound(widgets.begin(),widgets.end(),id,[](const Widget& w,NodeId key){return w.id<key;});
@@ -1074,7 +1119,37 @@ struct Tree {
         focus=id;invalidate_transition(old,focus);
         return true;
     }
+    NodeId cycle_ordered_focus(int direction,bool& moved_viewport){
+        const auto count=tab_order_ids.size();
+        if(!count)return no_node;
+        std::size_t start;
+        if(tab_cursor<count&&tab_order_ids[tab_cursor]==focus)start=tab_cursor;
+        else{
+            const auto it=std::find(tab_order_ids.begin(),tab_order_ids.end(),focus);
+            start=it!=tab_order_ids.end()?static_cast<std::size_t>(it-tab_order_ids.begin()):(direction>0?count-1:0);
+        }
+        for(std::size_t n=1;n<=count;++n){
+            const auto i=direction>0?(start+n)%count:(start+count-(n%count))%count;
+            const auto id=tab_order_ids[i];const auto w=widget_at(id);
+            if(w==widgets.end()||w->id!=id)continue;
+            if(!focus_reveal_enabled||scroll_states.empty()){
+                if(interactive(*w)){tab_cursor=i;return id;}
+                continue;
+            }
+            if(!focusable(*w)||nodes[id].reveal_blocked())continue;
+            if(visible_bounds(id)==nodes[id].bounds&&interactive(*w)){tab_cursor=i;return id;}
+            const auto plan=calculate_reveal(id,false);
+            if(!plan.possible)continue;
+            if(plan.changed){
+                calculate_reveal(id,true);dirty=true;layout(width,height);moved_viewport=true;tab_cursor=i;
+                return interactive(*w)?id:no_node;
+            }
+            if(interactive(*w)){tab_cursor=i;return id;}
+        }
+        return no_node;
+    }
     NodeId cycle_focus(int direction,bool& moved_viewport){
+        if(!tab_order_ids.empty())return cycle_ordered_focus(direction,moved_viewport);
         if(widgets.empty())return no_node;
         const auto it=widget_at(focus);
         const auto count=widgets.size();
@@ -1750,6 +1825,8 @@ NodeId add(TreeHandle h,NodeId parent,Spec s){
     ++r.total_nodes;return id;
 }
 void set(TreeHandle h,NodeId id,Spec s){auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).set(id,s);}
+bool reorder(TreeHandle h,NodeId id,NodeId before){auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).reorder(id,before);}
+bool tab_order(TreeHandle h,std::span<const NodeId> order){auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_tab_order(order);}
 bool shown(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);return !r.get(h).get(id).own_hidden();
 }
@@ -1831,7 +1908,8 @@ Stats stats(TreeHandle h){
         t.scroll_states.capacity()*sizeof(ScrollState)+t.virtual_states.capacity()*sizeof(VirtualRows)+t.visible.capacity()*sizeof(Rect)+t.paint_clips.capacity()*sizeof(UiDamage),
         t.placeholders.capacity()*sizeof(Placeholder),placeholder_bytes,
         t.images.size(),t.images.capacity()*sizeof(ImageState),t.image_paint.capacity()*sizeof(UiImagePaint),
-        t.radio_selections.size(),t.radio_selections.capacity()*sizeof(RadioSelection)};
+        t.radio_selections.size(),t.radio_selections.capacity()*sizeof(RadioSelection),
+        t.tab_order_ids.capacity()*sizeof(NodeId)};
 }
 void widget(TreeHandle h,NodeId id,WidgetSpec s){
     auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure(id,std::move(s));

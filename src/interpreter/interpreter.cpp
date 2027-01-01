@@ -780,7 +780,8 @@ void Interpreter::register_builtins() {
         (*m)["image_capacity_bytes"]=Value(static_cast<double>(s.image_capacity_bytes));
         (*m)["image_paint_capacity_bytes"]=Value(static_cast<double>(s.image_paint_capacity_bytes));
         (*m)["radio_groups"]=Value(static_cast<double>(s.radio_groups));
-        (*m)["radio_group_capacity_bytes"]=Value(static_cast<double>(s.radio_group_capacity_bytes));return Value(m);
+        (*m)["radio_group_capacity_bytes"]=Value(static_cast<double>(s.radio_group_capacity_bytes));
+        (*m)["tab_order_capacity_bytes"]=Value(static_cast<double>(s.tab_order_capacity_bytes));return Value(m);
     });
     const auto ui_bool=[](const Value& v) {
         if(!v.is_bool())throw std::runtime_error("UI flag expects a boolean.");
@@ -788,6 +789,19 @@ void Interpreter::register_builtins() {
     };
     def("gfx_ui_shown",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::shown(ui_handle(a[0]),ui_node(a[1])));
+    });
+    def("gfx_ui_reorder",3,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto before=gfx_int(a[2],"UI reorder target",-1,graphics::ui::max_nodes-1);
+        return Value(graphics::ui::reorder(ui_handle(a[0]),ui_node(a[1]),
+            before<0?graphics::ui::no_node:static_cast<graphics::ui::NodeId>(before)));
+    });
+    def("gfx_ui_tab_order",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value{
+        if(!a[1].is_array()||!a[1].as_array())throw std::runtime_error("UI tab order expects a node array.");
+        std::vector<graphics::ui::NodeId> order;
+        {const auto list=a[1].as_array();std::lock_guard lock(concurrency::ContainerLock::get_mutex(list.get()));
+            if(list->size()>graphics::ui::max_nodes)throw std::runtime_error("UI tab order exceeds node capacity.");
+            order.reserve(list->size());for(const auto& item:*list)order.push_back(ui_node(item));}
+        return Value(graphics::ui::tab_order(ui_handle(a[0]),order));
     });
     def("gfx_ui_set_shown",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::set_shown(ui_handle(a[0]),ui_node(a[1]),ui_bool(a[2])));

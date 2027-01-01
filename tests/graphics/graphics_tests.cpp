@@ -4611,3 +4611,60 @@ TEST(GraphicsTest, RotatedSpriteBuiltinsMatchInterpreterAndSerializedVM) {
     Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[255, 0, 0, 128] [0, 255, 0, 255] [0, 0, 0, 0]\n[0, 255, 0, 255] [255, 0, 0, 128]\n");EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, SiblingReorderKeepsStableWidgetStateAndHitIndex) {
+    namespace u=gfx::ui;
+    auto tree=u::create({u::Direction::Grid,0,0,0,3,1,8});
+    struct Guard{u::TreeHandle t;~Guard(){u::close(t);}} guard{tree};
+    std::vector<u::NodeId> order;
+    for(int i=0;i<64;++i){
+        const auto id=u::add(tree,0,{u::Direction::Leaf,3,3,0,0,0});
+        order.push_back(id);u::widget(tree,id,{u::WidgetKind::TextField,std::to_string(i),true,false});
+    }
+    u::layout(tree,200,160);
+    const auto retained=order[0];u::set_value(tree,retained,"edited");u::set_focus(tree,retained,false);
+    std::mt19937 gen(81);
+    for(int iter=0;iter<300;++iter){
+        const auto from=gen()%order.size(),to=gen()%(order.size()+1);
+        const auto id=order[from],before=to==order.size()?u::no_node:order[to];
+        const bool changed=before!=id&&from+1!=to;
+        ASSERT_EQ(u::reorder(tree,id,before),changed);
+        if(changed){
+            order.erase(order.begin()+from);auto where=before==u::no_node?order.end():std::find(order.begin(),order.end(),before);
+            order.insert(where,id);ASSERT_TRUE(u::layout(tree,200,160));
+        }
+        for(auto child:order){
+            auto r=u::rect(tree,child);
+            ASSERT_EQ(u::hit(tree,r.x+r.width/2,r.y+r.height/2),child);
+        }
+        EXPECT_EQ(u::value(tree,retained),"edited");EXPECT_EQ(u::focused(tree),retained);
+    }
+    auto before=u::rect(tree,order.front());
+    EXPECT_THROW(u::reorder(tree,0,order[1]),std::runtime_error);
+    EXPECT_THROW(u::reorder(tree,order[1],0),std::runtime_error);
+    EXPECT_EQ(u::rect(tree,order.front()),before);EXPECT_FALSE(u::layout(tree,200,160));
+}
+TEST(GraphicsTest, CustomTabOrderWrapsSkipsDisabledAndHiddenAndRevealsScrollTargets) {
+    namespace u=gfx::ui;
+    auto tree=u::create({u::Direction::Column,0,0,0,0,0});
+    struct Guard{u::TreeHandle t;~Guard(){u::close(t);}} guard{tree};
+    u::scrollable(tree,0,true);
+    const auto a=u::add(tree,0,{u::Direction::Leaf,1,20,0,0,0});
+    const auto b=u::add(tree,0,{u::Direction::Leaf,1,20,0,0,0});
+    const auto c=u::add(tree,0,{u::Direction::Leaf,1,20,0,0,0});
+    for(auto id:{a,b,c})u::widget(tree,id,{u::WidgetKind::Button,"item",true,false});
+    u::layout(tree,64,20);u::focus_reveal(tree,true);
+    ASSERT_TRUE(u::tab_order(tree,std::array{c,a,b}));EXPECT_FALSE(u::tab_order(tree,std::array{c,a,b}));
+    EXPECT_TRUE(u::set_enabled(tree,a,false));EXPECT_EQ(u::dispatch(tree,{0,0,0,0,false},1,false).focus,c);
+    EXPECT_EQ(u::scroll_info(tree,0).offset,40);EXPECT_EQ(u::dispatch(tree,{0,0,0,0,false},1,false).focus,b);
+    EXPECT_EQ(u::dispatch(tree,{0,0,0,0,false},-1,false).focus,c);
+    EXPECT_TRUE(u::set_enabled(tree,a,true));EXPECT_EQ(u::dispatch(tree,{0,0,0,0,false},1,false).focus,a);
+    EXPECT_EQ(u::scroll_info(tree,0).offset,0);
+    EXPECT_THROW(u::tab_order(tree,std::array{b,b}),std::runtime_error);
+    EXPECT_TRUE(u::set_shown(tree,b,false));u::layout(tree,64,20);
+    EXPECT_EQ(u::dispatch(tree,{0,0,0,0,false},1,false).focus,c);
+    EXPECT_GE(u::stats(tree).tab_order_capacity_bytes,3*sizeof(u::NodeId));
+    EXPECT_TRUE(u::tab_order(tree,{}));EXPECT_EQ(u::stats(tree).tab_order_capacity_bytes,0u);
+    EXPECT_EQ(u::dispatch(tree,{0,0,0,0,false},1,false).focus,a);
+    u::virtual_rows(tree,0,100,20);EXPECT_THROW(u::reorder(tree,a,c),std::runtime_error);
+}

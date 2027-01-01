@@ -153,6 +153,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("physics_broadphase_preview", "raven-broadphase.ppm", 460, 260, "[[0, 1], [4, 5], [7, 8]]\n[[0, 1]] []\ntrue"),
         ("physics_bounce", "raven-physics-bounce.ppm", 720, 440, "2\n0.5\n[0, 0, 0, -1]\ntrue"),
         ("sphere_collision_preview", "raven-sphere-collision.ppm", 480, 320, "376 208\n[-340, 0]\n0.5 [0, 0, 0, -1]\ntrue"),
+        ("ui_reorder_preview", "raven-reorder-toolbar.ppm", 640, 244, "true false\ntrue\n5 7\nPersistent text\ntrue"),
         ("ui_radio_preview", "raven-radio-settings.ppm", 520, 220, "false true true 1\ntrue false\n2\ntrue"),
         ("ui_grid_preview", "raven-grid-dashboard.ppm", 620, 270, "[14, 14, 190, 116] [415, 140, 191, 116]\ntrue false\ntrue"),
         ("ui_dashboard", "raven-ui-dashboard.ppm", 900, 540, "true\nfalse\n17\n1\n1\ntrue"),

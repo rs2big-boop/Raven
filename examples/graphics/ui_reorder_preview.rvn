@@ -1,0 +1,26 @@
+// Change visual sibling order without losing text values or node IDs.
+// Tab order is independent: third, field, first, then second.
+let tree=gfx_ui_create(["column",0,0,0,14,10]);
+let title=gfx_ui_add(tree,0,["leaf",0,36,0,0,0]);
+gfx_ui_widget(tree,title,["label","Reorderable toolbar",true,false]);
+let bar=gfx_ui_add(tree,0,["row",0,62,0,0,8]);
+let a=gfx_ui_add(tree,bar,["leaf",0,0,1,0,0]);
+let b=gfx_ui_add(tree,bar,["leaf",0,0,1,0,0]);
+let c=gfx_ui_add(tree,bar,["leaf",0,0,1,0,0]);
+gfx_ui_widget(tree,a,["button","First",true,false]);
+gfx_ui_widget(tree,b,["button","Second",true,false]);
+gfx_ui_widget(tree,c,["button","Third",true,false]);
+let hint=gfx_ui_add(tree,0,["leaf",0,32,0,0,0]);
+gfx_ui_widget(tree,hint,["label","Custom Tab order: Third > Field > First > Second",true,false]);
+let field=gfx_ui_add(tree,0,["leaf",0,50,0,0,0]);
+gfx_ui_widget(tree,field,["text","Persistent text",true,false]);
+println(gfx_ui_reorder(tree,c,a),gfx_ui_reorder(tree,c,a));
+println(gfx_ui_tab_order(tree,[c,field,a,b]));
+gfx_ui_layout(tree,640,244);
+let event={"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""]]};
+println(gfx_ui_dispatch_events(tree,event).focus,gfx_ui_dispatch_events(tree,event).focus);
+println(gfx_ui_value(tree,field));
+let canvas=gfx_canvas(640,244);
+gfx_ui_render(tree,canvas,true);
+println(gfx_save_ppm(canvas,"raven-reorder-toolbar.ppm"));
+gfx_ui_close(tree);gfx_close(canvas);

@@ -285,3 +285,6 @@ fn graphics_ui_grid_create(columns,padding=0,gap=0){
 fn graphics_ui_grid_add(tree,parent,columns,min_width=0,min_height=0,weight=0,padding=0,gap=0){
     return gfx_ui_add(tree,parent,["grid",min_width,min_height,weight,padding,gap,columns]);
 }
+
+fn graphics_ui_reorder(tree,node,before=-1){return gfx_ui_reorder(tree,node,before);}
+fn graphics_ui_tab_order(tree,order){return gfx_ui_tab_order(tree,order);}
