@@ -654,3 +654,17 @@ the bounded controller-only event drain may have a suffix. The poll never
 drains keyboard, mouse or window events. Devices without a game-controller
 mapping are not opened. See `examples/graphics/gamepad_demo.rvn` for a
 simple controller-driven game loop.
+
+### Rotated atlas sprites
+
+`gfx_blit_rotated_sprites(destination,source,commands)` accepts
+`[sx,sy,sw,sh,x,y,width,height,opacity,angle]` or the same fields with
+`flip_x,flip_y` before the angle. Angles in degrees (finite, magnitude
+at most 1e9) rotate clockwise around the destination rectangle center.
+The unrotated destination lattice uses the same nearest atlas sampling
+as `gfx_blit_sprites`; exact cardinal angles and zero rotation are
+deterministic, and arbitrary angles use Q24 inverse raster increments.
+Source-over preserves intermediate RGBA; validation and the bounded
+candidate pixel budget run before drawing. The original compact
+axis-aligned batch remains unchanged. Partial presentation uploads use
+the bounding rectangle of the actually covered pixels.

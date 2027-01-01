@@ -1031,3 +1031,18 @@ TEST(GraphicsSDL2ABI, VirtualGamepadsPreserveWindowEventsAndStableHotplugIdentit
     GTEST_SKIP()<<"SDL virtual controllers require development headers >= 2.0.14.";
 #endif
 }
+
+TEST(GraphicsSDL2ABI, RotatedSpritesUploadOnlyCoveredBoundingRectangle) {
+    auto window=gfx::open_window("Rotated sprite damage",64,64);auto source=gfx::canvas(4,3);
+    struct Guard{gfx::Handle w,s;~Guard(){gfx::close(s);gfx::close(w);}} guard{window,source};
+    gfx::clear(window,{0,0,0});gfx::clear(source,{255,10,10});gfx::present(window);
+    const auto old=gfx::present_stats(window);const auto revision=gfx::canvas_revision(window);
+    const std::array<gfx::RotatedSprite,1> commands{{{{0,0,4,3,20,20,12,6},31}}};
+    gfx::blit_rotated_sprites(window,source,commands);EXPECT_EQ(gfx::canvas_revision(window),revision+1);
+    int left=64,right=-1,top=64,bottom=-1;
+    for(int y=0;y<64;++y)for(int x=0;x<64;++x)if(gfx::get_pixel(window,x,y).r){left=std::min(left,x);right=std::max(right,x);top=std::min(top,y);bottom=std::max(bottom,y);}
+    ASSERT_LE(left,right);ASSERT_LE(top,bottom);gfx::present(window);
+    auto now=gfx::present_stats(window);
+    EXPECT_EQ(now.partial_uploads,old.partial_uploads+1);
+    EXPECT_EQ(now.last_upload_pixels,static_cast<std::uint64_t>(right-left+1)*(bottom-top+1));
+}

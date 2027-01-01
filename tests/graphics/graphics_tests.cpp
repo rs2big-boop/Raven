@@ -24,6 +24,7 @@
 #include "raven/platform/filesystem.hpp"
 #include "raven/interpreter.hpp"
 #include "raven/compiler.hpp"
+#include "raven/bytecode_serializer.hpp"
 #include "raven/lexer.hpp"
 #include "raven/parser.hpp"
 #include "raven/vm.hpp"
@@ -4539,4 +4540,74 @@ TEST(GraphicsTest, SpriteBatchRGBABuiltinsMatchInterpreterAndVM) {
     Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[0, 255, 0, 255] [170, 0, 85, 192]\n");EXPECT_EQ(ast.str(),out.str());
+}
+
+TEST(GraphicsTest, RotatedSpriteBatchMatchesIndependentInverseRasterAndZeroAngle) {
+    constexpr int width=41,height=39,sw=13,sh=11;
+    auto source=gfx::canvas(sw,sh),out=gfx::canvas(width,height),baseline=gfx::canvas(width,height);
+    struct Guard {gfx::Handle a,b,c;~Guard(){gfx::close(c);gfx::close(b);gfx::close(a);}} guard{source,out,baseline};
+    std::array<gfx::Color,sw*sh> texels{};std::mt19937 rng(19);
+    for(int i=0;i<sw*sh;++i){
+        texels[i]={static_cast<std::uint8_t>(rng()),static_cast<std::uint8_t>(rng()),static_cast<std::uint8_t>(rng()),static_cast<std::uint8_t>(rng())};
+        gfx::pixel(source,i%sw,i/sw,texels[i]);
+    }
+    const gfx::Color bg{22,33,44,111};
+    const auto blend=[](gfx::Color s,gfx::Color d,int opacity){
+        const int sa=(opacity*s.a+127)/255,da=d.a;if(!sa)return d;
+        const int a=sa*255+da*(255-sa);
+        const auto channel=[&](int x,int y){return static_cast<std::uint8_t>((x*sa*255+y*da*(255-sa)+a/2)/a);};
+        return gfx::Color{channel(s.r,d.r),channel(s.g,d.g),channel(s.b,d.b),static_cast<std::uint8_t>((a+127)/255)};
+    };
+    for(int scene=0;scene<100;++scene){
+        gfx::clear(out,bg);gfx::clear(baseline,bg);std::array<gfx::Color,width*height> expected;expected.fill(bg);
+        std::vector<gfx::RotatedSprite> batch;std::vector<gfx::Sprite> plain;
+        for(int k=0;k<1+static_cast<int>(rng()%7);++k){
+            int sx=rng()%sw,sy=rng()%sh;
+            gfx::Sprite s{sx,sy,1+static_cast<int>(rng()%(sw-sx)),1+static_cast<int>(rng()%(sh-sy)),
+                static_cast<int>(rng()%80)-20,static_cast<int>(rng()%80)-20,1+static_cast<int>(rng()%65),1+static_cast<int>(rng()%65),
+                static_cast<std::uint8_t>(rng()),bool(rng()%2),bool(rng()%2)};
+            const double angle=scene%4==0?0:scene%4==1?90:scene%4==2?-180:(static_cast<int>(rng()%72000)-36000)/100.0;
+            batch.push_back({s,angle});plain.push_back(s);
+            const auto deg=std::remainder(angle,360.0);
+            const long double q=16777216.0L,c=std::round(std::cos(deg*std::numbers::pi/180.0)*q)/q,
+                si=std::round(std::sin(deg*std::numbers::pi/180.0)*q)/q;
+            for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+                const long double dx=x+0.5L-s.x-s.width/2.0L,dy=y+0.5L-s.y-s.height/2.0L;
+                const auto u=c*dx+si*dy+s.width/2.0L,v=-si*dx+c*dy+s.height/2.0L;
+                if(u<0||v<0||u>=s.width||v>=s.height)continue;
+                int ix=static_cast<int>(u)*s.sw/s.width,iy=static_cast<int>(v)*s.sh/s.height;
+                ix=s.sx+(s.flip_x?s.sw-1-ix:ix);iy=s.sy+(s.flip_y?s.sh-1-iy:iy);
+                expected[y*width+x]=blend(texels[iy*sw+ix],expected[y*width+x],s.opacity);
+            }
+        }
+        gfx::blit_rotated_sprites(out,source,batch);
+        if(scene%4==0)gfx::blit_sprites(baseline,source,plain);
+        for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+            ASSERT_EQ(gfx::get_pixel(out,x,y),expected[y*width+x])<<scene<<":"<<x<<","<<y;
+            if(scene%4==0)ASSERT_EQ(gfx::get_pixel(out,x,y),gfx::get_pixel(baseline,x,y));
+        }
+    }
+    auto revision=gfx::canvas_revision(out);auto before=gfx::get_pixel(out,1,1);
+    const std::array<gfx::RotatedSprite,2> invalid{{{{0,0,1,1,0,0,2,2},45},{{0,0,1,1,0,0,2,2},std::numeric_limits<double>::infinity()}}};
+    EXPECT_THROW(gfx::blit_rotated_sprites(out,source,invalid),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(out),revision);EXPECT_EQ(gfx::get_pixel(out,1,1),before);
+    const std::array<gfx::RotatedSprite,2> off{{{{0,0,1,1,std::numeric_limits<int>::max(),std::numeric_limits<int>::min(),4096,4096},17},{{0,0,1,1,0,0,5,5,0},45}}};
+    gfx::blit_rotated_sprites(out,source,off);EXPECT_EQ(gfx::canvas_revision(out),revision);
+}
+TEST(GraphicsTest, RotatedSpriteBuiltinsMatchInterpreterAndSerializedVM) {
+    const std::string source=R"RVN(
+        let a=gfx_canvas(2,1);gfx_clear_rgba(a,0,0,0,0);
+        gfx_pixel_rgba(a,0,0,255,0,0,128);gfx_pixel_rgba(a,1,0,0,255,0,255);
+        let b=gfx_canvas(6,6);gfx_clear_rgba(b,0,0,0,0);
+        gfx_blit_rotated_sprites(b,a,[[0,0,2,1,1,1,2,1,255,90]]);
+        println(gfx_get_pixel_rgba(b,2,0),gfx_get_pixel_rgba(b,2,1),gfx_get_pixel_rgba(b,1,0));
+        gfx_clear_rgba(b,0,0,0,0);gfx_blit_rotated_sprites(b,a,[[0,0,2,1,1,1,2,1,255,true,false,90]]);
+        println(gfx_get_pixel_rgba(b,2,0),gfx_get_pixel_rgba(b,2,1));gfx_close(a);gfx_close(b);
+    )RVN";
+    Lexer lex(source);Parser parser(lex.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;{Interpreter interpreter(ast);interpreter.interpret(statements);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements))<<compiler.error_message();
+    std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);
+    Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[255, 0, 0, 128] [0, 255, 0, 255] [0, 0, 0, 0]\n[0, 255, 0, 255] [255, 0, 0, 128]\n");EXPECT_EQ(bytecode.str(),ast.str());
 }

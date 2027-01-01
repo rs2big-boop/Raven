@@ -216,6 +216,10 @@ struct Sprite {
 inline constexpr std::size_t max_sprite_commands=65536;
 inline constexpr std::uint64_t max_sprite_batch_pixels=64ull*1024*1024;
 void blit_sprites(Handle destination,Handle source,std::span<const Sprite>);
+// Separate rotated batch leaves the compact axis-aligned Sprite unchanged.
+// Positive degrees turn clockwise in screen coordinates about the center.
+struct RotatedSprite {Sprite sprite;double degrees=0;};
+void blit_rotated_sprites(Handle destination,Handle source,std::span<const RotatedSprite>);
 
 
 // World-space geometry. Screen projection returns (x,y,view-depth), or

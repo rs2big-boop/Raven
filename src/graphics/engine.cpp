@@ -1856,6 +1856,118 @@ void blit_sprites(Handle dst,Handle src,std::span<const Sprite> sprites){
         }
     }
 }
+namespace {
+constexpr std::int64_t rotation_one=1ll<<24,rotation_two=2*rotation_one;
+struct RasterRotation {std::int64_t cosine,sine,cx2,cy2;SpriteClip clip;};
+std::int64_t floor_div(std::int64_t n,std::int64_t d){
+    const auto q=n/d,r=n%d;return q-(r<0);
+}
+std::int64_t ceil_div(std::int64_t n,std::int64_t d){
+    const auto q=n/d,r=n%d;return q+(r>0);
+}
+RasterRotation sprite_rotation(const Canvas& d,const RotatedSprite& item){
+    const auto& s=item.sprite;
+    const double degrees=std::remainder(item.degrees,360.0);
+    std::int64_t c=0,si=0;
+    bool exact=true;
+    if(degrees==0)c=rotation_one;
+    else if(degrees==90)si=rotation_one;
+    else if(degrees==-90)si=-rotation_one;
+    else if(std::abs(degrees)==180)c=-rotation_one;
+    else{
+        exact=false;
+        const auto rad=degrees*std::numbers::pi/180.0;
+        c=std::llround(std::cos(rad)*rotation_one);
+        si=std::llround(std::sin(rad)*rotation_one);
+    }
+    // Doubled centers keep odd/even destination sizes exact at right angles.
+    const auto cx2=static_cast<std::int64_t>(s.x)*2+s.width;
+    const auto cy2=static_cast<std::int64_t>(s.y)*2+s.height;
+    const auto ex=std::abs(c)*s.width+std::abs(si)*s.height;
+    const auto ey=std::abs(si)*s.width+std::abs(c)*s.height;
+    // General-angle Q24 quantization changes the inverse norm by < 1e-6;
+    // a one-pixel conservative border covers the rounding difference.
+    const int border=exact?0:1;
+    const auto clipx=[&](auto n){return static_cast<int>(std::clamp<std::int64_t>(n,0,d.width));};
+    const auto clipy=[&](auto n){return static_cast<int>(std::clamp<std::int64_t>(n,0,d.height));};
+    SpriteClip clip{clipx(floor_div(cx2*rotation_one-ex,rotation_two)-border),
+                    clipy(floor_div(cy2*rotation_one-ey,rotation_two)-border),
+                    clipx(ceil_div(cx2*rotation_one+ex,rotation_two)+border),
+                    clipy(ceil_div(cy2*rotation_one+ey,rotation_two)+border)};
+    return {c,si,cx2,cy2,clip};
+}
+}
+void blit_rotated_sprites(Handle dst,Handle src,std::span<const RotatedSprite> sprites){
+    if(sprites.size()>max_sprite_commands)throw std::runtime_error("Rotated sprite batch capacity exceeded.");
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& d=e.get(dst);const auto& source=e.get(src);
+    if(dst==src)throw std::runtime_error("Rotated sprite batch requires distinct canvases.");
+    std::uint64_t pixels=0;
+    // All input and candidate area budgets are checked before modifying
+    // anything. No allocations or exceptions are needed in the raster loop.
+    for(const auto& item:sprites){
+        const auto& s=item.sprite;
+        if(s.sx<0||s.sy<0||s.sw<1||s.sh<1||s.sx>source.width||s.sy>source.height||
+           s.sw>source.width-s.sx||s.sh>source.height-s.sy||s.width<1||s.height<1||s.width>4096||s.height>4096||
+           !std::isfinite(item.degrees)||std::abs(item.degrees)>1e9)
+            throw std::runtime_error("Invalid rotated sprite rectangle or angle.");
+        const auto clip=sprite_rotation(d,item).clip;
+        if(!s.opacity||clip.x0>=clip.x1||clip.y0>=clip.y1)continue;
+        pixels+=static_cast<std::uint64_t>(clip.x1-clip.x0)*(clip.y1-clip.y0);
+        if(pixels>max_sprite_batch_pixels)throw std::runtime_error("Rotated sprite batch pixel budget exceeded.");
+    }
+    if(!pixels)return;
+    std::optional<UiDamage> damage;
+    std::array<std::uint16_t,4096> source_x,source_y;
+    for(const auto& item:sprites){
+        const auto& s=item.sprite;const auto turn=sprite_rotation(d,item);const auto clip=turn.clip;
+        if(!s.opacity||clip.x0>=clip.x1||clip.y0>=clip.y1)continue;
+        // Precompute the nearest source index for each destination lattice
+        // coordinate only for enough covered pixels to amortize the table.
+        const auto area=static_cast<std::int64_t>(clip.x1-clip.x0)*(clip.y1-clip.y0);
+        const bool table=area>=4ll*(s.width+s.height);
+        const auto ix=[&](int p){const int v=p*s.sw/s.width;return s.sx+(s.flip_x?s.sw-1-v:v);};
+        const auto iy=[&](int p){const int v=p*s.sh/s.height;return s.sy+(s.flip_y?s.sh-1-v:v);};
+        if(table){
+            for(int i=0;i<s.width;++i)source_x[i]=static_cast<std::uint16_t>(ix(i));
+            for(int i=0;i<s.height;++i)source_y[i]=static_cast<std::uint16_t>(iy(i));
+        }
+        const auto dx2=static_cast<std::int64_t>(clip.x0)*2+1-turn.cx2;
+        const auto dy2=static_cast<std::int64_t>(clip.y0)*2+1-turn.cy2;
+        auto row_u=turn.cosine*dx2+turn.sine*dy2+static_cast<std::int64_t>(s.width)*rotation_one;
+        auto row_v=-turn.sine*dx2+turn.cosine*dy2+static_cast<std::int64_t>(s.height)*rotation_one;
+        const auto max_u=static_cast<std::int64_t>(s.width)*rotation_two;
+        const auto max_v=static_cast<std::int64_t>(s.height)*rotation_two;
+        int min_x=clip.x1,min_y=clip.y1,max_x=clip.x0-1,max_y=clip.y0-1;
+        for(int y=clip.y0;y<clip.y1;++y){
+            auto u=row_u,v=row_v;auto* out=d.pixels.data()+static_cast<std::size_t>(y)*d.width+clip.x0;
+            int first=clip.x1,last=clip.x0-1;
+            for(int x=clip.x0;x<clip.x1;++x){
+                if(u>=0&&v>=0&&u<max_u&&v<max_v){
+                    const auto px=static_cast<int>(u/rotation_two),py=static_cast<int>(v/rotation_two);
+                    const auto sx=table?source_x[px]:ix(px),sy=table?source_y[py]:iy(py);
+                    sprite_over(source.pixels[static_cast<std::size_t>(sy)*source.width+sx],*out,s.opacity);
+                    if(first==clip.x1)first=x;
+                    last=x;
+                }
+                ++out;u+=2*turn.cosine;v-=2*turn.sine;
+            }
+            if(first<=last){
+                min_x=std::min(min_x,first);max_x=std::max(max_x,last);
+                min_y=std::min(min_y,y);max_y=y;
+            }
+            row_u+=2*turn.sine;row_v+=2*turn.cosine;
+        }
+        if(min_x>max_x||min_y>max_y)continue;
+        if(!damage)damage=UiDamage{min_x,min_y,max_x-min_x+1,max_y-min_y+1};
+        else{
+            const int left=std::min(damage->x,min_x),top=std::min(damage->y,min_y);
+            const int right=std::max(damage->x+damage->width,max_x+1),bottom=std::max(damage->y+damage->height,max_y+1);
+            damage=UiDamage{left,top,right-left,bottom-top};
+        }
+    }
+    if(damage)d.mark_ui(damage);
+}
 void set_camera(Handle id,const Camera& camera) {
     View view=make_view(camera);
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
