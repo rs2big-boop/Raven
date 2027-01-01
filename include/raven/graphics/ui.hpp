@@ -95,6 +95,10 @@ void set_font(TreeHandle,font::Handle); // 0 restores the bitmap font
 void damage_repaint(TreeHandle,bool enabled); // auto-invalidates on canvas revision changes
 void pointer_caret(TreeHandle,bool enabled); // opt-in text field click-to-position
 void focus_reveal(TreeHandle,bool enabled); // opt-in Tab traversal through offscreen scrollable controls
+// Explicit focus without activation; no_node clears. Optional reveal can scroll
+// the target into view. Returns true only on focus or viewport change.
+NodeId focused(TreeHandle);
+bool set_focus(TreeHandle,NodeId,bool reveal_target);
 // Tab direction -1/0/+1; keyboard activation is coalesced with pointer press.
 Event dispatch(TreeHandle,PointerInput,int tab_direction,bool activate);
 struct Activation {NodeId id;bool checked;};

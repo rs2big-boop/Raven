@@ -879,6 +879,15 @@ void Interpreter::register_builtins() {
     def("gfx_ui_focus_reveal",2,[ui_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::ui::focus_reveal(ui_handle(a[0]),ui_bool(a[1]));return Value();
     });
+    def("gfx_ui_focused",1,[ui_handle](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto id=graphics::ui::focused(ui_handle(a[0]));
+        return Value(id==graphics::ui::no_node?-1.:static_cast<double>(id));
+    });
+    def("gfx_ui_set_focus",3,[ui_handle,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto id=gfx_int(a[1],"UI focus node",-1,graphics::ui::max_nodes-1);
+        return Value(graphics::ui::set_focus(ui_handle(a[0]),id<0?graphics::ui::no_node:
+            static_cast<graphics::ui::NodeId>(id),ui_bool(a[2])));
+    });
     def("gfx_ui_font",2,[ui_handle,gfx_int,require_font_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
         const auto font=static_cast<graphics::font::Handle>(gfx_int(a[1],"font handle",0,std::numeric_limits<int>::max()));
         if(font)require_font_permission(interp,"gfx_ui_font");

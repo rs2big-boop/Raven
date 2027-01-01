@@ -1,0 +1,20 @@
+// A form can move keyboard focus directly to an invalid field.
+let t=gfx_ui_create(["column",0,0,0,12,10]);gfx_ui_scrollable(t,0,true);gfx_ui_scrollbar(t,0,true);
+let heading=gfx_ui_add(t,0,["leaf",0,50,0,0,0]);
+let name=gfx_ui_add(t,0,["leaf",0,60,0,0,0]);
+let profile=gfx_ui_add(t,0,["leaf",0,60,0,0,0]);
+let email=gfx_ui_add(t,0,["leaf",0,60,0,0,0]);
+let submit=gfx_ui_add(t,0,["leaf",0,50,0,0,0]);
+gfx_ui_widget(t,heading,["label","Account settings",true,false,"center"]);
+gfx_ui_widget(t,name,["text","Raven",true,false]);
+gfx_ui_widget(t,profile,["text","Developer",true,false]);
+gfx_ui_widget(t,email,["text","",true,false]);gfx_ui_placeholder(t,email,"Email address");
+gfx_ui_widget(t,submit,["button","Save settings",true,false,"center"]);
+gfx_ui_layout(t,420,200);gfx_ui_damage(t,true);
+println(gfx_ui_set_focus(t,email,true),gfx_ui_focused(t));
+gfx_ui_edit(t,[[0,"hello@example.org"]]);
+println(gfx_ui_value(t,email));
+let c=gfx_canvas(420,200);
+println(gfx_ui_render(t,c,false),gfx_ui_render(t,c,false));
+println(gfx_save_ppm(c,"raven-programmatic-focus.ppm"));
+gfx_close(c);gfx_ui_close(t);

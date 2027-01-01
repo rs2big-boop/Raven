@@ -3438,3 +3438,87 @@ TEST(GraphicsTest, PlaceholderBuiltinsMatchAstAndVm) {
     EXPECT_EQ(ast.str(),"true false\n0 6\ntrue false\nRaven\ntrue\ntrue false\n0 true\ntrue 0\n");
     EXPECT_EQ(vmout.str(),ast.str());
 }
+
+TEST(GraphicsTest, ProgrammaticFocusRevealsAndEditsWithoutActivation) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    ui::scrollable(t,0,true);
+    auto a=ui::add(t,0,{D::Leaf,0,20,0,0,0});
+    auto disabled=ui::add(t,0,{D::Leaf,0,20,0,0,0});
+    auto field=ui::add(t,0,{D::Leaf,0,20,0,0,0});
+    auto hidden=ui::add(t,0,{D::Column,0,20,0,10,0});ui::scrollable(t,hidden,true);
+    auto impossible=ui::add(t,hidden,{D::Leaf,0,20,0,0,0});
+    ui::widget(t,a,{K::CheckBox,"A",true,false});
+    ui::widget(t,disabled,{K::Button,"Disabled",false,false});
+    ui::widget(t,field,{K::TextField,"",true,false});
+    ui::widget(t,impossible,{K::Button,"",true,false});
+    EXPECT_THROW(ui::focused(t),std::runtime_error);
+    ui::layout(t,100,40);ui::damage_repaint(t,true);
+    auto c=gfx::canvas(100,40);ui::render(t,c);
+    auto passes=ui::stats(t).layout_passes;
+    EXPECT_TRUE(ui::set_focus(t,a,false));
+    EXPECT_EQ(ui::focused(t),a);EXPECT_FALSE(ui::checked(t,a));
+    EXPECT_TRUE(ui::render(t,c));EXPECT_EQ(ui::stats(t).last_paint_pixels,2000u);
+    EXPECT_FALSE(ui::set_focus(t,a,false));EXPECT_FALSE(ui::render(t,c));
+    EXPECT_FALSE(ui::set_focus(t,disabled,true));
+    EXPECT_FALSE(ui::set_focus(t,field,false));
+    EXPECT_FALSE(ui::set_focus(t,impossible,true));
+    EXPECT_THROW(ui::set_focus(t,120,true),std::runtime_error);
+    EXPECT_EQ(ui::focused(t),a);EXPECT_EQ(ui::scroll_info(t,0).offset,0);
+    EXPECT_EQ(ui::stats(t).layout_passes,passes);
+    EXPECT_TRUE(ui::set_focus(t,field,true));
+    EXPECT_EQ(ui::focused(t),field);EXPECT_EQ(ui::scroll_info(t,0).offset,20);
+    EXPECT_EQ(ui::stats(t).layout_passes,passes+1);
+    auto events=ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::Insert,0,0,"Raven"}});
+    EXPECT_TRUE(events.activations.empty());EXPECT_EQ(ui::value(t,field),"Raven");
+    EXPECT_TRUE(ui::set_focus(t,ui::no_node,false));EXPECT_EQ(ui::focused(t),ui::no_node);
+    EXPECT_FALSE(ui::set_focus(t,ui::no_node,true));
+    EXPECT_TRUE(ui::set_focus(t,field,false));EXPECT_EQ(ui::value(t,field),"Raven");
+    ui::close(t);gfx::close(c);
+}
+
+TEST(GraphicsTest, ProgrammaticFocusBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);gfx_ui_scrollable(t,0,true);
+        let a=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);let b=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);
+        gfx_ui_widget(t,a,["button","A",true,false]);gfx_ui_widget(t,b,["text","",true,false]);
+        gfx_ui_layout(t,80,20);
+        println(gfx_ui_focused(t),gfx_ui_set_focus(t,a,false),gfx_ui_focused(t));
+        println(gfx_ui_set_focus(t,b,false),gfx_ui_set_focus(t,b,true),gfx_ui_focused(t));
+        gfx_ui_edit(t,[[0,"Raven"]]);println(gfx_ui_value(t,b),gfx_ui_scroll_info(t,0));
+        println(gfx_ui_set_focus(t,-1,false),gfx_ui_focused(t));gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"-1 true 1\nfalse true 2\nRaven [20, 20]\ntrue -1\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}
+
+TEST(GraphicsTest, ProgrammaticFocusPreservesSelectionAndCancelsPointerCapture) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    auto field=ui::add(t,0,{D::Leaf,0,30,0,0,0});
+    auto slider=ui::add(t,0,{D::Leaf,0,30,0,0,0});
+    auto button=ui::add(t,0,{D::Leaf,0,30,0,0,0});
+    ui::widget(t,field,{K::TextField,"Raven",true,false});
+    ui::widget(t,slider,{K::Slider,"Value",true,false});
+    ui::widget(t,button,{K::Button,"Save",true,false});
+    ui::layout(t,120,90);
+    ASSERT_TRUE(ui::set_focus(t,field,false));
+    ui::edit(t,std::array{gfx::TextEdit{gfx::EditAction::SelectAll,{}}});
+    EXPECT_TRUE(ui::set_focus(t,slider,false));
+    EXPECT_TRUE(ui::set_focus(t,field,false));
+    EXPECT_EQ(ui::selection(t,field).begin,0u);EXPECT_EQ(ui::selection(t,field).end,5u);
+    ui::dispatch_events(t,25,45,std::array{gfx::UiInputEvent{A::Press,25,45}});
+    ASSERT_EQ(ui::focused(t),slider);
+    const auto number=ui::number(t,slider);
+    ASSERT_TRUE(ui::set_focus(t,button,false));
+    auto r=ui::dispatch_events(t,110,45,std::array{gfx::UiInputEvent{A::PointerMove,110,45},
+                                                   gfx::UiInputEvent{A::PointerRelease,110,45}});
+    EXPECT_TRUE(r.changes.empty());EXPECT_TRUE(r.activations.empty());
+    EXPECT_EQ(ui::number(t,slider),number);EXPECT_EQ(r.focus,button);
+    ui::close(t);
+}

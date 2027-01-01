@@ -640,6 +640,15 @@ per-node or per-scroll storage and keeps nested scrolling semantics.
 
 ### Keyboard navigation through scrollable controls
 
+Set keyboard focus explicitly with `gfx_ui_set_focus(tree,node,reveal)`, where
+`node=-1` clears focus and `reveal=true` may scroll a feasible enabled control
+into view. The call requires a completed layout, never activates controls, and
+returns true only if focus or scroll offsets actually change. An unavailable
+target leaves the current focus and viewport unchanged. Use
+`gfx_ui_focused(tree)` to query the focused node (or -1 when none is visible).
+Changing focus cancels pointer capture, preserves text and selection, and
+invalidates only the old and new controls when no layout change is needed.
+
 Opt in with `gfx_ui_focus_reveal(tree,true)` to include offscreen enabled
 buttons, checkboxes, text fields and sliders in the existing Tab/Shift+Tab
 order. Traversal skips controls that cannot be revealed, scrolls the chosen

@@ -525,6 +525,36 @@ struct Tree {
         if(focus==id&&!interactive(id)){focus=no_node;invalidate(id);}
         if(hover==id&&!interactive(id)){hover=no_node;invalidate(id);}
     }
+    NodeId focused(){
+        require_layout();
+        return interactive(focus)?focus:no_node;
+    }
+    bool set_focus(NodeId id,bool reveal_target){
+        require_layout();
+        const auto old=focus;
+        bool moved=false;
+        if(id!=no_node){
+            get(id);
+            auto it=widget_at(id);
+            if(it==widgets.end()||it->id!=id||!focusable(*it))return false;
+            if(reveal_target&&!scroll_states.empty()&&
+               (visible_bounds(id)!=nodes[id].bounds||!interactive(*it))){
+                // Read-only preflight: impossible targets cannot change
+                // any scroll offset, capture or the current focus.
+                const auto plan=calculate_reveal(id,false);
+                if(!plan.possible)return false;
+                if(plan.changed){
+                    calculate_reveal(id,true);
+                    dirty=true;layout(width,height);moved=true;
+                }
+            }
+            if(!interactive(id))return false;
+        }
+        if(old==id&&!moved)return false;
+        drag=scroll_drag=no_node;
+        focus=id;invalidate_transition(old,focus);
+        return true;
+    }
     NodeId cycle_focus(int direction,bool& moved_viewport){
         if(widgets.empty())return no_node;
         const auto it=widget_at(focus);
@@ -1238,6 +1268,12 @@ void pointer_caret(TreeHandle h,bool enabled){
 }
 void focus_reveal(TreeHandle h,bool enabled){
     auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure_focus_reveal(enabled);
+}
+NodeId focused(TreeHandle h){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).focused();
+}
+bool set_focus(TreeHandle h,NodeId id,bool reveal_target){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_focus(id,reveal_target);
 }
 void theme(TreeHandle h,Theme value){
     if(value.scale<1||value.scale>4)throw std::runtime_error("UI theme text scale requires 1..4.");
