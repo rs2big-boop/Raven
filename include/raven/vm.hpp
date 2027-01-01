@@ -45,7 +45,7 @@ public:
     }
 
 private:
-    InterpretResult run_chunk(const Chunk& chunk, size_t initial_ip, size_t target_frame_depth);
+    InterpretResult run_chunk(const Chunk& chunk, size_t initial_ip, bool propagate_errors);
 
     std::ostream& out_;
     std::vector<Value> stack_;

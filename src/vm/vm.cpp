@@ -58,6 +58,14 @@ Value VM::pop() {
 
 static thread_local VM* g_active_vm = nullptr;
 
+namespace {
+struct ActiveVMGuard {
+    VM* previous = g_active_vm;
+    explicit ActiveVMGuard(VM* vm) { g_active_vm = vm; }
+    ~ActiveVMGuard() { g_active_vm = previous; }
+};
+} // namespace
+
 Value BytecodeFunction::call(Interpreter&, const std::vector<Value>& args) {
     if (g_active_vm) {
         return g_active_vm->execute_function(*this, args);
@@ -89,35 +97,53 @@ InterpretResult VM::run(const Chunk& chunk) {
             }
         }
     }
-    VM* prev_vm = g_active_vm;
-    g_active_vm = this;
-    auto res = run_chunk(chunk, 0, 0);
-    g_active_vm = prev_vm;
+    ActiveVMGuard active(this);
+    auto res = run_chunk(chunk, 0, false);
+    // A failed run must not leave call frames or operands for the next run.
+    if (res != InterpretResult::Ok) {
+        frames_.clear();
+        stack_.clear();
+    }
     return res;
 }
 
 Value VM::execute_function(const BytecodeFunction& fn, const std::vector<Value>& args) {
     if (!fn.chunk()) return Value();
+    if (fn.arity() < 0 || args.size() != static_cast<size_t>(fn.arity())) {
+        throw std::runtime_error("expected " + std::to_string(fn.arity()) +
+                                 " arguments but got " + std::to_string(args.size()) + ".");
+    }
     const Chunk& chunk = *fn.chunk();
 
-    push(Value()); // function slot
-    for (const auto& arg : args) {
-        push(arg);
+    ActiveVMGuard active(this);
+    const size_t stack_base = stack_.size();
+    const size_t frame_base = frames_.size();
+    if (frame_base > 1000) throw std::runtime_error("call stack overflow.");
+    try {
+        push(Value()); // function slot
+        for (const auto& arg : args) push(arg);
+        frames_.push_back({chunk.code.size(), stack_base + 1});
+
+        // Errors inside a callback must unwind through the native builtin,
+        // not be mistaken for a successful result popped from its operands.
+        run_chunk(chunk, fn.entry_ip(), true);
+        if (frames_.size() != frame_base || stack_.size() != stack_base + 1) {
+            throw std::runtime_error("callback did not return a value.");
+        }
+        return pop();
+    } catch (...) {
+        frames_.resize(frame_base);
+        stack_.resize(stack_base);
+        throw;
     }
-
-    size_t target_frame_depth = frames_.size();
-    CallFrame frame;
-    frame.return_ip = chunk.code.size();
-    frame.slots = stack_.size() - args.size();
-    frames_.push_back(frame);
-
-    run_chunk(chunk, fn.entry_ip(), target_frame_depth);
-
-    if (stack_.empty()) return Value();
-    return pop();
 }
 
-InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unused]] size_t target_frame_depth) {
+InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, bool propagate_errors) {
+    auto fail = [&](const std::string& message) -> InterpretResult {
+        if (propagate_errors) throw std::runtime_error(message);
+        out_ << "Runtime error: " << message << "\n";
+        return InterpretResult::RuntimeError;
+    };
     struct ThreadSafepointScope {
         ThreadSafepointScope() {
             SafepointManager::instance().register_thread();
@@ -919,18 +945,15 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
                         uint8_t arg_count = read_byte();
                         const auto& callee = stack_at(arg_count);
                         if (!callee.is_callable()) {
-                            out_ << "Runtime error: can only call functions.\n";
-                            return InterpretResult::RuntimeError;
+                            throw std::runtime_error("can only call functions.");
                         }
                         auto* fn = dynamic_cast<BytecodeFunction*>(callee.as_callable().get());
                         if (fn) {
                             if (fn->arity() != arg_count) {
-                                out_ << "Runtime error: expected " << fn->arity() << " arguments but got " << static_cast<int>(arg_count) << ".\n";
-                                return InterpretResult::RuntimeError;
+                                throw std::runtime_error("expected " + std::to_string(fn->arity()) + " arguments but got " + std::to_string(arg_count) + ".");
                             }
                             if (frames_.size() > 1000) {
-                                out_ << "Runtime error: call stack overflow.\n";
-                                return InterpretResult::RuntimeError;
+                                throw std::runtime_error("call stack overflow.");
                             }
                             CallFrame frame;
                             frame.return_ip = ip;
@@ -941,9 +964,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
                             auto callable = callee.as_callable();
                             int expected = callable->arity();
                             if (expected >= 0 && static_cast<int>(arg_count) != expected) {
-                                out_ << "Runtime error: expected " << expected
-                                     << " arguments but got " << static_cast<int>(arg_count) << ".\n";
-                                return InterpretResult::RuntimeError;
+                                throw std::runtime_error("expected " + std::to_string(expected) + " arguments but got " + std::to_string(arg_count) + ".");
                             }
         
                             std::vector<Value> args(arg_count);
@@ -963,10 +984,9 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
                                 Value result = callable->call(*native_interp_, args);
                                 SafepointManager::instance().exit_native();
                                 push(std::move(result));
-                            } catch (const std::exception& e) {
+                            } catch (...) {
                                 SafepointManager::instance().exit_native();
-                                out_ << "Runtime error: " << e.what() << "\n";
-                                return InterpretResult::RuntimeError;
+                                throw;
                             }
                         }
         }
@@ -979,8 +999,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
 
 vm_exit_ok:;
     } catch (const std::exception& e) {
-        out_ << "Runtime error: " << e.what() << "\n";
-        return InterpretResult::RuntimeError;
+        return fail(e.what());
     }
 
 #undef DISPATCH
@@ -1264,18 +1283,15 @@ vm_exit_ok:;
                 uint8_t arg_count = read_byte();
                 const auto& callee = stack_at(arg_count);
                 if (!callee.is_callable()) {
-                    out_ << "Runtime error: can only call functions.\n";
-                    return InterpretResult::RuntimeError;
+                    throw std::runtime_error("can only call functions.");
                 }
                 auto* fn = dynamic_cast<BytecodeFunction*>(callee.as_callable().get());
                 if (fn) {
                     if (fn->arity() != arg_count) {
-                        out_ << "Runtime error: expected " << fn->arity() << " arguments but got " << static_cast<int>(arg_count) << ".\n";
-                        return InterpretResult::RuntimeError;
+                        throw std::runtime_error("expected " + std::to_string(fn->arity()) + " arguments but got " + std::to_string(arg_count) + ".");
                     }
                     if (frames_.size() > 1000) {
-                        out_ << "Runtime error: call stack overflow.\n";
-                        return InterpretResult::RuntimeError;
+                        throw std::runtime_error("call stack overflow.");
                     }
                     CallFrame frame;
                     frame.return_ip = ip;
@@ -1286,9 +1302,7 @@ vm_exit_ok:;
                     auto callable = callee.as_callable();
                     int expected = callable->arity();
                     if (expected >= 0 && static_cast<int>(arg_count) != expected) {
-                        out_ << "Runtime error: expected " << expected
-                             << " arguments but got " << static_cast<int>(arg_count) << ".\n";
-                        return InterpretResult::RuntimeError;
+                        throw std::runtime_error("expected " + std::to_string(expected) + " arguments but got " + std::to_string(arg_count) + ".");
                     }
 
                     std::vector<Value> args(arg_count);
@@ -1308,10 +1322,9 @@ vm_exit_ok:;
                         Value result = callable->call(*native_interp_, args);
                         SafepointManager::instance().exit_native();
                         push(std::move(result));
-                    } catch (const std::exception& e) {
+                    } catch (...) {
                         SafepointManager::instance().exit_native();
-                        out_ << "Runtime error: " << e.what() << "\n";
-                        return InterpretResult::RuntimeError;
+                        throw;
                     }
                 }
                 break;
@@ -1322,8 +1335,7 @@ vm_exit_ok:;
         }
     }
     } catch (const std::exception& e) {
-        out_ << "Runtime error: " << e.what() << "\n";
-        return InterpretResult::RuntimeError;
+        return fail(e.what());
     }
 #endif // threaded vs switch dispatch
 
