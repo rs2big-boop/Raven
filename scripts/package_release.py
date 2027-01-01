@@ -100,6 +100,7 @@ def graphics_smoke(bin_dir, examples, work, env):
         ("ui_dashboard", "raven-ui-dashboard.ppm", 900, 540, "true\nfalse\n17\n1\n1\ntrue"),
         ("ui_controls_preview", "raven-ui-controls.ppm", 640, 360, "true\ntrue\nfalse\n7\ntrue"),
         ("ui_text_preview", "raven-ui-text.ppm", 480, 180, "Raven U!\ntrue\nfalse\ntrue"),
+        ("ui_ordered_preview", "raven-ui-ordered.ppm", 480, 240, "First field\nSecond field\n3\ntrue\nfalse\ntrue"),
     )
     for name, filename, width, height, expected in cases:
         source = project / "examples" / "graphics" / (name + ".rvn")

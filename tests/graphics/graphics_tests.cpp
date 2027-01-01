@@ -1025,3 +1025,60 @@ TEST(GraphicsTest, TextFieldBuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"1 -1\ntrue\nabX\ntrue\nfalse\n0\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, OrderedUIRoutesTextToItsFocusBeforeAndAfterTabAndClick) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    auto a=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    auto b=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    auto c=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,a,{K::TextField,"",true,false});
+    ui::widget(t,b,{K::TextField,"",true,false});
+    ui::widget(t,c,{K::CheckBox,"Check",true,false});
+    ui::layout(t,120,30);
+    const auto event=ui::dispatch_events(t,5,5,std::array{
+        gfx::UiInputEvent{A::TabForward},
+        gfx::UiInputEvent{A::Insert,0,0,"X"},
+        gfx::UiInputEvent{A::TabForward},
+        gfx::UiInputEvent{A::Insert,0,0,"Y"},
+        gfx::UiInputEvent{A::Press,5,5},
+        gfx::UiInputEvent{A::Insert,0,0,"Z"},
+        gfx::UiInputEvent{A::Press,100,5},
+        gfx::UiInputEvent{A::Activate},
+        gfx::UiInputEvent{A::TabBackward},
+        gfx::UiInputEvent{A::Insert,0,0,"!"}
+    });
+    EXPECT_EQ(ui::value(t,a),"XZ");EXPECT_EQ(ui::value(t,b),"Y!");
+    EXPECT_EQ(event.focus,b);EXPECT_EQ(event.hover,a);
+    ASSERT_EQ(event.activations.size(),2u);
+    EXPECT_EQ(event.activations[0].id,c);EXPECT_TRUE(event.activations[0].checked);
+    EXPECT_EQ(event.activations[1].id,c);EXPECT_FALSE(event.activations[1].checked);
+    EXPECT_THROW(ui::dispatch_events(t,0,0,std::array{
+        gfx::UiInputEvent{A::Insert,0,0,"bad"},gfx::UiInputEvent{A::Insert,0,0,"\xc0\x80"}}),std::runtime_error);
+    EXPECT_EQ(ui::value(t,b),"Y!");
+    auto frame=gfx::canvas(120,30);EXPECT_TRUE(ui::render(t,frame));
+    auto empty=ui::dispatch_events(t,5,5,{});EXPECT_FALSE(empty.redraw);
+    EXPECT_FALSE(ui::render(t,frame));
+    gfx::close(frame);ui::close(t);
+}
+
+TEST(GraphicsTest, OrderedUIBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let t=gfx_ui_create(["row",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        let b=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,a,["text","",true,false]);
+        gfx_ui_widget(t,b,["text","",true,false]);
+        gfx_ui_layout(t,100,30);
+        let e=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""],[0,0,0,"X"],[8,0,0,""],[0,0,0,"Y"]]});
+        println(gfx_ui_value(t,a),gfx_ui_value(t,b),e.focus,len(e.activations));
+        gfx_ui_close(t);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"X Y 2 0\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

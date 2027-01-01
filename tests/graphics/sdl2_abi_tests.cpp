@@ -6,6 +6,7 @@
 #include <cstddef>
 
 #include "raven/graphics/engine.hpp"
+#include "raven/graphics/ui.hpp"
 #include "raven/graphics/sdl2_events.hpp"
 
 namespace gfx = raven::graphics;
@@ -118,4 +119,68 @@ TEST(GraphicsSDL2ABI, OrderedBoundedTextInputAndEditing) {
     // work for games without generating text-edit entries.
     ASSERT_EQ(key(SDL_SCANCODE_LEFT),1);
     EXPECT_TRUE(gfx::poll(window).text_events.empty());
+}
+
+static_assert(offsetof(SDL_KeyboardEvent,keysym)+offsetof(SDL_Keysym,mod)==24);
+static_assert(offsetof(SDL_TextEditingExtEvent,text)==((12+alignof(void*)-1)&~(alignof(void*)-1)));
+static_assert(SDL_TEXTEDITING_EXT==sdlabi::sdl_textediting_ext);
+static_assert(SDL_SCANCODE_TAB==43 && SDL_SCANCODE_RETURN==40 &&
+              SDL_SCANCODE_SPACE==44 && SDL_SCANCODE_KP_ENTER==88);
+static_assert(KMOD_SHIFT==3);
+
+TEST(GraphicsSDL2ABI, OrderedFocusAndTextSurviveSamePoll) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    const auto window=gfx::open_window("Raven ordered UI",100,30);
+    struct WindowGuard {gfx::Handle handle; ~WindowGuard(){gfx::close(handle);}} guard{window};
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle handle;~TreeGuard(){ui::close(handle);}} tree_guard{t};
+    auto a=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    auto b=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,a,{K::TextField,"",true,false});
+    ui::widget(t,b,{K::TextField,"",true,false});
+    ui::layout(t,100,30);
+    gfx::poll(window);gfx::text_input(window,true);gfx::ordered_ui_input(window,true);
+    auto text=[&](const char* s){
+        SDL_Event e{};e.text.type=SDL_TEXTINPUT;
+        std::memcpy(e.text.text,s,std::strlen(s)+1);return SDL_PushEvent(&e);
+    };
+    auto tab=[&](Uint16 mods=0){
+        SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=SDL_SCANCODE_TAB;
+        e.key.keysym.mod=mods;return SDL_PushEvent(&e);
+    };
+    auto click=[&](int x){
+        SDL_Event e{};e.button.type=SDL_MOUSEBUTTONDOWN;e.button.button=SDL_BUTTON_LEFT;
+        e.button.x=x;e.button.y=5;return SDL_PushEvent(&e);
+    };
+    ASSERT_EQ(tab(),1);
+    // Extended composition payloads are SDL-owned and are not committed
+    // input. The ordered drain must release them without adding an edit.
+    SDL_Event composition{};
+    composition.editExt.type=SDL_TEXTEDITING_EXT;
+    composition.editExt.text=SDL_strdup("preedit");
+    ASSERT_NE(composition.editExt.text,nullptr);
+    if(SDL_PushEvent(&composition)!=1){SDL_free(composition.editExt.text);FAIL()<<"SDL extended event enqueue failed";}
+    ASSERT_EQ(text("X"),1);
+    ASSERT_EQ(tab(),1);
+    ASSERT_EQ(text("Y"),1);
+    ASSERT_EQ(click(5),1);
+    ASSERT_EQ(text("Z"),1);
+    ASSERT_EQ(tab(KMOD_SHIFT),1);
+    ASSERT_EQ(text("!"),1);
+    const auto input=gfx::poll(window);
+    ASSERT_EQ(input.ui_events.size(),8u);
+    EXPECT_EQ(input.ui_events[0].action,A::TabForward);
+    EXPECT_EQ(input.ui_events[1].text,"X");EXPECT_EQ(input.ui_events[2].action,A::TabForward);
+    EXPECT_EQ(input.ui_events[3].text,"Y");EXPECT_EQ(input.ui_events[4].action,A::Press);
+    EXPECT_EQ(input.ui_events[5].text,"Z");EXPECT_EQ(input.ui_events[6].action,A::TabBackward);
+    const auto result=ui::dispatch_events(t,input.mouse_x,input.mouse_y,input.ui_events);
+    EXPECT_EQ(ui::value(t,a),"XZ");EXPECT_EQ(ui::value(t,b),"Y!");
+    EXPECT_EQ(result.focus,b);EXPECT_FALSE(input.ui_overflow);
+    // Ordered prefix spans multiple SDL peep batches; old text cap is separate.
+    for(std::size_t i=0;i<gfx::max_ui_events+10;++i)ASSERT_EQ(text("x"),1);
+    const auto full=gfx::poll(window);EXPECT_EQ(full.ui_events.size(),gfx::max_ui_events);
+    EXPECT_TRUE(full.ui_overflow);EXPECT_TRUE(full.text_overflow);
+    gfx::ordered_ui_input(window,false);
+    ASSERT_EQ(text("k"),1);const auto legacy=gfx::poll(window);
+    EXPECT_TRUE(legacy.ui_events.empty());ASSERT_EQ(legacy.text_events.size(),1u);
 }

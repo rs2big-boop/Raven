@@ -21,6 +21,11 @@ struct Color {
 enum class EditAction { Insert, Backspace, Delete, Left, Right, Home, End };
 struct TextEdit { EditAction action; std::string text; };
 inline constexpr std::size_t max_text_events=128;
+// IDs 0..6 align with EditAction, 7..10 are ordered UI focus/activation.
+enum class UiAction { Insert=0, Backspace, Delete, Left, Right, Home, End,
+                      Press, TabForward, TabBackward, Activate };
+struct UiInputEvent { UiAction action; int x=0,y=0; std::string text{}; };
+inline constexpr std::size_t max_ui_events=256;
 struct Input {
     bool quit = false;
     int mouse_x = 0, mouse_y = 0;
@@ -32,6 +37,8 @@ struct Input {
     int left_release_x = 0, left_release_y = 0;
     std::vector<TextEdit> text_events;
     bool text_overflow=false;
+    std::vector<UiInputEvent> ui_events;
+    bool ui_overflow=false;
 };
 
 struct Vec2 { double x, y; };
@@ -66,6 +73,7 @@ void line(Handle, int x0, int y0, int x1, int y1, Color);
 void present(Handle);
 Input poll(Handle);
 void text_input(Handle,bool enabled);
+void ordered_ui_input(Handle,bool enabled);
 bool key_down(Handle, const std::string& name);
 bool key_pressed(Handle, const std::string& name);
 bool key_released(Handle, const std::string& name);

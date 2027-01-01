@@ -98,3 +98,6 @@ fn graphics_ui_dispatch(tree,input,tab,activate) {
 fn graphics_ui_value(tree,node) { return gfx_ui_value(tree,node); }
 fn graphics_ui_edit(tree,events) { return gfx_ui_edit(tree,events); }
 fn graphics_text_input(window,enabled) { gfx_text_input(window,enabled); }
+
+fn graphics_ui_input(window,enabled) { gfx_ui_input(window,enabled); }
+fn graphics_ui_dispatch_events(tree,input) { return gfx_ui_dispatch_events(tree,input); }

@@ -66,6 +66,14 @@ bool edit(TreeHandle,std::span<const TextEdit>);
 void theme(TreeHandle,Theme);
 // Tab direction -1/0/+1; keyboard activation is coalesced with pointer press.
 Event dispatch(TreeHandle,PointerInput,int tab_direction,bool activate);
+struct Activation {NodeId id;bool checked;};
+struct OrderedResult {
+    NodeId focus=no_node,hover=no_node;
+    bool redraw=false;
+    std::vector<Activation> activations;
+};
+// Routes a complete ordered prefix to the focus at the moment of each edit.
+OrderedResult dispatch_events(TreeHandle,int mouse_x,int mouse_y,std::span<const UiInputEvent>);
 // Repaints the viewport in one renderer lock only when dirty, target changes,
 // or explicitly forced. Layout must match the destination canvas.
 bool render(TreeHandle,Handle canvas,bool force=false);

@@ -186,6 +186,16 @@ struct Tree {
         }
         return no_node;
     }
+    Activation activate_control(NodeId id){
+        if(id==no_node)return {no_node,false};
+        auto& spec=widget_at(id)->spec;
+        if(spec.kind==WidgetKind::TextField)return {no_node,false};
+        if(spec.kind==WidgetKind::CheckBox){
+            spec.checked=!spec.checked;redraw=true;
+            return {id,spec.checked};
+        }
+        return {id,false};
+    }
     Event dispatch(PointerInput input,int tab,bool activate){
         require_layout();
         if(tab<-1||tab>1)throw std::runtime_error("UI tab direction requires -1, 0 or 1.");
@@ -202,14 +212,9 @@ struct Tree {
             if(tab)focus=cycle_focus(tab);
             if(activate)activated=focus;
         }
-        bool checked=false;
-        if(activated!=no_node){
-            auto& spec=widget_at(activated)->spec;
-            if(spec.kind==WidgetKind::CheckBox){spec.checked=!spec.checked;checked=spec.checked;redraw=true;}
-            if(spec.kind==WidgetKind::TextField)activated=no_node;
-        }
+        const auto activation=activate_control(activated);
         if(old_focus!=focus||old_hover!=hover)redraw=true;
-        return {activated,focus,hover,checked,redraw};
+        return {activation.id,focus,hover,activation.checked,redraw};
     }
     bool edit(std::span<const TextEdit> events){
         require_layout();
@@ -244,6 +249,47 @@ struct Tree {
         w.cursor=static_cast<std::uint16_t>(cursor);
         if(changed)redraw=true;
         return changed;
+    }
+    OrderedResult dispatch_events(int x,int y,std::span<const UiInputEvent> events){
+        require_layout();
+        if(events.size()>max_ui_events)throw std::runtime_error("Too many ordered UI events.");
+        // Validate the complete batch before changing any state.
+        for(const auto& e:events){
+            if(e.action<UiAction::Insert||e.action>UiAction::Activate||e.text.size()>256||
+               (e.action==UiAction::Insert?!detail::single_line_utf8(e.text):!e.text.empty()))
+                throw std::runtime_error("Invalid ordered UI event.");
+        }
+        OrderedResult result;
+        result.activations.reserve(std::count_if(events.begin(),events.end(),[](const auto& e){
+            return e.action==UiAction::Press||e.action==UiAction::Activate;
+        }));
+        auto observe=[&](Activation a){
+            if(a.id!=no_node)result.activations.push_back(a);
+        };
+        // One hover hit test per poll, plus one per actual pointer press.
+        // Text edits and key activation do not scan the layout tree.
+        const auto old_hover=hover,target=hit(x,y);
+        hover=interactive(target)?target:no_node;
+        if(old_hover!=hover)redraw=true;
+        if(focus!=no_node&&!interactive(focus)){focus=no_node;redraw=true;}
+        for(const auto& e:events){
+            const auto old_focus=focus;
+            if(e.action<=UiAction::End){
+                const TextEdit edit_event{static_cast<EditAction>(e.action),e.text};
+                edit(std::span<const TextEdit>(&edit_event,1));
+            }else if(e.action==UiAction::Press){
+                const auto pressed=hit(e.x,e.y);
+                focus=interactive(pressed)?pressed:no_node;
+                observe(activate_control(focus));
+            }else if(e.action==UiAction::TabForward||e.action==UiAction::TabBackward){
+                focus=cycle_focus(e.action==UiAction::TabForward?1:-1);
+            }else{
+                observe(activate_control(focus));
+            }
+            if(old_focus!=focus)redraw=true;
+        }
+        result.focus=focus;result.hover=hover;result.redraw=redraw;
+        return result;
     }
     bool render(Handle canvas,bool force){
         require_layout();
@@ -356,6 +402,9 @@ void theme(TreeHandle h,Theme value){
 }
 Event dispatch(TreeHandle h,PointerInput input,int tab,bool activate){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).dispatch(input,tab,activate);
+}
+OrderedResult dispatch_events(TreeHandle h,int x,int y,std::span<const UiInputEvent> events){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).dispatch_events(x,y,events);
 }
 bool render(TreeHandle h,Handle canvas,bool force){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).render(canvas,force);

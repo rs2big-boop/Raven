@@ -145,10 +145,44 @@ Insertions beyond 256 bytes are ignored as a whole. It also accepts synthetic
 batches in headless applications. The caret scrolls horizontally into the
 visible viewport and invalidates cached paint when it changes.
 
-Mouse/Tab focus and text edits are coalesced per poll, not an ordered focus
-transition stream; input uses the focus selected by dispatch. Text fields
+The legacy two-stage dispatch/edit API coalesces mouse/Tab focus and text
+edits per poll; input uses the focus selected by dispatch. For correct
+ordered routing across multiple focus transitions, use the API below. Text fields
 do not emit button activation on click/Enter. Click-to-position, selection,
 clipboard, grapheme segmentation, IME preedit, bidirectional text and font
 shaping remain future work. Non-ASCII codepoints are preserved in values,
 but the current ASCII bitmap renderer draws fallback glyphs instead.
 See `examples/graphics/ui_text.rvn` and `ui_text_preview.rvn`.
+
+## Ordered desktop UI input
+
+Enable ordered event collection with `gfx_ui_input(window,true)` and
+committed SDL text input with `gfx_text_input(window,true)`. Keep text
+input enabled for the desktop form to capture characters before and after
+focus changes in the same poll; the dispatcher ignores text when a
+non-text control has focus. This is independent of the legacy
+`text_events` API, so games that do not opt in retain the snapshot path.
+
+`gfx_poll` exposes `ui_events` as ordered `[action,x,y,text]` entries
+and `ui_overflow` when the 256-event prefix is full. Actions 0–6 are
+the text-edit IDs above; 7 is a primary mouse press at x/y, 8 is
+forward Tab, 9 backward Tab, 10 keyboard activation (Return, Space,
+keypad Enter). Non-insert events use an empty string. Repeated edit keys
+are retained, repeated Tab/activation keys are ignored. Mouse/Tab/text
+entries retain SDL queue order, including equal timestamps. Hover uses
+the final mouse position and is tested once per dispatch; a pointer
+press uses its own coordinates. The ordered route uses actual queued
+events, not inferred snapshot transitions.
+
+`gfx_ui_dispatch_events(tree,input)` validates the entire bounded batch
+before mutation, then routes each event to the focus at that event's
+position in the queue. It returns `{focus,hover,redraw,activations}`,
+with ordered `[node,checked]` entries for button and checkbox
+activations. A text field does not emit activation; it receives text or
+edit actions while focused. Do not also call the legacy dispatch/edit
+path for the same poll. An overflow drops the suffix; the application
+can report lost input. The dispatcher accepts synthetic input maps for
+deterministic headless tests. Extended IME preedit messages are released,
+but preedit composition/rendering is not implemented.
+
+See `examples/graphics/ui_ordered.rvn` and `ui_ordered_preview.rvn`.

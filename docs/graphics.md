@@ -70,7 +70,7 @@ and dummy tests do not validate a visible desktop window or physical input.
 | `gfx_rect(handle,x,y,width,height,r,g,b)` | Draw solid clipped rectangle |
 | `gfx_line(handle,x0,y0,x1,y1,r,g,b)` | Draw clipped integer line |
 | `gfx_present(handle)` | Present current frame (headless no-op) |
-| `gfx_poll(handle)` | Pump events and return `{quit,mouse_x,mouse_y,mouse_buttons,mouse_pressed,mouse_released,left_press_x,left_press_y,left_release_x,left_release_y,text_events,text_overflow}` |
+| `gfx_poll(handle)` | Pump events and return `{quit,mouse_x,mouse_y,mouse_buttons,mouse_pressed,mouse_released,left_press_x,left_press_y,left_release_x,left_release_y,text_events,text_overflow,ui_events,ui_overflow}` |
 | `gfx_key(handle,name)` | Is specified SDL2 key held? Poll first. |
 | `gfx_save_ppm(handle,path)` | Export deterministic P6 RGB image; obeys filesystem sandbox. |
 

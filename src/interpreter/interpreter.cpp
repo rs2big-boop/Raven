@@ -835,6 +835,39 @@ void Interpreter::register_builtins() {
         (*m)["activated"]=id(event.activated);(*m)["focus"]=id(event.focus);(*m)["hover"]=id(event.hover);
         (*m)["checked"]=Value(event.checked);(*m)["redraw"]=Value(event.redraw);return Value(m);
     });
+    def("gfx_ui_dispatch_events",2,[ui_handle,gfx_coord,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[1].is_map())throw std::runtime_error("Ordered UI dispatch requires a gfx_poll input map.");
+        const auto& input=*a[1].as_map();
+        auto field=[&](const char* name)->const Value& {
+            auto it=input.find(name);
+            if(it==input.end())throw std::runtime_error(std::string("Missing ordered UI input field: ")+name);
+            return it->second;
+        };
+        const auto& raw=field("ui_events");
+        if(!raw.is_array()||raw.as_array()->size()>graphics::max_ui_events)
+            throw std::runtime_error("Ordered UI events require a bounded array.");
+        std::vector<graphics::UiInputEvent> events;
+        events.reserve(raw.as_array()->size());
+        for(const auto& entry:*raw.as_array()){
+            if(!entry.is_array()||entry.as_array()->size()!=4||!(*entry.as_array())[3].is_string())
+                throw std::runtime_error("Ordered UI event requires [action,x,y,text].");
+            const auto& e=*entry.as_array();
+            if(e[3].as_string().size()>256)throw std::runtime_error("UI event text exceeds 256 bytes.");
+            events.push_back({static_cast<graphics::UiAction>(gfx_int(e[0],"UI action",0,10)),
+                gfx_coord(e[1]),gfx_coord(e[2]),e[3].as_string()});
+        }
+        auto result=graphics::ui::dispatch_events(ui_handle(a[0]),gfx_coord(field("mouse_x")),gfx_coord(field("mouse_y")),events);
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        auto id=[](graphics::ui::NodeId n){return Value(n==graphics::ui::no_node?-1.:static_cast<double>(n));};
+        (*m)["focus"]=id(result.focus);(*m)["hover"]=id(result.hover);(*m)["redraw"]=Value(result.redraw);
+        auto activated=std::make_shared<std::vector<Value>>();
+        activated->reserve(result.activations.size());
+        for(const auto& a:result.activations){
+            auto entry=std::make_shared<std::vector<Value>>();
+            entry->push_back(id(a.id));entry->emplace_back(a.checked);activated->emplace_back(entry);
+        }
+        (*m)["activations"]=Value(activated);return Value(m);
+    });
     def("gfx_ui_render",3,[ui_handle,gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::render(ui_handle(a[0]),gfx_handle(a[1]),ui_bool(a[2])));
     });
@@ -873,6 +906,9 @@ void Interpreter::register_builtins() {
     def("gfx_present", 1, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::present(gfx_handle(a[0])); return Value();
     });
+    def("gfx_ui_input",2,[gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::ordered_ui_input(gfx_handle(a[0]),ui_bool(a[1]));return Value();
+    });
     def("gfx_text_input",2,[gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::text_input(gfx_handle(a[0]),ui_bool(a[1]));return Value();
     });
@@ -898,6 +934,16 @@ void Interpreter::register_builtins() {
         }
         (*result)["text_events"]=Value(events);
         (*result)["text_overflow"]=Value(input.text_overflow);
+        auto ordered=std::make_shared<std::vector<Value>>();
+        ordered->reserve(input.ui_events.size());
+        for(const auto& e:input.ui_events){
+            auto entry=std::make_shared<std::vector<Value>>();
+            entry->emplace_back(static_cast<double>(e.action));
+            entry->emplace_back(static_cast<double>(e.x));entry->emplace_back(static_cast<double>(e.y));
+            entry->emplace_back(e.text);ordered->emplace_back(entry);
+        }
+        (*result)["ui_events"]=Value(ordered);
+        (*result)["ui_overflow"]=Value(input.ui_overflow);
         return Value(result);
     });
     def("gfx_key", 2, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {

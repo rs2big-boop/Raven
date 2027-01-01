@@ -76,6 +76,7 @@ public:
     void (*pump_events)() = nullptr;
     void (*start_text_input)() = nullptr;
     void (*stop_text_input)() = nullptr;
+    void (*free_memory)(void*) = nullptr;
     int (*has_event)(Uint32) = nullptr;
     int (*peep_events)(detail::Sdl2Event*,int,int,Uint32,Uint32) = nullptr;
     void (*flush_events)(Uint32, Uint32) = nullptr;
@@ -109,6 +110,7 @@ public:
             bind(render_clear, "SDL_RenderClear") && bind(render_copy, "SDL_RenderCopy") &&
             bind(render_present, "SDL_RenderPresent") && bind(pump_events, "SDL_PumpEvents") &&
             bind(start_text_input, "SDL_StartTextInput") && bind(stop_text_input, "SDL_StopTextInput") &&
+            bind(free_memory, "SDL_free") &&
             bind(has_event, "SDL_HasEvent") && bind(peep_events, "SDL_PeepEvents") &&
             bind(flush_events, "SDL_FlushEvents") &&
             bind(keyboard, "SDL_GetKeyboardState") && bind(scancode_from_name, "SDL_GetScancodeFromName") &&
@@ -238,7 +240,7 @@ struct Canvas {
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     SDL_Texture* texture = nullptr;
-    bool quit = false, text_enabled=false;
+    bool quit = false, text_enabled=false, ordered_ui=false;
     detail::InputTracker input;
     Canvas(int w, int h) : width(w), height(h),
         pixels(static_cast<std::size_t>(w) * h, Color{0,0,0,255}) {}
@@ -554,6 +556,11 @@ void text_input(Handle id,bool enabled){
     c.text_enabled=enabled;
     e.sdl.flush_events(detail::sdl_textinput,detail::sdl_textinput);
 }
+void ordered_ui_input(Handle id,bool enabled){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(!c.window)throw std::runtime_error("Ordered UI input requires a window.");
+    c.ordered_ui=enabled;
+}
 Input poll(Handle id) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id); Input result;
     if(!c.window)return result;
@@ -576,18 +583,27 @@ Input poll(Handle id) {
             if(received>static_cast<int>(batch.size()))throw std::runtime_error("Invalid SDL2 event count.");
             for(int i=0;i<received;++i){
                 const auto& event=batch[static_cast<std::size_t>(i)];
-                if(event.window_id()==0 || event.window_id()==window)observe(event);
+                if(event.type()==detail::sdl_textediting_ext){
+                    // GETEVENT transfers ownership even for another window.
+                    // Composition is not yet rendered, but its allocated text
+                    // must be released with SDL's allocator.
+                    e.sdl.free_memory(event.extended_text());
+                }else if(event.window_id()==0 || event.window_id()==window)observe(event);
             }
             if(received<static_cast<int>(batch.size()))break;
         }
     };
+    auto append_ui=[&](UiAction action,int x=0,int y=0,std::string_view text={}){
+        if(!c.ordered_ui)return;
+        if(result.ui_events.size()>=max_ui_events){result.ui_overflow=true;return;}
+        result.ui_events.push_back({action,x,y,std::string(text)});
+    };
     auto append_edit=[&](EditAction action,std::string_view text={}){
+        append_ui(static_cast<UiAction>(action),0,0,text);
         if(result.text_events.size()>=max_text_events){result.text_overflow=true;return;}
         result.text_events.push_back({action,std::string(text)});
     };
-    // Drain these event types together to retain key/text ordering, including
-    // repeated editing keys. IME preedit events are deliberately ignored.
-    drain(detail::sdl_keydown,detail::sdl_textinput,[&](const auto& event){
+    auto keyboard_text=[&](const auto& event){
         if(event.type()==detail::sdl_textinput){
             const auto value=event.text();
             if(c.text_enabled&&!value.empty()&&detail::single_line_utf8(value))
@@ -596,7 +612,12 @@ Input poll(Handle id) {
         }
         if(event.type()!=detail::sdl_keydown&&event.type()!=detail::sdl_keyup)return;
         c.input.key_event(event.scancode(),event.type()==detail::sdl_keydown,event.key_repeat());
-        if(!c.text_enabled||event.type()!=detail::sdl_keydown)return;
+        if(event.type()!=detail::sdl_keydown)return;
+        if(!event.key_repeat()){
+            if(event.scancode()==43)append_ui((event.key_mod()&3u)?UiAction::TabBackward:UiAction::TabForward);
+            else if(event.scancode()==40||event.scancode()==44||event.scancode()==88)append_ui(UiAction::Activate);
+        }
+        if(!c.text_enabled)return;
         switch(event.scancode()){
             case 42:append_edit(EditAction::Backspace);break;
             case 76:append_edit(EditAction::Delete);break;
@@ -606,20 +627,32 @@ Input poll(Handle id) {
             case 77:append_edit(EditAction::End);break;
             default:break;
         }
-    });
-    drain(detail::sdl_buttondown,detail::sdl_buttonup,[&](const auto& event){
+    };
+    auto buttons=[&](const auto& event){
         const bool down=event.type()==detail::sdl_buttondown;
         c.input.button_event(event.button(),down);
         if(event.button()==1){
             if(down){
                 result.left_press_x=event.button_x();
                 result.left_press_y=event.button_y();
+                append_ui(UiAction::Press,event.button_x(),event.button_y());
             }else{
                 result.left_release_x=event.button_x();
                 result.left_release_y=event.button_y();
             }
         }
-    });
+    };
+    if(c.ordered_ui){
+        // One GETEVENT range preserves the physical order of focus changes,
+        // committed text and editing keys, including same-timestamp events.
+        drain(detail::sdl_keydown,detail::sdl_buttonup,[&](const auto& event){
+            if(event.type()==detail::sdl_buttondown||event.type()==detail::sdl_buttonup)buttons(event);
+            else keyboard_text(event);
+        });
+    }else{
+        drain(detail::sdl_keydown,detail::sdl_textinput,keyboard_text);
+        drain(detail::sdl_buttondown,detail::sdl_buttonup,buttons);
+    }
     e.sdl.flush_events(0,0xffff);
     result.mouse_pressed=c.input.mouse_pressed();result.mouse_released=c.input.mouse_released();
     return result;
