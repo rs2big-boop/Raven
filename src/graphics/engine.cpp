@@ -2374,6 +2374,71 @@ void draw_textured_mesh3_lit(Handle dst,Handle texture_id,Handle id,Vec3 scales,
     }
 }
 namespace {
+struct MeshInstancePlan3 {
+    std::array<PlaneRotation,3> rotations;
+    bool culled;
+};
+template<class Geometry,class Draw>
+void draw_mesh_instances(Engine& e,Canvas& canvas,const RetainedMesh3& mesh,const Geometry& faces,
+                         std::span<const MeshInstance3> instances,Draw draw){
+    const auto work=std::max(mesh.vertices.size(),faces.size());
+    if(instances.size()>max_mesh_instances||(work&&instances.size()>max_mesh_instance_work/work))
+        throw std::runtime_error("Retained mesh instance batch exceeds work capacity.");
+    if(instances.empty())return;
+    // Establish a cheap conservative coordinate proof for ordinary transforms
+    // without transforming every vertex twice. Near the validated world
+    // boundary, fall back to exact validation of actual vertices.
+    Vec3 magnitude{};
+    if(mesh.bounds){
+        const auto& b=*mesh.bounds;
+        magnitude={std::max(std::abs(b.lo.x),std::abs(b.hi.x)),std::max(std::abs(b.lo.y),std::abs(b.hi.y)),std::max(std::abs(b.lo.z),std::abs(b.hi.z))};
+    }else for(const auto v:mesh.vertices)
+        magnitude={std::max(magnitude.x,std::abs(v.x)),std::max(magnitude.y,std::abs(v.y)),std::max(magnitude.z,std::abs(v.z))};
+    std::vector<MeshInstancePlan3> plan;
+    plan.reserve(instances.size());
+    bool visible=false;
+    for(const auto& i:instances){
+        auto rotations=model_rotations(i.scale,i.radians,i.translation);
+        const auto bounds=transformed_mesh_bounds(canvas,mesh,i.scale,rotations,i.translation);
+        const bool culled=bounds&&bounds_outside_view(canvas,*bounds);
+        const double bound=magnitude.x*std::abs(i.scale.x)+magnitude.y*std::abs(i.scale.y)+magnitude.z*std::abs(i.scale.z)+
+             std::max({std::abs(i.translation.x),std::abs(i.translation.y),std::abs(i.translation.z)});
+        if(!bounds&&bound>1e9-1)
+            for(const auto v:mesh.vertices)(void)model_point(v,i.scale,rotations,i.translation);
+        plan.push_back({rotations,culled});
+        visible|=!culled;
+    }
+    // Any allocation needed by vertex preparation happens before mutation.
+    if(visible&&e.mesh_view_scratch.capacity()<mesh.vertices.size())e.mesh_view_scratch.reserve(mesh.vertices.size());
+    canvas.mark_external();
+    for(std::size_t index=0;index<instances.size();++index){
+        const auto& p=plan[index];if(p.culled)continue;
+        const auto& i=instances[index];
+        const auto& points=prepare_mesh_view(e,canvas,mesh,i.scale,p.rotations,i.translation);
+        for(const auto& f:faces)draw(points,f);
+    }
+}
+}
+void draw_mesh3_batch(Handle dst,Handle id,std::span<const MeshInstance3> instances){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+    const auto* faces=std::get_if<std::vector<CompactMeshFace>>(&mesh.geometry);
+    if(!faces)throw std::runtime_error("Colored mesh draw requires a colored retained mesh.");
+    draw_mesh_instances(e,canvas,mesh,*faces,instances,[&](const auto& points,const auto& f){
+        draw_triangle_view(canvas,{points[f.indices[0]]},{points[f.indices[1]]},{points[f.indices[2]]},f.color);
+    });
+}
+void draw_textured_mesh3_batch(Handle dst,Handle texture_id,Handle id,std::span<const MeshInstance3> instances){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(dst);const auto& texture=e.get(texture_id);const auto& mesh=e.get_mesh(id);
+    if(dst==texture_id)throw std::runtime_error("Texture and destination must be distinct canvases.");
+    const auto* textured=std::get_if<RetainedTextureGeometry>(&mesh.geometry);
+    if(!textured)throw std::runtime_error("Textured mesh draw requires a textured retained mesh.");
+    draw_mesh_instances(e,canvas,mesh,textured->faces,instances,[&](const auto& points,const auto& f){
+        draw_triangle_view(canvas,{points[f.indices[0]],textured->uvs[f.uv_indices[0]]},
+                           {points[f.indices[1]],textured->uvs[f.uv_indices[1]]},
+                           {points[f.indices[2]],textured->uvs[f.uv_indices[2]]},f.tint,&texture);
+    });
+}
+namespace {
 std::array<PlaneRotation,6> model4_rotations(Vec4 scales,const std::array<double,6>& radians,Vec4 translation){
     validate(scales);validate(translation);
     return {plane_rotation(0,1,radians[0]),plane_rotation(0,2,radians[1]),plane_rotation(0,3,radians[2]),

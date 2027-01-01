@@ -734,3 +734,21 @@ projection and shading, then rasterized into the shared 3D depth buffer.
 Dense all-visible faces reuse projected/view vertices in the existing 4D
 scratch array, with no additional retained storage. Ambient 1 uses the
 original unlit rendering path.
+
+### Ordered retained mesh instances
+
+`gfx_mesh3_draw_batch(canvas,mesh,instances)` and
+`gfx_mesh_tex3_draw_batch(canvas,texture,mesh,instances)` draw a shared
+immutable 3D mesh repeatedly in command order. Each instance is
+`[scale,angles,translation]` with three vectors of three numbers, as for
+the individual draw. A nonempty batch takes one graphics lock and marks
+the canvas once; the same depth-tested rasterizer preserves draw order.
+Dense meshes retain conservative view culling. Empty batches are no-ops;
+invalid transforms, malformed rows and oversized batches are rejected
+before any canvas change. There are at most 4,096 instances and 4,194,304
+instance-times-vertices or instance-times-faces per batch; split larger
+workloads. This is CPU-side batching, not GPU hardware instancing.
+Try `raven --vm examples/graphics/mesh_instances_preview.rvn`.
+The output-checked `tests/benchmark/mesh_instances.rvn` alternates
+single and batch command submission on the same geometry. Compare
+`single.ppm` and `batch.ppm` before interpreting timing results.

@@ -4854,3 +4854,38 @@ TEST(GraphicsTest, Retained4DProjectedLightingScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[200, 100, 60]\n[50, 25, 15]\n");EXPECT_EQ(ast.str(),vmout.str());
 }
+
+TEST(GraphicsTest, RetainedMeshInstanceBatchMatchesOrderedRendering){
+    auto a=gfx::canvas(96,72),b=gfx::canvas(96,72),tex=gfx::canvas(4,4);
+    gfx::clear(tex,{180,130,90,200});gfx::pixel(tex,0,0,{20,30,240,128});
+    std::vector<gfx::Vec3> v{{-1,-1,0},{1,-1,0},{0,1,0}};
+    auto mesh=gfx::create_mesh3(v,{{{0,1,2},{170,100,50,220}}});
+    auto textured=gfx::create_textured_mesh3(v,{{0,0},{1,0},{.5,1}},{{{0,1,2},{0,1,2},{255,255,255}}});
+    std::vector<gfx::MeshInstance3> instances{{{1,1,1},{0,.2,0},{-.5,0,0}},{{-1,.6,1},{.1,0,.1},{.3,0,.2}},{{1,1,1},{0,0,0},{100,0,0}}};
+    for(double span:{0.,5.}){
+        gfx::Camera cam{{0,0,-5},{0,0,0},{0,1,0},60,.1,50,span};gfx::set_camera(a,cam);gfx::set_camera(b,cam);
+        for(bool texture:{false,true}){
+            gfx::clear(a,{10,20,30});gfx::clear(b,{10,20,30});auto rev=gfx::canvas_revision(a);
+            if(texture)gfx::draw_textured_mesh3_batch(a,tex,textured,instances);else gfx::draw_mesh3_batch(a,mesh,instances);
+            EXPECT_EQ(gfx::canvas_revision(a),rev+1);
+            for(const auto i:instances){if(texture)gfx::draw_textured_mesh3(b,tex,textured,i.scale,i.radians,i.translation);else gfx::draw_mesh3(b,mesh,i.scale,i.radians,i.translation);}
+            for(int y=0;y<72;y++)for(int x=0;x<96;x++){ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));ASSERT_EQ(gfx::depth_at(a,x,y),gfx::depth_at(b,x,y));}
+        }
+    }
+    auto rev=gfx::canvas_revision(a);gfx::draw_mesh3_batch(a,mesh,{});EXPECT_EQ(gfx::canvas_revision(a),rev);
+    instances.push_back({{1e9,1,1},{},{1e9,0,0}});EXPECT_THROW(gfx::draw_mesh3_batch(a,mesh,instances),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    std::vector<gfx::MeshInstance3> many(gfx::max_mesh_instances+1);EXPECT_THROW(gfx::draw_mesh3_batch(a,mesh,many),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    EXPECT_THROW(gfx::draw_textured_mesh3_batch(a,a,textured,{}),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    auto large=gfx::create_mesh3(std::vector<gfx::Vec3>(gfx::max_mesh_vertices),{});
+    many.resize(gfx::max_mesh_instance_work/gfx::max_mesh_vertices+1);EXPECT_THROW(gfx::draw_mesh3_batch(a,large,many),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),rev);gfx::close_mesh3(large);
+    gfx::close_mesh3(mesh);gfx::close_mesh3(textured);gfx::close(tex);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, RetainedMeshInstanceBatchScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let c=gfx_canvas(80,80);let v=[[-1,-1,0],[1,-1,0],[0,1,0]];let m=gfx_mesh3_create(v,[[0,1,2,200,100,60]]);
+        let instances=[[[1,1,1],[0,0,0],[100,0,0]],[[1,1,1],[0,0,0],[0,0,0]]];gfx_mesh3_draw_batch(c,m,instances);println(gfx_get_pixel(c,40,40));
+        let t=gfx_canvas(2,2);gfx_clear(t,90,150,220);let mt=gfx_mesh_tex3_create(v,[[0,0],[1,0],[0.5,1]],[[0,1,2,0,1,2,255,255,255]]);
+        gfx_clear(c,0,0,0);gfx_mesh_tex3_draw_batch(c,t,mt,instances);println(gfx_get_pixel(c,40,40));gfx_mesh3_close(m);gfx_mesh3_close(mt);gfx_close(t);gfx_close(c);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[200, 100, 60]\n[90, 150, 220]\n");EXPECT_EQ(ast.str(),out.str());
+}

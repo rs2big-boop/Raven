@@ -335,3 +335,6 @@ fn graphics_ui_tabs_dispatch(tabs,event) {
 }
 
 fn graphics_mesh4_draw_lit(canvas,mesh,scale,angles,translation,distance,light,ambient) { gfx_mesh4_draw_lit(canvas,mesh,scale,angles,translation,distance,light,ambient); }
+
+fn graphics_mesh3_draw_batch(canvas,mesh,instances) { gfx_mesh3_draw_batch(canvas,mesh,instances); }
+fn graphics_mesh_tex3_draw_batch(canvas,texture,mesh,instances) { gfx_mesh_tex3_draw_batch(canvas,texture,mesh,instances); }

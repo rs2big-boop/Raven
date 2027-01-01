@@ -242,6 +242,14 @@ Handle create_mesh3(std::vector<Vec3>,std::vector<MeshFace>);
 Handle create_textured_mesh3(std::vector<Vec3>,std::vector<Vec2>,std::vector<TexturedMeshFace>);
 void close_mesh3(Handle mesh);
 void draw_mesh3(Handle destination,Handle mesh,Vec3 scale,Vec3 radians,Vec3 translation);
+// Ordered instances of one immutable mesh; all input transforms validated
+// before any target mutation. Batch limits cap command and geometry work.
+struct MeshInstance3 {Vec3 scale,radians,translation;};
+inline constexpr std::size_t max_mesh_instances=4096;
+inline constexpr std::size_t max_mesh_instance_work=4194304;
+void draw_mesh3_batch(Handle destination,Handle mesh,std::span<const MeshInstance3>);
+void draw_textured_mesh3_batch(Handle destination,Handle texture,Handle mesh,std::span<const MeshInstance3>);
+
 // Flat directional Lambert lighting in world space; normals follow the
 // transformed face, including non-uniform or mirrored model scales.
 void draw_mesh3_lit(Handle destination,Handle mesh,Vec3 scale,Vec3 radians,

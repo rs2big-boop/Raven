@@ -1652,6 +1652,23 @@ void Interpreter::register_builtins() {
         graphics::draw_mesh3(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]));
         return Value();
     });
+    const auto gfx_mesh_instances=[gfx_vec3](const Value& v){
+        if(!v.is_array()||v.as_array()->size()>graphics::max_mesh_instances)
+            throw std::runtime_error("Mesh instances require an array of at most 4096 transforms.");
+        std::vector<graphics::MeshInstance3> out;out.reserve(v.as_array()->size());
+        for(const auto& entry:*v.as_array()){
+            if(!entry.is_array()||entry.as_array()->size()!=3)
+                throw std::runtime_error("Mesh instance requires [scale,angles,translation].");
+            const auto& row=*entry.as_array();out.push_back({gfx_vec3(row[0]),gfx_vec3(row[1]),gfx_vec3(row[2])});
+        }
+        return out;
+    };
+    def("gfx_mesh3_draw_batch",3,[gfx_handle,gfx_mesh_instances](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_mesh3_batch(gfx_handle(a[0]),gfx_handle(a[1]),gfx_mesh_instances(a[2]));return Value();
+    });
+    def("gfx_mesh_tex3_draw_batch",4,[gfx_handle,gfx_mesh_instances](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_textured_mesh3_batch(gfx_handle(a[0]),gfx_handle(a[1]),gfx_handle(a[2]),gfx_mesh_instances(a[3]));return Value();
+    });
     def("gfx_mesh3_draw_lit",7,[gfx_handle,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::draw_mesh3_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]),gfx_vec3(a[5]),gfx_number(a[6]));return Value();
     });
