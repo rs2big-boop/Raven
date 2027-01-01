@@ -43,7 +43,13 @@ cmake -S . -B build/jit -DCMAKE_BUILD_TYPE=Release -DRAVEN_LLVM_JIT=ON
 cmake -S . -B build/both -DCMAKE_BUILD_TYPE=Release -DRAVEN_COMPACT_VALUES=ON -DRAVEN_LLVM_JIT=ON
 ```
 
-The compact layout shares immutable strings and move diagnostics. With
+The default layout stores strings shorter than 4,096 bytes directly in
+the value. Larger strings share immutable storage across copies, including
+arguments and globals. This threshold limits the extra allocation to large
+values. Existing native extensions that use Value must be rebuilt because
+the C++ variant has changed. The serialized bytecode format is unchanged.
+
+The compact layout shares all immutable strings and move diagnostics. With
 GCC 14 and libstdc++ on x86-64 a slot occupied 24 bytes versus 40 in the
 default configuration. This excludes string payloads. Constructing many
 distinct short strings can cost more because they now require heap storage.

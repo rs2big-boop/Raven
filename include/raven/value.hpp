@@ -36,6 +36,7 @@ using StringStorage = std::shared_ptr<const std::string>;
 using MovedStorage = std::shared_ptr<const Moved>;
 #else
 using StringStorage = std::string;
+using LargeString = std::shared_ptr<const std::string>;
 using MovedStorage = Moved;
 #endif
 
@@ -48,6 +49,9 @@ using ValueBase = std::variant<
     ArrayPtr,
     MapPtr,
     MovedStorage
+#ifndef RAVEN_COMPACT_VALUES
+    , LargeString
+#endif
 >;
 
 class Value {
@@ -60,7 +64,11 @@ public:
 #ifdef RAVEN_COMPACT_VALUES
     Value(std::string s) : data_(std::make_shared<const std::string>(std::move(s))) {}
 #else
-    Value(std::string s) : data_(std::move(s)) {}
+    // Keep short strings inline. Large immutable payloads can cross VM stack
+    // slots, globals and call boundaries without copying the bytes.
+    Value(std::string s) : data_(s.size() >= 4096
+        ? ValueBase(std::make_shared<const std::string>(std::move(s)))
+        : ValueBase(std::move(s))) {}
 #endif
     Value(const char* s) : Value(std::string(s)) {}
     Value(std::shared_ptr<Callable> c) : data_(std::move(c)) {}
@@ -84,7 +92,12 @@ public:
     bool is_nil() const { return std::holds_alternative<Nil>(data_); }
     bool is_bool() const { return std::holds_alternative<bool>(data_); }
     bool is_number() const { return std::holds_alternative<double>(data_); }
-    bool is_string() const { return std::holds_alternative<StringStorage>(data_); }
+    bool is_string() const {
+#ifndef RAVEN_COMPACT_VALUES
+        if (std::holds_alternative<LargeString>(data_)) return true;
+#endif
+        return std::holds_alternative<StringStorage>(data_);
+    }
     bool is_callable() const { return std::holds_alternative<std::shared_ptr<Callable>>(data_); }
     bool is_array() const { return std::holds_alternative<ArrayPtr>(data_); }
     bool is_map() const { return std::holds_alternative<MapPtr>(data_); }
@@ -103,7 +116,12 @@ public:
     }
 #else
     const Moved& as_moved() const { return std::get<Moved>(data_); }
-    const std::string& as_string() const { return std::get<std::string>(data_); }
+    const std::string& as_string() const {
+        if (auto* direct = std::get_if<std::string>(&data_)) return *direct;
+        const auto& value = std::get<LargeString>(data_);
+        if (!value) throw std::bad_variant_access();
+        return *value;
+    }
 #endif
 
     bool as_bool() const { return std::get<bool>(data_); }
