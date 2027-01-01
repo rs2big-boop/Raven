@@ -698,3 +698,24 @@ TEST(GraphicsSDL2ABI, RetainedScrollbarNativeDragUsesOrderedPointerEvents) {
     ASSERT_EQ(r.ui.activations.size(),1u);EXPECT_EQ(r.ui.activations[0].id,4u);
     EXPECT_TRUE(ui::render(t,window));gfx::present(window);
 }
+
+TEST(GraphicsSDL2ABI, NativeTabRevealsOffscreenFocusBeforeActivation) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto window=gfx::open_window("Raven keyboard reveal",80,30);
+    struct WindowGuard{gfx::Handle id;~WindowGuard(){gfx::close(id);}} guard{window};
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    struct TreeGuard{ui::TreeHandle id;~TreeGuard(){ui::close(id);}} tree_guard{t};
+    ui::scrollable(t,0,true);ui::focus_reveal(t,true);
+    for(int i=0;i<3;++i){
+        auto row=ui::add(t,0,{D::Leaf,0,30,0,0,0});
+        ui::widget(t,row,{K::Button,"Row",true,false});
+    }
+    ui::layout(t,80,30);gfx::poll(window);gfx::ordered_ui_input(window,true);
+    SDL_Event tab{};tab.key.type=SDL_KEYDOWN;tab.key.keysym.scancode=SDL_SCANCODE_TAB;
+    SDL_Event activate{};activate.key.type=SDL_KEYDOWN;activate.key.keysym.scancode=SDL_SCANCODE_RETURN;
+    ASSERT_EQ(SDL_PushEvent(&tab),1);ASSERT_EQ(SDL_PushEvent(&tab),1);ASSERT_EQ(SDL_PushEvent(&activate),1);
+    auto r=ui::poll_window(t,window);
+    EXPECT_EQ(r.ui.focus,2u);EXPECT_EQ(ui::scroll_info(t,0).offset,30);
+    ASSERT_EQ(r.ui.activations.size(),1u);EXPECT_EQ(r.ui.activations[0].id,2u);
+    EXPECT_TRUE(ui::render(t,window));gfx::present(window);
+}

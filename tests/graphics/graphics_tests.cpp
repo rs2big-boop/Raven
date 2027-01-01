@@ -2975,3 +2975,87 @@ TEST(GraphicsTest, RetainedUIRevealBuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"true\n[75, 75]\n[0, 25, 60, 25]\nfalse\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, RetainedUIFocusRevealPreservesDefaultAndRoutesOrderedActivation) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});ui::scrollable(t,0,true);ui::scrollbar(t,0,true);
+    for(int i=0;i<6;++i){
+        auto row=ui::add(t,0,{D::Leaf,0,20,0,0,0});
+        const auto kind=i==2?K::CheckBox:i==3?K::TextField:K::Button;
+        ui::widget(t,row,{kind,"",i!=1,false});
+    }
+    ui::layout(t,100,40);
+    const std::array tab{gfx::UiInputEvent{A::TabForward}};
+    EXPECT_EQ(ui::dispatch_events(t,0,0,tab).focus,1u);
+    EXPECT_EQ(ui::dispatch_events(t,0,0,tab).focus,1u); // visible-only default
+    ui::focus_reveal(t,true);
+    auto passes=ui::stats(t).layout_passes;
+    auto r=ui::dispatch_events(t,1,1,std::array{gfx::UiInputEvent{A::TabForward},
+                                               gfx::UiInputEvent{A::Activate}});
+    EXPECT_EQ(r.focus,3u);ASSERT_EQ(r.activations.size(),1u);EXPECT_EQ(r.activations[0].id,3u);
+    EXPECT_TRUE(ui::checked(t,3));EXPECT_EQ(ui::scroll_info(t,0).offset,20);
+    EXPECT_EQ(ui::stats(t).layout_passes,passes+1);
+    EXPECT_EQ(r.hover,ui::no_node); // final pointer is over disabled row 2
+    r=ui::dispatch_events(t,1,1,std::array{gfx::UiInputEvent{A::TabForward},
+                                        gfx::UiInputEvent{A::Insert,0,0,"hello"}});
+    EXPECT_EQ(r.focus,4u);EXPECT_EQ(ui::value(t,4),"hello");
+    EXPECT_EQ(ui::scroll_info(t,0).offset,40);
+    const std::array back{gfx::UiInputEvent{A::TabBackward}};
+    passes=ui::stats(t).layout_passes;
+    EXPECT_EQ(ui::dispatch_events(t,1,1,back).focus,3u);
+    EXPECT_EQ(ui::stats(t).layout_passes,passes); // already fits
+    EXPECT_EQ(ui::dispatch(t,{1,1,0,0,false},-1,false).focus,1u);
+    EXPECT_EQ(ui::scroll_info(t,0).offset,0);
+    ui::focus_reveal(t,false);
+    EXPECT_EQ(ui::dispatch_events(t,0,0,tab).focus,1u);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, RetainedUIFocusRevealSkipsCollapsedScrollSubtree) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});ui::scrollable(t,0,true);
+    auto hidden=ui::add(t,0,{D::Column,0,20,0,10,0});
+    ui::scrollable(t,hidden,true); // padded content height is zero
+    for(int i=0;i<4000;++i){
+        auto row=ui::add(t,hidden,{D::Leaf,0,20,0,0,0});
+        ui::widget(t,row,{K::Button,"Hidden",true,false});
+    }
+    auto a=ui::add(t,0,{D::Leaf,0,20,0,0,0}),b=ui::add(t,0,{D::Leaf,0,20,0,0,0});
+    ui::widget(t,a,{K::Button,"A",true,false});ui::widget(t,b,{K::Button,"B",true,false});
+    ui::layout(t,100,40);ui::focus_reveal(t,true);
+    auto passes=ui::stats(t).layout_passes;
+    const std::array tab{gfx::UiInputEvent{A::TabForward}};
+    EXPECT_EQ(ui::dispatch_events(t,0,0,tab).focus,a);
+    EXPECT_EQ(ui::stats(t).layout_passes,passes);
+    EXPECT_EQ(ui::scroll_info(t,hidden).offset,0);
+    EXPECT_EQ(ui::dispatch_events(t,0,0,tab).focus,b);
+    EXPECT_EQ(ui::stats(t).layout_passes,passes+1);
+    EXPECT_EQ(ui::scroll_info(t,0).offset,20);
+    EXPECT_EQ(ui::scroll_info(t,hidden).offset,0);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, RetainedUIFocusRevealBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        gfx_ui_scrollable(t,0,true);
+        gfx_ui_focus_reveal(t,true);
+        let a=gfx_ui_add(t,0,["leaf",0,30,0,0,0]);
+        let b=gfx_ui_add(t,0,["leaf",0,30,0,0,0]);
+        gfx_ui_widget(t,a,["button","A",true,false]);
+        gfx_ui_widget(t,b,["button","B",true,false]);
+        gfx_ui_layout(t,60,30);
+        let e=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""],[8,0,0,""],[10,0,0,""]]});
+        println(e.focus);
+        println(e.activations);
+        println(gfx_ui_scroll_info(t,0));
+        gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"2\n[[2, false]]\n[30, 30]\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

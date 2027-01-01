@@ -18,7 +18,7 @@ void validate(Spec s){
     for(int value:{s.min_width,s.min_height,s.weight,s.padding,s.gap})
         if(value<0||value>max_dimension)throw std::runtime_error("UI dimensions and weights require 0..4096.");
 }
-constexpr std::uint16_t no_parent=std::numeric_limits<std::uint16_t>::max();
+constexpr std::uint16_t blocked_bit=0x8000,parent_mask=0x7fff,no_parent=parent_mask;
 static_assert(max_nodes<=no_parent);
 struct Node {
     Spec spec;
@@ -27,9 +27,14 @@ struct Node {
     NodeId first=no_node,last=no_node,next=no_node;
     // Both counts fit in 16 bits with the enforced 8192-node limit.
     // Parent navigation consumes the existing count slot, not another word.
-    std::uint16_t children=0,parent=no_parent;
+    std::uint16_t children=0,parent_flags=no_parent;
     int measured_width=0,measured_height=0;
     Rect bounds{};
+    std::uint16_t parent_index() const {return parent_flags&parent_mask;}
+    bool reveal_blocked() const {return (parent_flags&blocked_bit)!=0;}
+    void set_reveal_blocked(bool blocked){
+        parent_flags=static_cast<std::uint16_t>(parent_index()|(blocked?blocked_bit:0));
+    }
 };
 static_assert(sizeof(Node)==64,"Retained UI nodes must remain 64 bytes.");
 bool ascii_only(std::string_view text){
@@ -88,6 +93,7 @@ struct Tree {
     std::uint64_t last_revision=0;
     bool redraw=true;
     bool dirty=true,pointer_caret_enabled=false,damage_enabled=false,full_damage=true;
+    bool focus_reveal_enabled=false;
     Rect damage{};
     std::uint64_t partial_paints=0,paint_pixels=0,last_paint_pixels=0;
     int width=-1,height=-1;
@@ -176,7 +182,7 @@ struct Tree {
         if(nodes.size()>=max_nodes)throw std::runtime_error("UI tree node capacity exceeded.");
         const auto child=static_cast<NodeId>(nodes.size());
         nodes.push_back(Node{s});
-        nodes.back().parent=static_cast<std::uint16_t>(parent);
+        nodes.back().parent_flags=static_cast<std::uint16_t>(parent);
         auto& p=nodes[parent];
         if(p.last!=no_node)nodes[p.last].next=child;
         else p.first=child;
@@ -206,9 +212,10 @@ struct Tree {
         if(!dirty&&w==width&&h==height){++hits;return false;}
         // Choose once per layout, not once per node or child. The ordinary
         // tree keeps its original tight loops and needs no clip lookups.
-        return scroll_states.empty()?layout_impl<false>(w,h):layout_impl<true>(w,h);
+        if(scroll_states.empty())return layout_impl<false,false>(w,h);
+        return focus_reveal_enabled?layout_impl<true,true>(w,h):layout_impl<true,false>(w,h);
     }
-    template<bool WithScroll> bool layout_impl(int w,int h){
+    template<bool WithScroll,bool TrackReveal> bool layout_impl(int w,int h){
         drag=scroll_drag=no_node; // geometry changes invalidate the old pointer capture
         // Bottom-up measurement. Parent IDs always precede their children.
         std::size_t group_count=0,index_count=0,scroll_index=scroll_states.size();
@@ -243,6 +250,7 @@ struct Tree {
         hit_groups.clear();hit_order.clear();hit_cached=false;
         nodes[0].bounds={0,0,w,h};
         if constexpr(WithScroll)visible[0]=nodes[0].bounds;
+        if constexpr(TrackReveal)nodes[0].set_reveal_blocked(!w||!h);
         // Top-down layout. Ordinary children shrink within their parent;
         // scroll columns preserve content heights and clip descendants.
         scroll_index=0;
@@ -299,6 +307,13 @@ struct Tree {
                 c.bounds=row?Rect{cursor,b.y+py,extent,cross}:Rect{b.x+px,cursor,cross,extent};
                 if(indexed)hit_order.push_back(child);
                 if constexpr(WithScroll)visible[child]=intersection(clipping,c.bounds);
+                if constexpr(TrackReveal){
+                    // Only the opt-in layout specialization maintains the
+                    // impossible-subtree bit; ordinary scrolling has no
+                    // extra branch or write in its per-child loop.
+                    c.set_reveal_blocked(n.reveal_blocked()||!c.bounds.width||!c.bounds.height||
+                        (scrolling&&(!cross||!ch)));
+                }
                 cursor+=extent+gap;
             }
         }
@@ -311,6 +326,29 @@ struct Tree {
         }
         invalidate_all();++passes;return true;
     }
+    // Enabling keyboard reveal after a completed layout may need the
+    // impossible-subtree bits immediately. Refresh once using the existing
+    // geometry, without relayout, focus/hover changes or new storage.
+    void configure_focus_reveal(bool enabled){
+        if(focus_reveal_enabled==enabled)return;
+        focus_reveal_enabled=enabled;
+        if(!enabled||dirty||width<0||scroll_states.empty())return;
+        nodes[0].set_reveal_blocked(!width||!height);
+        std::size_t si=0;
+        for(NodeId id=0;id<nodes.size();++id){
+            auto& n=nodes[id];bool blocked=n.reveal_blocked();
+            if(si<scroll_states.size()&&scroll_states[si].id==id){
+                const auto& s=scroll_states[si++];
+                const int cw=n.bounds.width-2*std::min(n.spec.padding,n.bounds.width/2);
+                const int ch=n.bounds.height-2*std::min(n.spec.padding,n.bounds.height/2);
+                blocked=blocked||!ch||cw-gutter(s,cw,ch)==0;
+            }
+            for(auto child=n.first;child!=no_node;child=nodes[child].next){
+                auto& c=nodes[child];
+                c.set_reveal_blocked(blocked||!c.bounds.width||!c.bounds.height);
+            }
+        }
+    }
     struct RevealPlan {bool possible=false,changed=false;};
     // Walk the actual parent chain, carrying the fragment still visible
     // through inner viewports. Inner scroll changes translate that fragment
@@ -320,7 +358,7 @@ struct Tree {
         if(!b.width||!b.height)return {};
         std::int64_t left=b.x,right=left+b.width,top=b.y,bottom=top+b.height;
         bool changed=false;
-        for(auto parent=nodes[id].parent;parent!=no_parent;parent=nodes[parent].parent){
+        for(auto parent=nodes[id].parent_index();parent!=no_parent;parent=nodes[parent].parent_index()){
             const auto& n=nodes[parent];const auto raw=n.bounds;
             Rect viewport=raw;
             if(auto* s=scroll_state(parent)){
@@ -353,7 +391,7 @@ struct Tree {
     }
     bool reveal(NodeId id){
         require_layout();get(id);
-        if(scroll_states.empty())return false;
+        if(scroll_states.empty()||(focus_reveal_enabled&&nodes[id].reveal_blocked()))return false;
         // Preflight the complete ancestor path without allocation or
         // mutation; an intrinsically clipped target cannot move a subset
         // of viewports. Only after a feasible change do the second walk
@@ -412,10 +450,13 @@ struct Tree {
         hit_result=visible.empty()?query_hit<false>(x,y):query_hit<true>(x,y);hit_x=x;hit_y=y;hit_cached=true;
         return hit_result;
     }
+    static bool focusable(const Widget& w){
+        return w.spec.enabled&&
+            (w.spec.kind==WidgetKind::Button||w.spec.kind==WidgetKind::CheckBox||w.spec.kind==WidgetKind::TextField||w.spec.kind==WidgetKind::Slider);
+    }
     bool interactive(const Widget& w) const {
         const auto b=visible_bounds(w.id);
-        return w.spec.enabled&&b.width>0&&b.height>0&&
-            (w.spec.kind==WidgetKind::Button||w.spec.kind==WidgetKind::CheckBox||w.spec.kind==WidgetKind::TextField||w.spec.kind==WidgetKind::Slider);
+        return b.width>0&&b.height>0&&focusable(w);
     }
     bool interactive(NodeId id){
         auto it=widget_at(id);
@@ -447,7 +488,7 @@ struct Tree {
         if(focus==id&&!interactive(id)){focus=no_node;invalidate(id);}
         if(hover==id&&!interactive(id)){hover=no_node;invalidate(id);}
     }
-    NodeId cycle_focus(int direction){
+    NodeId cycle_focus(int direction,bool& moved_viewport){
         if(widgets.empty())return no_node;
         const auto it=widget_at(focus);
         const auto count=widgets.size();
@@ -455,7 +496,23 @@ struct Tree {
             static_cast<std::size_t>(it-widgets.begin()):(direction>0?count-1:0);
         for(std::size_t n=1;n<=count;++n){
             const auto i=direction>0?(start+n)%count:(start+count-(n%count))%count;
-            if(interactive(widgets[i]))return widgets[i].id;
+            const auto& w=widgets[i];
+            if(!focus_reveal_enabled||scroll_states.empty()){
+                if(interactive(w))return w.id;
+                continue;
+            }
+            if(!focusable(w)||nodes[w.id].reveal_blocked())continue;
+            if(visible_bounds(w.id)==nodes[w.id].bounds&&interactive(w))return w.id;
+            // Feasibility walk is read-only on impossible candidates; only
+            // the chosen focus target may cause a layout.
+            const auto plan=calculate_reveal(w.id,false);
+            if(!plan.possible)continue;
+            if(plan.changed){
+                calculate_reveal(w.id,true);
+                dirty=true;layout(width,height);moved_viewport=true;
+                return interactive(w)?w.id:no_node;
+            }
+            if(interactive(w))return w.id;
         }
         return no_node;
     }
@@ -582,7 +639,10 @@ struct Tree {
                 activated=focus;
             }
         }else{
-            if(tab)focus=cycle_focus(tab);
+            if(tab){
+                bool moved=false;focus=cycle_focus(tab,moved);
+                if(moved){target=hit(input.x,input.y);hover=interactive(target)?target:no_node;}
+            }
             if(activate)activated=focus;
         }
         const auto activation=activate_control(activated);
@@ -833,7 +893,7 @@ struct Tree {
             }else if(e.action==UiAction::PointerCancel){
                 drag=scroll_drag=no_node;
             }else if(e.action==UiAction::TabForward||e.action==UiAction::TabBackward){
-                drag=scroll_drag=no_node;focus=cycle_focus(e.action==UiAction::TabForward?1:-1);
+                drag=scroll_drag=no_node;focus=cycle_focus(e.action==UiAction::TabForward?1:-1,moved_viewport);
             }else{
                 drag=scroll_drag=no_node;observe(activate_control(focus));
             }
@@ -1095,6 +1155,9 @@ void damage_repaint(TreeHandle h,bool enabled){
 }
 void pointer_caret(TreeHandle h,bool enabled){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);t.pointer_caret_enabled=enabled;if(!enabled)t.drag=no_node;
+}
+void focus_reveal(TreeHandle h,bool enabled){
+    auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure_focus_reveal(enabled);
 }
 void theme(TreeHandle h,Theme value){
     if(value.scale<1||value.scale>4)throw std::runtime_error("UI theme text scale requires 1..4.");

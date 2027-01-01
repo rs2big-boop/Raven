@@ -611,3 +611,13 @@ ordered input uses the new geometry.
 
 Try `raven --vm examples/graphics/ui_reveal_preview.rvn` to jump to an
 offscreen item in a retained list.
+
+### Keyboard navigation through scrollable controls
+
+Opt in with `gfx_ui_focus_reveal(tree,true)` to include offscreen enabled
+buttons, checkboxes, text fields and sliders in the existing Tab/Shift+Tab
+order. Traversal skips controls that cannot be revealed, scrolls the chosen
+control using the same one-layout reveal operation, and then focuses it.
+Later events in an ordered batch (including activation and text edits)
+target the newly focused control. Existing focus traversal remains
+visible-only when this option is disabled.
