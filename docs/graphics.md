@@ -683,3 +683,21 @@ The same module offers `graphics_sprite(src_rect,dst_rect)`,
 draw helpers, with optional opacity/flip arguments, `graphics_clear_rgba`,
 plus `graphics_ui_grid_create` and `graphics_ui_grid_add`. Raw builtins
 remain available when an application wants to avoid wrapper overhead.
+
+### Geometric picking for 3D editors and games
+
+`gfx_mesh3_pick(canvas,mesh,[screen_x,screen_y],scale,angles,translation)`
+returns `nil` or a map with `face` (zero-based), `depth` (view-space z),
+`position` (world x/y/z), `barycentric` (weights for the three face vertices)
+and `uv` (interpolated texture coordinates, or nil for a colored mesh).
+Pass the same model transform as the retained draw call. Coordinates are
+continuous; use `[mouse_x+0.5,mouse_y+0.5]` to query a pixel center. Both
+perspective and orthographic cameras use the configured near/far planes;
+nearest face wins and exact depth ties preserve face order. Degenerate or
+nearly parallel triangles are ignored.
+
+Picking is geometric, not an object ID render buffer. It works before any
+draw and does not modify canvas pixels, depth, or the revision. It does not
+consider texture transparency or other mesh instances; compare returned
+view depths when selecting among several candidates. It reuses the existing
+bounded transformed-vertex scratch and scans at most 32768 retained faces.

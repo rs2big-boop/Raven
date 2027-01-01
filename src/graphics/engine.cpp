@@ -2196,6 +2196,50 @@ void draw_mesh3(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 translation){
         draw_triangle_view(canvas,{scratch[f.indices[0]]},{scratch[f.indices[1]]},
                            {scratch[f.indices[2]]},f.color);
 }
+std::optional<MeshPick3> pick_mesh3(Handle dst,Handle id,Vec2 screen,Vec3 scales,Vec3 radians,Vec3 translation){
+    if(!std::isfinite(screen.x)||!std::isfinite(screen.y))throw std::runtime_error("Mesh pick coordinates must be finite.");
+    const auto rotations=model_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    const auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+    if(screen.x<0||screen.x>=canvas.width||screen.y<0||screen.y>=canvas.height)return std::nullopt;
+    const auto& view=canvas.view;
+    const double nx=(screen.x-0.5*canvas.width)/(0.5*canvas.height),ny=(0.5*canvas.height-screen.y)/(0.5*canvas.height);
+    // Parametrize by view-space depth, not Euclidean ray distance; both
+    // perspective and parallel cameras therefore share clipping and sorting.
+    const Vec3 origin=view.ortho_half_height>0?Vec3{nx*view.ortho_half_height,ny*view.ortho_half_height,0}:Vec3{0,0,0};
+    const Vec3 direction=view.ortho_half_height>0?Vec3{0,0,1}:Vec3{nx*view.tan_y,ny*view.tan_y,1};
+    const auto& points=prepare_mesh_view(e,canvas,mesh,scales,rotations,translation);
+    const double direction_norm2=dot(direction,direction);
+    constexpr double epsilon=32*std::numeric_limits<double>::epsilon();
+    std::optional<MeshPick3> best;
+    const auto intersect_face=[&](const auto& f,std::size_t face){
+        const auto a=points[f.indices[0]],edge1=minus(points[f.indices[1]],a),edge2=minus(points[f.indices[2]],a);
+        const auto p=cross(direction,edge2);const double det=dot(edge1,p);
+        // Relative parallel/degenerate rejection, independent of model size.
+        if(det*det<=epsilon*epsilon*dot(edge1,edge1)*dot(edge2,edge2)*direction_norm2)return false;
+        const auto from=minus(origin,a),q=cross(from,edge1);const double inv=1/det;
+        double b=dot(from,p)*inv,c=dot(direction,q)*inv;
+        if(b< -epsilon||c< -epsilon||b+c>1+epsilon)return false;
+        const double depth=dot(edge2,q)*inv;
+        if(depth<view.near_plane||depth>view.far_plane||(best&&depth>=best->depth))return false;
+        b=std::clamp(b,0.0,1.0);c=std::clamp(c,0.0,1.0-b);
+        const auto local=plus(origin,scale(direction,depth));
+        const auto world=plus(view.eye,plus(scale(view.right,local.x),plus(scale(view.up,local.y),scale(view.forward,local.z))));
+        best=MeshPick3{face,depth,world,{1-b-c,b,c},std::nullopt};return true;
+    };
+    if(const auto* solid=std::get_if<std::vector<CompactMeshFace>>(&mesh.geometry)){
+        for(std::size_t i=0;i<solid->size();++i)intersect_face((*solid)[i],i);
+    }else{
+        const auto& textured=std::get<RetainedTextureGeometry>(mesh.geometry);
+        for(std::size_t i=0;i<textured.faces.size();++i){
+            const auto& f=textured.faces[i];if(!intersect_face(f,i))continue;
+            const auto a=textured.uvs[f.uv_indices[0]],b=textured.uvs[f.uv_indices[1]],c=textured.uvs[f.uv_indices[2]];
+            const auto w=best->barycentric;
+            best->uv=Vec2{w.x*a.x+w.y*b.x+w.z*c.x,w.x*a.y+w.y*b.y+w.z*c.y};
+        }
+    }
+    return best;
+}
 void draw_textured_mesh3(Handle dst,Handle texture_id,Handle id,Vec3 scales,Vec3 radians,Vec3 translation){
     const auto rotations=model_rotations(scales,radians,translation);
     auto& e=engine();std::lock_guard lock(e.mutex);

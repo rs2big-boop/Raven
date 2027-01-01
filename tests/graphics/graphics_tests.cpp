@@ -4744,3 +4744,28 @@ TEST(GraphicsTest, BulkNumericUpdatesScriptMatchesSerializedVM){
     std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"3\n200 300\n0\n");EXPECT_EQ(out.str(),ast.str());
 }
+
+TEST(GraphicsTest, RetainedMeshPickingPerspectiveOrthographicNearestAndUV){
+    auto c=gfx::canvas(640,480);auto m=gfx::create_mesh3({{-1,-1,2},{1,-1,2},{0,1,2},{-1,-1,0},{1,-1,0},{0,1,0}},{{{0,1,2},{20,30,40}},{{3,4,5},{60,70,80}},{{3,4,5},{90,100,110}}});
+    const gfx::Vec3 one{1,1,1},zero{0,0,0};auto revision=gfx::canvas_revision(c);
+    auto hit=gfx::pick_mesh3(c,m,{320,240},one,zero,zero);ASSERT_TRUE(hit);EXPECT_EQ(hit->face,1u);EXPECT_NEAR(hit->depth,5,1e-10);EXPECT_NEAR(hit->position.z,0,1e-10);EXPECT_NEAR(hit->barycentric.x,.25,1e-10);EXPECT_NEAR(hit->barycentric.y,.25,1e-10);EXPECT_NEAR(hit->barycentric.z,.5,1e-10);EXPECT_FALSE(hit->uv);
+    EXPECT_EQ(gfx::canvas_revision(c),revision);EXPECT_FALSE(gfx::depth_at(c,320,240));EXPECT_FALSE(gfx::pick_mesh3(c,m,{0,0},one,zero,zero));EXPECT_FALSE(gfx::pick_mesh3(c,m,{-1,240},one,zero,zero));EXPECT_FALSE(gfx::pick_mesh3(c,m,{320,240},zero,zero,zero));
+    gfx::set_camera(c,{{0,0,-5},{0,0,0},{0,1,0},60,5.1,9,4});hit=gfx::pick_mesh3(c,m,{320,240},one,zero,zero);ASSERT_TRUE(hit);EXPECT_EQ(hit->face,0u);EXPECT_NEAR(hit->depth,7,1e-10);gfx::close_mesh3(m);
+    const std::vector<gfx::Vec3> vertices{{-1,-1,0},{1,-1,0},{0,1,0}};
+    auto textured=gfx::create_textured_mesh3(vertices,{{0,0},{1,0},{.5,1}},{{{0,1,2},{0,1,2},{255,255,255}}});
+    const gfx::Vec3 scales{1.3,.8,2},angles{.3,-.4,.2},translation{.2,-.1,.5};auto v=gfx::transform3(vertices,scales,angles,translation);
+    for(int mode=0;mode<2;++mode){
+        gfx::set_camera(c,{{.2,-.3,-6},{0,0,0},{0,1,0},60,.05,50,mode?6.:0.});
+        for(int i=1;i<20;++i){double b=i/40.,d=(1-b)/3,f=1-b-d;gfx::Vec3 expected{b*v[0].x+d*v[1].x+f*v[2].x,b*v[0].y+d*v[1].y+f*v[2].y,b*v[0].z+d*v[1].z+f*v[2].z};auto screen=gfx::project3(c,expected);ASSERT_TRUE(screen);auto h=gfx::pick_mesh3(c,textured,{screen->x,screen->y},scales,angles,translation);ASSERT_TRUE(h&&h->uv);EXPECT_NEAR(h->depth,screen->z,1e-8);EXPECT_NEAR(h->position.x,expected.x,1e-8);EXPECT_NEAR(h->position.y,expected.y,1e-8);EXPECT_NEAR(h->position.z,expected.z,1e-8);EXPECT_NEAR(h->barycentric.x,b,1e-8);EXPECT_NEAR(h->barycentric.y,d,1e-8);EXPECT_NEAR(h->uv->x,d+.5*f,1e-8);EXPECT_NEAR(h->uv->y,f,1e-8);}
+    }
+    EXPECT_THROW(gfx::pick_mesh3(c,textured,{std::numeric_limits<double>::quiet_NaN(),0},one,zero,zero),std::runtime_error);gfx::close_mesh3(textured);gfx::close(c);
+}
+TEST(GraphicsTest, RetainedMeshPickingScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let c=gfx_canvas(640,480);let m=gfx_mesh3_create([[-1,-1,0],[1,-1,0],[0,1,0]],[[0,1,2,50,60,70]]);
+        let h=gfx_mesh3_pick(c,m,[320,240],[1,1,1],[0,0,0],[0,0,0]);println(h.face,h.depth,h.position,h.uv==nil);
+        println(gfx_mesh3_pick(c,m,[0,0],[1,1,1],[0,0,0],[0,0,0])==nil);gfx_mesh3_close(m);gfx_close(c);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"0 5 [0, 0, 0] true\ntrue\n");EXPECT_EQ(ast.str(),vmout.str());
+}

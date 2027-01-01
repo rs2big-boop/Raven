@@ -1651,6 +1651,14 @@ void Interpreter::register_builtins() {
         graphics::draw_mesh3(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]));
         return Value();
     });
+    def("gfx_mesh3_pick",6,[gfx_handle,gfx_vec2,gfx_vec3,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto hit=graphics::pick_mesh3(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec2(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]),gfx_vec3(a[5]));
+        if(!hit)return Value();
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*m)["face"]=Value(static_cast<double>(hit->face));(*m)["depth"]=Value(hit->depth);
+        (*m)["position"]=gfx_value3(hit->position);(*m)["barycentric"]=gfx_value3(hit->barycentric);
+        (*m)["uv"]=hit->uv?Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(hit->uv->x),Value(hit->uv->y)})):Value();return Value(m);
+    });
     def("gfx_mesh3_close",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::close_mesh3(gfx_handle(a[0]));return Value();
     });
