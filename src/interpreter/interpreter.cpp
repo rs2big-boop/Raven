@@ -767,7 +767,8 @@ void Interpreter::register_builtins() {
         (*m)["paint_hits"]=Value(static_cast<double>(s.paint_hits));
         (*m)["partial_paints"]=Value(static_cast<double>(s.partial_paints));
         (*m)["paint_pixels"]=Value(static_cast<double>(s.paint_pixels));
-        (*m)["last_paint_pixels"]=Value(static_cast<double>(s.last_paint_pixels));return Value(m);
+        (*m)["last_paint_pixels"]=Value(static_cast<double>(s.last_paint_pixels));
+        (*m)["hit_index_capacity_bytes"]=Value(static_cast<double>(s.hit_index_capacity_bytes));return Value(m);
     });
     const auto ui_bool=[](const Value& v) {
         if(!v.is_bool())throw std::runtime_error("UI flag expects a boolean.");

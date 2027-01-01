@@ -42,7 +42,17 @@ trees. Explicitly close trees when the application no longer needs them.
 `capacity_bytes` measures the reserved contiguous node storage, not
 total process memory, allocator metadata, canvas storage or other objects.
 The public API serializes access with a registry mutex; this is not a
-multithreaded native widget system. Hit testing is currently linear.
+multithreaded native widget system. Hit testing preserves the deepest
+containing node, including gaps and zero-size nodes. Wide sibling groups
+(16 or more children) use a compact layout-time index and binary search;
+narrow trees retain the reverse linear scan. Repeated coordinates reuse
+the last result until the next actual layout pass. The additional
+`hit_index_capacity_bytes` counter measures reserved sibling-index storage
+(4 bytes per indexed child plus group records, excluding vector overhead).
+Small trees without wide sibling groups allocate no index storage.
+The optional `ui_hit_bench` target reports exact-output-checked random and
+repeated-coordinate hits, relayout time, and reserved index storage on
+flat, grid and small synthetic trees. These are API timings, not FPS.
 
 Use `raven --vm examples/graphics/ui_dashboard.rvn` from the repository or
 extracted package root to render an example into `raven-ui-dashboard.ppm`.

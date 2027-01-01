@@ -6,6 +6,7 @@
 #include <iterator>
 #include <limits>
 #include <sstream>
+#include <random>
 
 #include "raven/graphics/engine.hpp"
 #include "raven/graphics/ui.hpp"
@@ -1942,4 +1943,66 @@ TEST(GraphicsTest, RangeControlBuiltinsMatchInterpreterAndVM) {
     Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
     std::ostringstream vm_out;VM vm(vm_out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"490 [[1, 500], [1, 490]]\ntrue 750\n");EXPECT_EQ(vm_out.str(),ast.str());
+}
+
+TEST(GraphicsTest, RetainedUIIndexedHitMatchesReverseScanAcrossLayouts) {
+    namespace ui=gfx::ui;
+    using D=ui::Direction;
+    std::mt19937 rng(9397);
+    for(int trial=0;trial<12;++trial){
+        auto tree=ui::create({D::Column,0,0,1,2,3});
+        std::vector<ui::NodeId> parents{0};
+        for(int i=1;i<=512;++i){
+            const auto parent=i%3==0?0:parents[rng()%parents.size()];
+            auto direction=i%5==0?D::Row:i%7==0?D::Column:D::Leaf;
+            auto id=ui::add(tree,parent,{direction,int(rng()%7),int(rng()%7),int(rng()%3),int(rng()%3),int(rng()%4)});
+            if(direction!=D::Leaf)parents.push_back(id);
+        }
+        for(int frame=0;frame<4;++frame){
+            int w=frame==0?0:512+int(rng()%3585),h=frame==1?0:512+int(rng()%3585);
+            ASSERT_TRUE(ui::layout(tree,w,h));
+            std::vector<ui::Rect> bounds;
+            for(ui::NodeId i=0;i<=512;++i)bounds.push_back(ui::rect(tree,i));
+            ASSERT_GT(ui::stats(tree).hit_index_capacity_bytes,0u);
+            for(int i=0;i<512;++i){
+                int x=int(rng()%(w+10))-5,y=int(rng()%(h+10))-5;
+                auto b=bounds[rng()%bounds.size()];
+                if(i%3==0){x=b.x+(i%2?b.width:0);y=b.y+(i%4?b.height:0);}
+                if(i==0)x=std::numeric_limits<int>::min();
+                if(i==1)y=std::numeric_limits<int>::max();
+                auto expected=ui::no_node;
+                for(std::size_t j=bounds.size();j-->0;){
+                    auto r=bounds[j];
+                    if(x>=r.x&&y>=r.y&&x<r.x+r.width&&y<r.y+r.height){expected=static_cast<ui::NodeId>(j);break;}
+                }
+                EXPECT_EQ(ui::hit(tree,x,y),expected);
+                EXPECT_EQ(ui::hit(tree,x,y),expected);
+            }
+            EXPECT_FALSE(ui::layout(tree,w,h));
+        }
+        ui::close(tree);
+    }
+}
+
+TEST(GraphicsTest, RetainedUIHitCacheInvalidatesOnGeometryChanges) {
+    namespace ui=gfx::ui;
+    using D=ui::Direction;
+    auto tree=ui::create({D::Row,0,0,0,0,0});
+    auto first=ui::add(tree,0,{D::Leaf,10,0,0,0,0});
+    auto second=ui::add(tree,0,{D::Leaf,10,0,0,0,0});
+    ASSERT_TRUE(ui::layout(tree,200,20));
+    EXPECT_EQ(ui::stats(tree).hit_index_capacity_bytes,0u);
+    EXPECT_EQ(ui::hit(tree,5,5),first);
+    EXPECT_EQ(ui::hit(tree,5,5),first);
+    ui::set(tree,first,{D::Leaf,0,0,0,0,0});
+    EXPECT_THROW(ui::hit(tree,5,5),std::runtime_error);
+    ASSERT_TRUE(ui::layout(tree,200,20));
+    EXPECT_EQ(ui::hit(tree,5,5),second);
+    for(int i=0;i<32;++i)ui::add(tree,0,{D::Leaf,1,0,0,0,0});
+    ASSERT_TRUE(ui::layout(tree,200,20));
+    EXPECT_GT(ui::stats(tree).hit_index_capacity_bytes,0u);
+    EXPECT_EQ(ui::hit(tree,5,5),second);
+    ASSERT_TRUE(ui::layout(tree,2,20));
+    EXPECT_EQ(ui::hit(tree,5,5),ui::no_node);
+    ui::close(tree);
 }

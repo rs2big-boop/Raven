@@ -30,6 +30,7 @@ struct Stats {
     std::size_t widgets,widget_capacity_bytes,paint_capacity_bytes,label_bytes;
     std::uint64_t paint_passes,paint_hits;
     std::uint64_t partial_paints,paint_pixels,last_paint_pixels;
+    std::size_t hit_index_capacity_bytes;
 };
 
 // Retained layout tree. Node IDs are stable until the tree is closed; root is 0.

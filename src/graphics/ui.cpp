@@ -44,8 +44,20 @@ struct Widget {
         return {std::min(anchor,cursor),std::max(anchor,cursor)};
     }
 };
+constexpr std::uint32_t hit_index_threshold=16;
+struct HitGroup {NodeId parent,offset;};
+bool contains(Rect b,int x,int y){
+    return x>=b.x&&y>=b.y&&x<b.x+b.width&&y<b.y+b.height;
+}
 struct Tree {
     std::vector<Node> nodes;
+    // Only wide sibling lists need random access. Narrow and leaf nodes
+    // retain their existing intrusive links and fixed-size Node record.
+    std::vector<HitGroup> hit_groups;
+    std::vector<NodeId> hit_order;
+    mutable bool hit_cached=false;
+    mutable int hit_x=0,hit_y=0;
+    mutable NodeId hit_result=no_node;
     // Widget state is separate: pure layout nodes retain their 64-byte record.
     std::vector<Widget> widgets;
     std::vector<UiPaint> paint;
@@ -118,8 +130,10 @@ struct Tree {
         if(!dirty&&w==width&&h==height){++hits;return false;}
         drag=no_node; // geometry changes invalidate the old pointer capture
         // Bottom-up measurement. Parent IDs always precede their children.
+        std::size_t group_count=0,index_count=0;
         for(std::size_t i=nodes.size();i-->0;){
             auto& n=nodes[i];const bool row=n.spec.direction==Direction::Row;
+            if(n.children>=hit_index_threshold){++group_count;index_count+=n.children;}
             int along=0,across=0;
             for(auto child=n.first;child!=no_node;child=nodes[child].next){
                 const auto& c=nodes[child];
@@ -133,12 +147,21 @@ struct Tree {
             n.measured_width=std::max(n.spec.min_width,row?along:across);
             n.measured_height=std::max(n.spec.min_height,row?across:along);
         }
+        // Reserve before changing any rectangles, so allocation failure
+        // leaves the previous completed layout and hit index usable.
+        if(group_count>hit_groups.capacity())
+            hit_groups.reserve(std::min(max_nodes/hit_index_threshold,std::max(group_count,hit_groups.capacity()*2)));
+        if(index_count>hit_order.capacity())
+            hit_order.reserve(std::min(max_nodes,std::max(index_count,hit_order.capacity()*2)));
+        hit_groups.clear();hit_order.clear();hit_cached=false;
         nodes[0].bounds={0,0,w,h};
         // Top-down layout. Child rectangles never exceed parent content;
         // undersized layouts shrink minimums proportionally and exactly.
         for(auto& n:nodes){
             if(!n.children)continue;
             const bool row=n.spec.direction==Direction::Row;
+            const bool indexed=n.children>=hit_index_threshold;
+            if(indexed)hit_groups.push_back({static_cast<NodeId>(&n-nodes.data()),static_cast<NodeId>(hit_order.size())});
             const auto b=n.bounds;
             const int px=std::min(n.spec.padding,b.width/2),py=std::min(n.spec.padding,b.height/2);
             const int cw=b.width-2*px,ch=b.height-2*py;
@@ -168,18 +191,56 @@ struct Tree {
                     extent+=static_cast<int>(next-distributed);distributed=next;
                 }
                 c.bounds=row?Rect{cursor,b.y+py,extent,cross}:Rect{b.x+px,cursor,cross,extent};
+                if(indexed)hit_order.push_back(child);
                 cursor+=extent+gap;
             }
         }
         width=w;height=h;dirty=false;invalidate_all();++passes;return true;
     }
+    NodeId query_hit(int x,int y) const {
+        if(!contains(nodes[0].bounds,x,y))return no_node;
+        // The old reverse scan remains ideal for small/narrow trees, and
+        // recently added visible leaves can be returned directly.
+        const std::size_t lower=hit_groups.empty()?0:nodes.size()-std::min<std::size_t>(nodes.size(),8);
+        for(std::size_t i=nodes.size();i-->lower;)
+            if(contains(nodes[i].bounds,x,y))return static_cast<NodeId>(i);
+        // Children are disjoint along the main axis and contained in their
+        // parent. Descending the unique containing child gives the same
+        // deepest hit as the old reverse-ID scan, regardless of append order.
+        NodeId current=0;
+        while(nodes[current].children){
+            const auto& parent=nodes[current];
+            const bool row=parent.spec.direction==Direction::Row;
+            const int coordinate=row?x:y;
+            NodeId child=no_node;
+            if(parent.children>=hit_index_threshold){
+                const auto group=std::lower_bound(hit_groups.begin(),hit_groups.end(),current,
+                    [](const HitGroup& g,NodeId id){return g.parent<id;});
+                const auto first=hit_order.begin()+group->offset,last=first+parent.children;
+                // End positions are non-decreasing, including zero-size
+                // siblings. A coordinate in a gap fails the final bounds check.
+                const auto it=std::upper_bound(first,last,coordinate,[&](int value,NodeId id){
+                    const auto b=nodes[id].bounds;
+                    return value<(row?b.x+b.width:b.y+b.height);
+                });
+                if(it!=last&&contains(nodes[*it].bounds,x,y))child=*it;
+            }else{
+                for(auto id=parent.first;id!=no_node;id=nodes[id].next){
+                    const auto b=nodes[id].bounds;
+                    if(contains(b,x,y)){child=id;break;}
+                    if(coordinate<(row?b.x:b.y))break;
+                }
+            }
+            if(child==no_node)break;
+            current=child;
+        }
+        return current;
+    }
     NodeId hit(int x,int y) const {
         require_layout();
-        for(std::size_t i=nodes.size();i-->0;){
-            const auto b=nodes[i].bounds;
-            if(x>=b.x&&y>=b.y&&x<b.x+b.width&&y<b.y+b.height)return static_cast<NodeId>(i);
-        }
-        return no_node;
+        if(hit_cached&&hit_x==x&&hit_y==y)return hit_result;
+        hit_result=query_hit(x,y);hit_x=x;hit_y=y;hit_cached=true;
+        return hit_result;
     }
     bool interactive(const Widget& w) const {
         const auto b=nodes[w.id].bounds;
@@ -656,7 +717,8 @@ Stats stats(TreeHandle h){
     for(const auto& w:t.widgets)label_bytes+=w.spec.label.size();
     return {t.nodes.size(),t.nodes.capacity()*sizeof(Node),t.passes,t.hits,
         t.widgets.size(),t.widgets.capacity()*sizeof(Widget),t.paint.capacity()*sizeof(UiPaint),
-        label_bytes,t.paint_passes,t.paint_hits,t.partial_paints,t.paint_pixels,t.last_paint_pixels};
+        label_bytes,t.paint_passes,t.paint_hits,t.partial_paints,t.paint_pixels,t.last_paint_pixels,
+        t.hit_groups.capacity()*sizeof(HitGroup)+t.hit_order.capacity()*sizeof(NodeId)};
 }
 void widget(TreeHandle h,NodeId id,WidgetSpec s){
     auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure(id,std::move(s));

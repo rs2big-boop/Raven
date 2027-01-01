@@ -240,6 +240,8 @@ add_executable(graphics_raster EXCLUDE_FROM_ALL tests/benchmark/graphics_raster.
 target_link_libraries(graphics_raster PRIVATE raven_core)
 add_executable(ui_layout_bench EXCLUDE_FROM_ALL tests/benchmark/ui_layout.cpp)
 target_link_libraries(ui_layout_bench PRIVATE raven_core)
+add_executable(ui_hit_bench EXCLUDE_FROM_ALL tests/benchmark/ui_hit.cpp)
+target_link_libraries(ui_hit_bench PRIVATE raven_core)
 add_executable(ui_widgets_bench EXCLUDE_FROM_ALL tests/benchmark/ui_widgets.cpp)
 target_link_libraries(ui_widgets_bench PRIVATE raven_core)
 add_executable(ui_text_edits_bench EXCLUDE_FROM_ALL tests/benchmark/ui_text_edits.cpp)
