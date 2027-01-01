@@ -48,6 +48,7 @@
 #include "raven/runtime/safepoint_manager.hpp"
 #include "raven/platform/system_info.hpp"
 #include "raven/graphics/engine.hpp"
+#include "raven/graphics/ui.hpp"
 #include "raven/graphics/obj.hpp"
 #include "raven/physics/collision.hpp"
 
@@ -698,6 +699,59 @@ void Interpreter::register_builtins() {
             throw RuntimeError(Token{TokenType::Identifier,name,0,0},
                                "Security violation: SDL2 native library loading is blocked by sandbox policy.");
     };
+    // Persistent UI layout is separate from the framebuffer and can be used headlessly.
+    const auto ui_handle=[gfx_int](const Value& v){
+        return static_cast<graphics::ui::TreeHandle>(gfx_int(v,"UI tree handle",1,std::numeric_limits<int>::max()));
+    };
+    const auto ui_node=[gfx_int](const Value& v){
+        return static_cast<graphics::ui::NodeId>(gfx_int(v,"UI node",0,graphics::ui::max_nodes-1));
+    };
+    const auto ui_spec=[gfx_int](const Value& v){
+        using graphics::ui::Direction;
+        if(!v.is_array()||v.as_array()->size()!=6)
+            throw std::runtime_error("UI spec expects [direction,min_width,min_height,weight,padding,gap].");
+        const auto& a=*v.as_array();
+        if(!a[0].is_string())throw std::runtime_error("UI direction expects leaf, row or column.");
+        const auto& direction=a[0].as_string();
+        Direction mode;
+        if(direction=="leaf")mode=Direction::Leaf;
+        else if(direction=="row")mode=Direction::Row;
+        else if(direction=="column")mode=Direction::Column;
+        else throw std::runtime_error("UI direction expects leaf, row or column.");
+        return graphics::ui::Spec{mode,gfx_int(a[1],"min width",0,4096),gfx_int(a[2],"min height",0,4096),
+            gfx_int(a[3],"weight",0,4096),gfx_int(a[4],"padding",0,4096),gfx_int(a[5],"gap",0,4096)};
+    };
+    def("gfx_ui_create",1,[ui_spec](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(static_cast<double>(graphics::ui::create(ui_spec(a[0]))));
+    });
+    def("gfx_ui_add",3,[ui_handle,ui_node,ui_spec](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(static_cast<double>(graphics::ui::add(ui_handle(a[0]),ui_node(a[1]),ui_spec(a[2]))));
+    });
+    def("gfx_ui_set",3,[ui_handle,ui_node,ui_spec](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::ui::set(ui_handle(a[0]),ui_node(a[1]),ui_spec(a[2]));return Value();
+    });
+    def("gfx_ui_close",1,[ui_handle](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::ui::close(ui_handle(a[0]));return Value();
+    });
+    def("gfx_ui_layout",3,[ui_handle,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::layout(ui_handle(a[0]),gfx_int(a[1],"UI width",0,4096),gfx_int(a[2],"UI height",0,4096)));
+    });
+    def("gfx_ui_rect",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        auto b=graphics::ui::rect(ui_handle(a[0]),ui_node(a[1]));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(b.x),Value(b.y),Value(b.width),Value(b.height)}));
+    });
+    def("gfx_ui_hit",3,[ui_handle,gfx_coord](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto id=graphics::ui::hit(ui_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]));
+        return Value(id==graphics::ui::no_node?-1.0:static_cast<double>(id));
+    });
+    def("gfx_ui_stats",1,[ui_handle](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto s=graphics::ui::stats(ui_handle(a[0]));
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*m)["nodes"]=Value(static_cast<double>(s.nodes));
+        (*m)["capacity_bytes"]=Value(static_cast<double>(s.capacity_bytes));
+        (*m)["layout_passes"]=Value(static_cast<double>(s.layout_passes));
+        (*m)["cache_hits"]=Value(static_cast<double>(s.cache_hits));return Value(m);
+    });
     def("gfx_available", 0, [gfx_require_window_permission](Interpreter& interp, const std::vector<Value>&) -> Value {
         gfx_require_window_permission(interp,"gfx_available");
         return Value(graphics::window_available());

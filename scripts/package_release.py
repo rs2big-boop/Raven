@@ -97,6 +97,7 @@ def graphics_smoke(bin_dir, examples, work, env):
         ("tesseract4d_faces", "raven-tesseract-faces.ppm", 900, 470, "48\ntrue"),
         ("obj_textured", "raven-textured-obj.ppm", 800, 500, "12\ntrue"),
         ("physics_bounce", "raven-physics-bounce.ppm", 720, 440, "2\n0.5\n[0, 0, 0, -1]\ntrue"),
+        ("ui_dashboard", "raven-ui-dashboard.ppm", 900, 540, "true\nfalse\n17\n1\n1\ntrue"),
     )
     for name, filename, width, height, expected in cases:
         source = project / "examples" / "graphics" / (name + ".rvn")
@@ -172,7 +173,7 @@ def main():
         shutil.copytree(root / "stdlib", package / "stdlib")
         shutil.copytree(root / "examples" / "graphics", package / "examples" / "graphics")
         (package / "docs").mkdir()
-        for document in ("graphics.md", "physics.md"):
+        for document in ("graphics.md", "physics.md", "ui.md"):
             shutil.copy2(root / "docs" / document, package / "docs" / document)
         for name_to_copy in ("README.md", "LICENSE", "install.sh", "install.ps1", "install.bat"):
             shutil.copy2(root / name_to_copy, package / name_to_copy)

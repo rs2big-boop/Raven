@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "raven/graphics/engine.hpp"
+#include "raven/graphics/ui.hpp"
 #include "raven/graphics/obj.hpp"
 #include "raven/graphics/input_state.hpp"
 #include "raven/graphics/sdl2_events.hpp"
@@ -786,4 +787,99 @@ TEST(GraphicsTest, BatchTransformBuiltinsMatchInterpreterAndVM) {
     std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[[6, 3, 6], [0, 5, 6]]\n[[1, 2, 3], [-2, 0, 4]]\ntrue\n[[6, 3, 6, 19]]\n[]\n");
     EXPECT_EQ(bytecode.str(),ast.str());
+}
+
+TEST(GraphicsTest, RetainedUILayoutNestedWeightsCacheAndHitTest) {
+    namespace ui=gfx::ui;
+    using D=ui::Direction;
+    auto tree=ui::create({D::Column,0,0,0,10,4});
+    auto header=ui::add(tree,0,{D::Leaf,20,10,0,0,0});
+    auto body=ui::add(tree,0,{D::Row,0,0,1,2,3});
+    auto left=ui::add(tree,body,{D::Leaf,20,5,1,0,0});
+    auto right=ui::add(tree,body,{D::Leaf,10,5,2,0,0});
+    EXPECT_THROW(ui::rect(tree,body),std::runtime_error);
+    EXPECT_TRUE(ui::layout(tree,100,80));
+    EXPECT_EQ(ui::rect(tree,header),(ui::Rect{10,10,80,10}));
+    EXPECT_EQ(ui::rect(tree,body),(ui::Rect{10,24,80,46}));
+    EXPECT_EQ(ui::rect(tree,left),(ui::Rect{12,26,34,42}));
+    EXPECT_EQ(ui::rect(tree,right),(ui::Rect{49,26,39,42}));
+    EXPECT_EQ(ui::hit(tree,20,30),left);
+    EXPECT_EQ(ui::hit(tree,47,30),body); // gap
+    EXPECT_EQ(ui::hit(tree,50,30),right);
+    EXPECT_EQ(ui::hit(tree,100,30),ui::no_node);
+    EXPECT_FALSE(ui::layout(tree,100,80));
+    ui::set(tree,right,{D::Leaf,10,5,2,0,0});
+    EXPECT_FALSE(ui::layout(tree,100,80));
+    EXPECT_EQ(ui::stats(tree).layout_passes,1u);
+    EXPECT_EQ(ui::stats(tree).cache_hits,2u);
+    EXPECT_EQ(ui::stats(tree).nodes,5u);
+    ui::set(tree,right,{D::Leaf,10,5,1,0,0});
+    EXPECT_THROW(ui::hit(tree,20,30),std::runtime_error);
+    EXPECT_TRUE(ui::layout(tree,100,80));
+    EXPECT_EQ(ui::stats(tree).layout_passes,2u);
+    EXPECT_THROW(ui::set(tree,body,{D::Leaf,0,0,0,0,0}),std::runtime_error);
+    EXPECT_THROW(ui::add(tree,left,{}),std::runtime_error);
+    EXPECT_THROW(ui::add(tree,999,{}),std::runtime_error);
+    EXPECT_THROW(ui::layout(tree,4097,80),std::runtime_error);
+    ui::close(tree);
+    EXPECT_THROW(ui::stats(tree),std::runtime_error);
+}
+
+TEST(GraphicsTest, RetainedUILayoutShrinksWithinParentWithoutOverlap) {
+    namespace ui=gfx::ui;
+    using D=ui::Direction;
+    auto tree=ui::create({D::Row,0,0,0,0,1});
+    auto a=ui::add(tree,0,{D::Leaf,5,0,0,0,0});
+    auto b=ui::add(tree,0,{D::Leaf,5,0,0,0,0});
+    auto c=ui::add(tree,0,{D::Leaf,5,0,0,0,0});
+    EXPECT_TRUE(ui::layout(tree,10,4));
+    EXPECT_EQ(ui::rect(tree,a),(ui::Rect{0,0,2,4}));
+    EXPECT_EQ(ui::rect(tree,b),(ui::Rect{3,0,3,4}));
+    EXPECT_EQ(ui::rect(tree,c),(ui::Rect{7,0,3,4}));
+    EXPECT_EQ(ui::hit(tree,2,0),0u);
+    EXPECT_TRUE(ui::layout(tree,0,0));
+    EXPECT_EQ(ui::hit(tree,0,0),ui::no_node);
+    EXPECT_EQ(ui::rect(tree,c).width,0);
+    ui::close(tree);
+}
+
+TEST(GraphicsTest, RetainedUIBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let tree=gfx_ui_create(["row",0,0,0,2,2]);
+        let a=gfx_ui_add(tree,0,["leaf",10,0,1,0,0]);
+        let b=gfx_ui_add(tree,0,["leaf",10,0,2,0,0]);
+        println(gfx_ui_layout(tree,44,20));
+        println(gfx_ui_rect(tree,a));
+        println(gfx_ui_rect(tree,b));
+        println(gfx_ui_hit(tree,20,10));
+        println(gfx_ui_layout(tree,44,20));
+        let stats=gfx_ui_stats(tree);
+        println(stats.nodes,stats.layout_passes,stats.cache_hits);
+        gfx_ui_close(tree);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true\n[2, 2, 16, 16]\n[20, 2, 22, 16]\n2\nfalse\n3 1 1\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}
+
+TEST(GraphicsTest, RetainedUIResourceCapsAndCloseReclaimNodes) {
+    namespace ui=gfx::ui;
+    using D=ui::Direction;
+    std::array<ui::TreeHandle,4> trees{};
+    for(auto& tree:trees){
+        tree=ui::create({D::Column,0,0,0,0,0});
+        for(std::size_t i=1;i<ui::max_nodes;++i)ui::add(tree,0,{D::Leaf,0,0,1,0,0});
+        EXPECT_EQ(ui::stats(tree).nodes,ui::max_nodes);
+        EXPECT_THROW(ui::add(tree,0,{}),std::runtime_error);
+    }
+    EXPECT_THROW(ui::create({}),std::runtime_error);
+    ui::close(trees[0]);
+    trees[0]=ui::create({});
+    EXPECT_EQ(ui::stats(trees[0]).nodes,1u);
+    for(auto tree:trees)ui::close(tree);
+    EXPECT_THROW(ui::create({D::Row,-1,0,0,0,0}),std::runtime_error);
 }

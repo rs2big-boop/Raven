@@ -1,0 +1,60 @@
+// Small interactive app using stable native layout IDs and primary-button events.
+let width=640;let height=360;
+let window=gfx_open("Raven UI",width,height);
+let ui=gfx_ui_create(["column",0,0,0,18,10]);
+let header=gfx_ui_add(ui,0,["leaf",0,48,0,0,0]);
+let body=gfx_ui_add(ui,0,["row",0,0,1,0,10]);
+let nav=gfx_ui_add(ui,body,["column",160,0,0,8,8]);
+let content=gfx_ui_add(ui,body,["leaf",0,0,1,0,0]);
+let overview=gfx_ui_add(ui,nav,["leaf",0,42,0,0,0]);
+let assets=gfx_ui_add(ui,nav,["leaf",0,42,0,0,0]);
+let settings=gfx_ui_add(ui,nav,["leaf",0,42,0,0,0]);
+let selected=overview;
+let frame=0;
+let running=true;
+fn card(window,ui,id,r,g,b){
+    let p=gfx_ui_rect(ui,id);
+    gfx_rect(window,p[0],p[1],p[2],p[3],r,g,b);
+    return p;
+}
+fn label(window,ui,id,text,r,g,b){
+    let p=gfx_ui_rect(ui,id);
+    gfx_text(window,p[0]+10,p[1]+14,text,2,r,g,b);
+}
+while(running){
+    gfx_ui_layout(ui,width,height);
+    let input=gfx_poll(window);
+    if(input.quit||gfx_key(window,"Escape")){running=false;continue;}
+    if(input.mouse_pressed%2==1){
+        let id=gfx_ui_hit(ui,input.left_press_x,input.left_press_y);
+        if(id==overview||id==assets||id==settings){selected=id;}
+    }
+    gfx_clear(window,14,21,34);
+    card(window,ui,header,24,38,58);label(window,ui,header,"RAVEN UI / RETAINED",82,201,211);
+    card(window,ui,nav,24,38,58);
+    card(window,ui,content,24,38,58);
+    let buttons=[overview,assets,settings];
+    let labels=["Overview","Assets","Settings"];
+    let i=0;
+    while(i<3){
+        let id=buttons[i];
+        if(id==selected){card(window,ui,id,37,91,122);}
+        else{card(window,ui,id,30,48,71);}
+        label(window,ui,id,labels[i],225,239,250);
+        i=i+1;
+    }
+    let section="Overview";
+    if(selected==assets){section="Assets";}
+    if(selected==settings){section="Settings";}
+    label(window,ui,content,section,82,201,211);
+    let p=gfx_ui_rect(ui,content);
+    gfx_text(window,p[0]+10,p[1]+50,"Click a navigation item.",1,180,199,220);
+    gfx_text(window,p[0]+10,p[1]+66,"Layout is cached while unchanged.",1,180,199,220);
+    gfx_present(window);
+    frame=frame+1;
+    if(get_env("RAVEN_UI_SMOKE")=="1" && frame>=3){running=false;}
+    sleep(1);
+}
+let stats=gfx_ui_stats(ui);
+println(stats.nodes,stats.layout_passes,stats.cache_hits);
+gfx_ui_close(ui);gfx_close(window);

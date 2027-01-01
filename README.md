@@ -120,7 +120,7 @@ Standard Go-style root scripts are provided for fast development:
 
 ## Graphics and games
 
-Raven has an early [2D/3D/4D graphics foundation](docs/graphics.md) with headless drawing, SDL2 window presentation, input, depth-tested 3D triangles and projected 4D geometry, and runnable examples.
+Raven has an early [2D/3D/4D graphics foundation](docs/graphics.md) and [retained UI layout engine](docs/ui.md) with headless drawing, SDL2 window presentation, input, depth-tested 3D triangles and projected 4D geometry, and runnable examples.
 
 ## Quickstart
 
