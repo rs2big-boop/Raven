@@ -1811,6 +1811,27 @@ std::optional<Vec3> project4(Vec4 p,double distance) {
     if(p.w>distance-near4(distance))return std::nullopt;
     return project4_unchecked(p,distance);
 }
+std::optional<Vec4> unproject4(Vec3 projected,double w,double distance){
+    const double clip=distance-near4(distance);
+    if(!valid_component(w)||!std::isfinite(projected.x)||!std::isfinite(projected.y)||!std::isfinite(projected.z))
+        throw std::runtime_error("Inverse 4D projection requires finite coordinates and w within +/-1e9.");
+    if(w>clip)return std::nullopt;
+    const double inverse=(distance-w)/distance;
+    const Vec4 result{projected.x*inverse,projected.y*inverse,projected.z*inverse,w};
+    if(!valid_component(result.x)||!valid_component(result.y)||!valid_component(result.z))return std::nullopt;
+    return result;
+}
+std::vector<std::optional<Vec3>> project4_batch(std::span<const Vec4> points,double distance){
+    const double clip=distance-near4(distance);
+    if(points.size()>max_mesh_vertices)throw std::runtime_error("4D projection batch exceeds vertex capacity.");
+    for(auto point:points)validate(point);
+    std::vector<std::optional<Vec3>> result;result.reserve(points.size());
+    for(auto point:points){
+        if(point.w>clip)result.emplace_back(std::nullopt);
+        else result.emplace_back(project4_unchecked(point,distance));
+    }
+    return result;
+}
 void line4(Handle id,Vec4 a,Vec4 b,double distance,Color color) {
     validate(a);validate(b);
     const double max_w=distance-near4(distance);

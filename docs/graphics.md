@@ -172,13 +172,19 @@ raven --vm examples/graphics/tesseract4d_window.rvn
 | --- | --- |
 | `gfx_rotate4(point,axisA,axisB,radians)` | Rotate four-number point in a plane, distinct axes 0..3 |
 | `gfx_project4(point,distance)` | Perspective 4D→3D projection or nil near/behind the 4D clipping plane |
+| `gfx_project4_batch(points,distance)` | Same projection for up to 65,536 points, an ordered array with nil for clipped vertices |
+| `gfx_unproject4(projected,w,distance)` | Invert the projection at explicit original w, or nil outside the clip/world limits |
 | `gfx_line4(handle,a,b,distance,r,g,b)` | Clip and project a 4D segment, then depth-test it in the 3D camera |
 
 Coordinates and angles must be finite and bounded (±1e9). 4D projection
 distance must be in 0.01..1e9. The tesseract examples use 16 vertices and
 32 edges. Filled projected surface triangles and indexed meshes are
 explained below; [Raven Physics](physics.md) covers four-dimensional
-collision queries. True 4D volume rasterization is not implemented.
+collision queries. True 4D volume rasterization is not implemented. A projected 3D point alone cannot recover its original
+fourth coordinate. For an editor working on a known 4D slice, supply its w to
+`gfx_unproject4`. The same clipping rule as `gfx_project4` applies. The
+batch form preserves original order and absent points, does not mutate input,
+and validates all vertices before projecting.
 
 ## Image assets, sprites and lit textures
 

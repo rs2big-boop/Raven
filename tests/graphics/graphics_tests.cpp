@@ -4178,3 +4178,47 @@ TEST(GraphicsTest, StdlibVirtualModelResizeAndLogicalFocusWithoutAllocatingRows)
     std::ostringstream out;Interpreter interp(out);interp.interpret(statements);
     EXPECT_EQ(out.str(),"true false\nfalse 1000000\ntrue 500000\n1 500000\nfalse\ntrue false 30\ntrue 1\nfalse -1 9\n");
 }
+
+TEST(GraphicsTest, BatchFourDimensionalProjectionMatchesScalarAndInverse) {
+    std::mt19937 rng(61517);
+    std::uniform_real_distribution<double> coord(-500,500),slice(-100,3.8);
+    std::vector<gfx::Vec4> points;
+    for(int i=0;i<12000;++i)points.push_back({coord(rng),coord(rng),coord(rng),slice(rng)});
+    points.push_back({1,2,3,5});points.push_back({3,0,0,1});
+    auto projected=gfx::project4_batch(points,4);
+    ASSERT_EQ(projected.size(),points.size());
+    for(std::size_t i=0;i<points.size();++i){
+        auto p=gfx::project4(points[i],4);
+        ASSERT_EQ(bool(p),bool(projected[i]));
+        if(!p)continue;
+        EXPECT_EQ(p->x,projected[i]->x);EXPECT_EQ(p->y,projected[i]->y);EXPECT_EQ(p->z,projected[i]->z);
+        auto inverse=gfx::unproject4(*p,points[i].w,4);ASSERT_TRUE(inverse);
+        EXPECT_NEAR(inverse->x,points[i].x,1e-10);EXPECT_NEAR(inverse->y,points[i].y,1e-10);
+        EXPECT_NEAR(inverse->z,points[i].z,1e-10);EXPECT_EQ(inverse->w,points[i].w);
+    }
+    EXPECT_FALSE(gfx::unproject4({0,0,0},4,4));
+    EXPECT_FALSE(gfx::unproject4({1e300,0,0},0,4));
+    EXPECT_THROW(gfx::unproject4({NAN,0,0},0,4),std::runtime_error);
+    EXPECT_THROW(gfx::unproject4({0,0,0},NAN,4),std::runtime_error);
+    EXPECT_THROW(gfx::project4_batch(points,0),std::runtime_error);
+    points[0].x=NAN;EXPECT_THROW(gfx::project4_batch(points,4),std::runtime_error);
+    std::vector<gfx::Vec4> many(gfx::max_mesh_vertices+1);
+    EXPECT_THROW(gfx::project4_batch(many,4),std::runtime_error);
+    EXPECT_TRUE(gfx::project4_batch({},4).empty());
+}
+
+TEST(GraphicsTest, FourDimensionalProjectionBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let p=gfx_project4_batch([[3,0,0,1],[1,2,3,4],[-5,10,0,-1]],4);
+        println(p);
+        println(gfx_unproject4(p[0],1,4));
+        println(gfx_unproject4([1,2,3],4,4));
+        println(gfx_project4_batch([],4));
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[[4, 0, 0], nil, [-4, 8, 0]]\n[3, 0, 0, 1]\nnil\n[]\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

@@ -1404,6 +1404,22 @@ void Interpreter::register_builtins() {
         auto point=graphics::project4(gfx_vec4(a[0]),gfx_number(a[1]));
         return point ? gfx_value3(*point) : Value();
     });
+    def("gfx_unproject4", 3, [gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto point=graphics::unproject4(gfx_vec3(a[0]),gfx_number(a[1]),gfx_number(a[2]));
+        if(!point)return Value();
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
+            Value(point->x),Value(point->y),Value(point->z),Value(point->w)}));
+    });
+    def("gfx_project4_batch", 2, [gfx_vec4,gfx_number,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[0].is_array()||a[0].as_array()->size()>graphics::max_mesh_vertices)
+            throw std::runtime_error("4D projection batch expects at most 65536 vertices.");
+        std::vector<graphics::Vec4> points;points.reserve(a[0].as_array()->size());
+        for(const auto& point:*a[0].as_array())points.push_back(gfx_vec4(point));
+        const auto projected=graphics::project4_batch(points,gfx_number(a[1]));
+        auto output=std::make_shared<std::vector<Value>>();output->reserve(projected.size());
+        for(const auto& point:projected)output->push_back(point?gfx_value3(*point):Value());
+        return Value(output);
+    });
     def("gfx_line4", 7, [gfx_handle,gfx_vec4,gfx_number,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::line4(gfx_handle(a[0]),gfx_vec4(a[1]),gfx_vec4(a[2]),gfx_number(a[3]),gfx_color(a,4));
         return Value();

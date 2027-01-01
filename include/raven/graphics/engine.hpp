@@ -223,6 +223,10 @@ std::vector<Vec3> transform3(std::span<const Vec3>, Vec3 scale, Vec3 radians, Ve
 std::vector<Vec4> transform4(std::span<const Vec4>, Vec4 scale,
                              const std::array<double,6>& radians, Vec4 translation);
 std::optional<Vec3> project4(Vec4, double distance);
+// Invert the w-perspective projection only when the original w is known.
+std::optional<Vec4> unproject4(Vec3 projected,double w,double distance);
+// Same clipping as project4, preserving order and absent points.
+std::vector<std::optional<Vec3>> project4_batch(std::span<const Vec4>,double distance);
 void line4(Handle, Vec4, Vec4, double distance, Color);
 // Clip the original 4D face before projecting to the 3D depth buffer.
 void triangle4(Handle, Vec4, Vec4, Vec4, double distance, Color);
