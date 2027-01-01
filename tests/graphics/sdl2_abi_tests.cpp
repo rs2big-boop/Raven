@@ -9,6 +9,10 @@
 #include <chrono>
 #include <thread>
 #include <atomic>
+#include <algorithm>
+#include <cstring>
+#include <string_view>
+#include <vector>
 #include "raven/interpreter.hpp"
 #include "raven/lexer.hpp"
 #include "raven/parser.hpp"
@@ -866,4 +870,58 @@ TEST(GraphicsSDL2ABI, SliderNavigationDoesNotRequireNativeTextInput) {
     ASSERT_EQ(r.ui.changes.size(),expected.size());
     for(size_t i=0;i<expected.size();++i)EXPECT_EQ(r.ui.changes[i].value,expected[i]);
     EXPECT_TRUE(r.ui.activations.empty());EXPECT_EQ(r.ui.focus,f);EXPECT_EQ(ui::caret(t,f).byte,3u);
+}
+
+TEST(GraphicsSDL2ABI, MultipleWindowsKeepOrderedInputAndLifecycleIsolated) {
+    struct Windows {
+        std::vector<gfx::Handle> live;
+        ~Windows(){for(auto id:live)gfx::close(id);}
+        gfx::Handle open(const char* title,int w=40,int h=24){auto id=gfx::open_window(title,w,h);live.push_back(id);return id;}
+        void close(gfx::Handle id){gfx::close(id);std::erase(live,id);}
+    } windows;
+    auto a=windows.open("Raven multi A"),b=windows.open("Raven multi B",36,28);
+    const auto find_id=[](std::string_view title){
+        for(Uint32 id=1;id<=1024;++id)if(auto* w=SDL_GetWindowFromID(id))
+            if(title==SDL_GetWindowTitle(w))return id;
+        return Uint32{0};
+    };
+    const auto id1=find_id("Raven multi A"),id2=find_id("Raven multi B");
+    ASSERT_NE(id1,0u);ASSERT_NE(id2,0u);ASSERT_NE(id1,id2);
+    for(auto w:{a,b}){gfx::ordered_ui_input(w,true);gfx::text_input(w,true);gfx::poll(w);}
+    gfx::clear(a,{1,2,3});gfx::clear(b,{4,5,6});gfx::present(a);gfx::present(b);
+    EXPECT_EQ(gfx::get_pixel(a,0,0).r,1);EXPECT_EQ(gfx::get_pixel(b,0,0).r,4);
+    auto key=[](Uint32 id,SDL_Scancode code){
+        SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.windowID=id;e.key.keysym.scancode=code;return SDL_PushEvent(&e);
+    };
+    auto text=[](Uint32 id,const char* value){
+        SDL_Event e{};e.text.type=SDL_TEXTINPUT;e.text.windowID=id;
+        std::strncpy(e.text.text,value,sizeof(e.text.text)-1);return SDL_PushEvent(&e);
+    };
+    auto has=[](const gfx::Input& in,std::string_view s){
+        return std::any_of(in.ui_events.begin(),in.ui_events.end(),[&](const auto& e){return e.action==gfx::UiAction::Insert&&e.text==s;});
+    };
+    ASSERT_EQ(text(id2,"other"),1);ASSERT_EQ(key(id2,SDL_SCANCODE_A),1);
+    ASSERT_EQ(text(id1,"mine"),1);ASSERT_EQ(key(id1,SDL_SCANCODE_B),1);
+    auto aa=gfx::poll(a),bb=gfx::poll(b);
+    EXPECT_TRUE(has(aa,"mine"));EXPECT_FALSE(has(aa,"other"));EXPECT_TRUE(gfx::key_pressed(a,"B"));EXPECT_FALSE(gfx::key_pressed(a,"A"));
+    EXPECT_TRUE(has(bb,"other"));EXPECT_FALSE(has(bb,"mine"));EXPECT_TRUE(gfx::key_pressed(b,"A"));EXPECT_FALSE(gfx::key_pressed(b,"B"));
+    ASSERT_EQ(text(id2,"retained"),1);ASSERT_EQ(text(id1,"discard"),1);
+    gfx::text_input(a,false);EXPECT_TRUE(has(gfx::poll(b),"retained"));EXPECT_FALSE(has(gfx::poll(a),"discard"));
+    for(std::size_t i=0;i<gfx::max_pending_window_events+1;++i)ASSERT_EQ(key(id1,SDL_SCANCODE_C),1);
+    ASSERT_EQ(text(id2,"survives"),1);bb=gfx::poll(b);EXPECT_TRUE(has(bb,"survives"));EXPECT_FALSE(bb.ui_overflow);
+    aa=gfx::poll(a);EXPECT_TRUE(aa.ui_overflow);EXPECT_TRUE(aa.ui_events.empty());EXPECT_FALSE(gfx::key_pressed(a,"C"));
+    ASSERT_EQ(key(id1,SDL_SCANCODE_D),1);aa=gfx::poll(a);EXPECT_FALSE(aa.ui_overflow);EXPECT_TRUE(gfx::key_pressed(a,"D"));
+    SDL_Event close{};close.window.type=SDL_WINDOWEVENT;close.window.windowID=id1;close.window.event=SDL_WINDOWEVENT_CLOSE;
+    ASSERT_EQ(SDL_PushEvent(&close),1);
+    SDL_Event reset{};reset.type=SDL_RENDER_TARGETS_RESET;ASSERT_EQ(SDL_PushEvent(&reset),1);
+    bb=gfx::poll(b);aa=gfx::poll(a);EXPECT_FALSE(bb.quit);EXPECT_TRUE(aa.quit);EXPECT_TRUE(bb.exposed);EXPECT_TRUE(aa.exposed);
+    gfx::present(a);gfx::present(b);EXPECT_EQ(gfx::present_stats(a).full_uploads,2u);EXPECT_EQ(gfx::present_stats(b).full_uploads,2u);
+    ASSERT_EQ(text(id2,"after"),1);gfx::poll(a);windows.close(a);
+    EXPECT_TRUE(has(gfx::poll(b),"after"));
+    auto c=windows.open("Raven multi C",20,20);gfx::ordered_ui_input(c,true);gfx::poll(c);
+    SDL_Event quit{};quit.type=SDL_QUIT;ASSERT_EQ(SDL_PushEvent(&quit),1);EXPECT_TRUE(gfx::poll(c).quit);EXPECT_TRUE(gfx::poll(b).quit);
+    windows.close(c);windows.close(b);
+    EXPECT_EQ(gfx::canvas_resources().count,0u);
+    for(std::size_t i=0;i<gfx::max_graphics_windows;++i)windows.open("cap",10,10);
+    EXPECT_THROW(gfx::open_window("too many",10,10),std::runtime_error);
 }

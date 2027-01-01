@@ -44,6 +44,12 @@ jobs:
         output=$(./build/raven run examples/graphics/window_smoke.rvn)
         test "$output" = "[255, 120, 0]"
         ./build/graphics_tests --gtest_filter=GraphicsTest.OptionalSDL2DummyWindow
+        output=$(RAVEN_UI_SMOKE=1 ./build/raven run examples/graphics/ui_multiwindow.rvn)
+        test "$output" = $'750 750\n[360, 180] [400, 180]\n0'
+        ./build/ravenc examples/graphics/ui_multiwindow.rvn -o /tmp/multiwindow.rvc
+        output=$(RAVEN_UI_SMOKE=1 ./build/rvm /tmp/multiwindow.rvc)
+        test "$output" = $'750 750\n[360, 180] [400, 180]\n0'
+
 
     - name: Test Native AOT Compiler (ravenc --native / raven build)
       run: |

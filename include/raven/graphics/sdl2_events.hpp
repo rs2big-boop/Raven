@@ -30,6 +30,8 @@ struct alignas(8) Sdl2Event {
     std::uint16_t key_mod() const {return read<std::uint16_t>(24);}
     // SDL_TextEditingExtEvent has an owned char* aligned after windowID.
     void* extended_text() const {return read<void*>((12+alignof(void*)-1)&~(alignof(void*)-1));}
+    // SDL_DropEvent's file pointer is transferred to the GETEVENT caller.
+    void* drop_text() const {return read<void*>((8+alignof(void*)-1)&~(alignof(void*)-1));}
     std::string_view text() const {
         const auto* p=reinterpret_cast<const char*>(bytes.data()+12);
         const auto* end=static_cast<const char*>(std::memchr(p,0,32));
@@ -53,8 +55,9 @@ struct alignas(8) Sdl2Event {
 static_assert(sizeof(Sdl2Event)==56);
 inline constexpr std::uint32_t sdl_keydown=0x300, sdl_keyup=0x301, sdl_textinput=0x303, sdl_textediting_ext=0x305;
 inline constexpr std::uint32_t sdl_windowevent=0x200, sdl_motion=0x400, sdl_buttondown=0x401, sdl_buttonup=0x402, sdl_wheel=0x403;
-inline constexpr std::uint8_t sdl_shown=1,sdl_exposed=3,sdl_resized=5,sdl_size_changed=6,sdl_maximized=8,sdl_restored=9,sdl_focus_lost=13,sdl_close=14;
+inline constexpr std::uint8_t sdl_shown=1,sdl_exposed=3,sdl_resized=5,sdl_size_changed=6,sdl_maximized=8,sdl_restored=9,sdl_leave=11,sdl_focus_lost=13,sdl_close=14;
 inline constexpr std::uint32_t sdl_primary_mask=1,sdl_wheel_flipped=1;
+inline constexpr std::uint32_t sdl_dropfile=0x1000,sdl_droptext=0x1001;
 struct Sdl2Version {
     std::uint8_t major=0,minor=0,patch=0;
     bool precise_wheel() const {return major==2&&(minor>0||patch>=18);}

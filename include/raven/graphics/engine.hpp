@@ -39,6 +39,10 @@ struct UiInputEvent {
         action(a),x(px),y(py),delta(scroll_delta),text(std::move(t)){}
 };
 inline constexpr std::size_t max_ui_events=256;
+// Native windows share the existing 64-canvas / pixel budget. Window event
+// routing retains a bounded per-window queue; overflow is explicit.
+inline constexpr std::size_t max_graphics_windows=8;
+inline constexpr std::size_t max_pending_window_events=4096;
 struct Input {
     bool quit = false;
     bool exposed = false; // native UI window needs presentation

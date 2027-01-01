@@ -508,7 +508,11 @@ timeout on its video/main thread. The wait leaves the first event in
 the queue and releases both Raven registries while sleeping, allowing
 worker threads to use headless canvases and layout trees. The ordered
 poll consumes the queue once, including irrelevant events, so the same
-stale event does not repeatedly wake the form.
+stale event does not repeatedly wake the form. With multiple windows,
+the poll routes events for other windows into their bounded private
+queues. Waiting on one window may wake because another window received
+input; poll all live windows each iteration. An already queued event
+for any live window skips waiting.
 
 The summary map from both native routes includes `exposed`. When a
 window is exposed, shown, maximized or restored, present the last

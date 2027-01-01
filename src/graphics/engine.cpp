@@ -69,6 +69,8 @@ public:
     SDL_Window* (*create_window)(const char*, int, int, int, int, Uint32) = nullptr;
     void (*destroy_window)(SDL_Window*) = nullptr;
     Uint32 (*window_id)(SDL_Window*) = nullptr;
+    SDL_Window* (*keyboard_focus)() = nullptr;
+    SDL_Window* (*mouse_focus)() = nullptr;
     void (*get_window_size)(SDL_Window*,int*,int*) = nullptr;
     void (*set_window_size)(SDL_Window*,int,int) = nullptr;
     void (*set_window_maximum_size)(SDL_Window*,int,int) = nullptr;
@@ -131,6 +133,8 @@ public:
         else {
             // Optional symbols: old/headless SDL deployments keep working.
             bind(wait_event_timeout,"SDL_WaitEventTimeout");
+            bind(keyboard_focus,"SDL_GetKeyboardFocus");
+            bind(mouse_focus,"SDL_GetMouseFocus");
             bind(get_window_size,"SDL_GetWindowSize");
             bind(set_window_size,"SDL_SetWindowSize");
             bind(set_window_maximum_size,"SDL_SetWindowMaximumSize");
@@ -274,6 +278,10 @@ struct Canvas {
     std::uint64_t revision=0;
     PresentStats upload_stats{};
     detail::InputTracker input;
+    Uint32 native_id=0;
+    std::vector<detail::Sdl2Event> pending_events;
+    bool pending_overflow=false,pending_exposed=false;
+    int last_mouse_x=0,last_mouse_y=0;
     void mark_external(){
         ++revision;full_upload=true;upload_damage.reset();
     }
@@ -357,7 +365,10 @@ public:
     Handle next = 1; // shared ID space prevents canvas/mesh handle aliasing
     std::size_t total_pixels = 0;
     bool video = false;
-    bool window_exists = false;
+    std::size_t window_count=0;
+    // Once a second window is opened, retain routing until SDL video shuts
+    // down so events already queued for the surviving window are not lost.
+    bool multiwindow=false,text_active=false;
 
     ~Engine() {
         for (auto& [_, c] : canvases) destroy(c);
@@ -428,16 +439,86 @@ public:
         c.width=w;c.height=h;total_pixels=total;
         c.mark_external();if(c.window)c.recreate_texture=true;return true;
     }
+    void sync_text_input(){
+        if(!multiwindow||!video)return;
+        const auto focus=sdl.keyboard_focus();
+        bool enabled=false;
+        for(const auto& [_,c]:canvases)if(c.window&&c.window==focus){enabled=c.text_enabled;break;}
+        if(enabled==text_active)return;
+        if(enabled)sdl.start_text_input();else sdl.stop_text_input();
+        text_active=enabled;
+    }
+    void reset_for(Canvas& c,bool replace_texture){
+        if(replace_texture)c.recreate_texture=true;
+        c.full_upload=true;c.upload_damage.reset();c.pending_exposed=true;
+    }
+    static bool window_event_type(Uint32 type){
+        return type==detail::sdl_windowevent||type==detail::sdl_keydown||type==detail::sdl_keyup||
+            type==detail::sdl_textinput||type==detail::sdl_motion||type==detail::sdl_buttondown||
+            type==detail::sdl_buttonup||type==detail::sdl_wheel;
+    }
+    // SDL video/queue is process-global. Drain once in physical order and
+    // keep only pointer-free supported events. A poll for one window must
+    // never destroy another window's input or presentation state.
+    void collect_multi(Canvas& requested){
+        sdl.pump_events();
+        std::array<detail::Sdl2Event,64> batch{};
+        for(int n=0;n<1024;++n){
+            const int received=sdl.peep_events(batch.data(),static_cast<int>(batch.size()),
+                detail::sdl_getevent,0,0xffff);
+            if(received<0)throw sdl.failure("SDL2 event retrieval failed");
+            if(received>static_cast<int>(batch.size()))throw std::runtime_error("Invalid SDL2 event count.");
+            for(int i=0;i<received;++i){
+                const auto& event=batch[static_cast<std::size_t>(i)];
+                const auto type=event.type();
+                if(type==detail::sdl_textediting_ext){sdl.free_memory(event.extended_text());continue;}
+                if(type==detail::sdl_dropfile||type==detail::sdl_droptext){sdl.free_memory(event.drop_text());continue;}
+                if(type==SDL_QUIT_EVENT){
+                    for(auto& [_,c]:canvases)if(c.window)c.quit=true;
+                    continue;
+                }
+                if(type==SDL_RENDER_DEVICE_RESET_EVENT||type==SDL_RENDER_TARGETS_RESET_EVENT){
+                    for(auto& [_,c]:canvases)if(c.window)reset_for(c,type==SDL_RENDER_DEVICE_RESET_EVENT);
+                    continue;
+                }
+                if(!window_event_type(type))continue;
+                Canvas* target=nullptr;
+                const auto id=event.window_id();
+                if(!id)target=&requested; // synthetic SDL events without a window ID
+                else for(auto& [_,c]:canvases)if(c.window&&c.native_id==id){target=&c;break;}
+                if(!target)continue; // destroyed/unowned native window
+                if(type==detail::sdl_windowevent){
+                    const auto kind=event.window_event();
+                    if(kind==detail::sdl_close)target->quit=true;
+                    if(kind==detail::sdl_shown||kind==detail::sdl_exposed||kind==detail::sdl_maximized||kind==detail::sdl_restored)
+                        target->pending_exposed=true;
+                }
+                if(target->pending_overflow)continue;
+                if(target->pending_events.size()>=max_pending_window_events){
+                    target->pending_events.clear();target->pending_overflow=true;continue;
+                }
+                target->pending_events.push_back(event);
+            }
+            if(received<static_cast<int>(batch.size())){sync_text_input();return;}
+        }
+        // A perpetually flooded global queue cannot yield a trustworthy
+        // ordered prefix. Cancel gestures and let callers resync snapshots.
+        for(auto& [_,c]:canvases)if(c.window){c.pending_events.clear();c.pending_overflow=true;}
+        sync_text_input();
+    }
     void destroy(Canvas& c) {
         if (c.texture) sdl.destroy_texture(c.texture);
         if (c.renderer) sdl.destroy_renderer(c.renderer);
         if (c.window) {
-            if(c.text_enabled)sdl.stop_text_input();
+            if(!multiwindow&&c.text_enabled){sdl.stop_text_input();text_active=false;}
             sdl.destroy_window(c.window);
-            window_exists = false;
+            --window_count;
         }
-        c.texture = nullptr; c.renderer = nullptr; c.window = nullptr;
-        if (video && !window_exists) { sdl.quit(SDL_INIT_VIDEO); video = false; }
+        c.texture = nullptr; c.renderer = nullptr; c.window = nullptr;c.native_id=0;
+        if (video && window_count==0) {
+            if(text_active)sdl.stop_text_input();
+            sdl.quit(SDL_INIT_VIDEO);video=false;multiwindow=false;text_active=false;
+        }else if(multiwindow)sync_text_input();
     }
 };
 Engine& engine() { static Engine e; return e; }
@@ -663,21 +744,27 @@ CanvasResources canvas_resources(){
 Handle open_window(const std::string& title,int w,int h,bool resizable) {
     auto& e=engine(); std::lock_guard lock(e.mutex);
     if (std::this_thread::get_id()!=main_thread) throw std::runtime_error("Create a window on Raven's main thread.");
-    if (e.window_exists) throw std::runtime_error("Only one window is supported by this graphics version.");
+    if (e.window_count>=max_graphics_windows) throw std::runtime_error("Graphics window capacity exceeded.");
     if (!e.sdl.load()) throw std::runtime_error("SDL2 is unavailable. Install SDL2 or set RAVEN_SDL2_LIBRARY.");
+    if(e.window_count&&(!e.sdl.keyboard_focus||!e.sdl.mouse_focus))
+        throw std::runtime_error("SDL2 multi-window focus queries are unavailable.");
     if(resizable&&(!e.sdl.get_window_size||!e.sdl.set_window_size||!e.sdl.set_window_maximum_size))
         throw std::runtime_error("SDL2 resizable windows are unavailable.");
     auto id=e.create(w,h);
     auto& c=e.get(id);
     try {
-        e.sdl.set_main_ready();
-        if (e.sdl.init(SDL_INIT_VIDEO)!=0) throw e.sdl.failure("SDL2 video initialization failed");
-        e.video=true;
+        if(!e.video){
+            e.sdl.set_main_ready();
+            if (e.sdl.init(SDL_INIT_VIDEO)!=0) throw e.sdl.failure("SDL2 video initialization failed");
+            e.video=true;
+        }
         c.window=e.sdl.create_window(title.c_str(),SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,w,h,SDL_WINDOW_SHOWN|(resizable?SDL_WINDOW_RESIZABLE:0));
         if (!c.window) throw e.sdl.failure("SDL2 window creation failed");
-        e.window_exists=true;c.resizable=resizable;
+        ++e.window_count;c.native_id=e.sdl.window_id(c.window);c.resizable=resizable;
+        if(!c.native_id)throw e.sdl.failure("SDL2 window ID query failed");
+        if(e.window_count>1)e.multiwindow=true;
         if(resizable)e.sdl.set_window_maximum_size(c.window,4096,4096);
-        e.sdl.stop_text_input();
+        if(e.multiwindow)e.sync_text_input();else{e.sdl.stop_text_input();e.text_active=false;}
         c.renderer=e.sdl.create_renderer(c.window,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);
         if (!c.renderer) c.renderer=e.sdl.create_renderer(c.window,-1,SDL_RENDERER_SOFTWARE);
         if (!c.renderer) throw e.sdl.failure("SDL2 renderer creation failed");
@@ -778,9 +865,17 @@ void text_input(Handle id,bool enabled){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(!c.window)throw std::runtime_error("Text input requires a window.");
     if(c.text_enabled==enabled)return;
-    if(enabled)e.sdl.start_text_input();else e.sdl.stop_text_input();
-    c.text_enabled=enabled;
-    e.sdl.flush_events(detail::sdl_textinput,detail::sdl_textinput);
+    if(e.multiwindow){
+        e.collect_multi(c);
+        // Only discard committed text queued for this window at the mode
+        // boundary. Other windows can still consume their queued text.
+        std::erase_if(c.pending_events,[](const auto& event){return event.type()==detail::sdl_textinput;});
+        c.text_enabled=enabled;e.sync_text_input();
+    }else{
+        if(enabled)e.sdl.start_text_input();else e.sdl.stop_text_input();
+        c.text_enabled=enabled;e.text_active=enabled;
+        e.sdl.flush_events(detail::sdl_textinput,detail::sdl_textinput);
+    }
 }
 void ordered_ui_input(Handle id,bool enabled){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
@@ -836,7 +931,9 @@ void wait_ui_event(Handle id,int width,int height,int timeout_ms){
         std::lock_guard lock(e.mutex);auto& c=e.get(id);
         if(!c.window||!c.ordered_ui||c.width!=width||c.height!=height)
             throw std::runtime_error("Native UI wait requires a matching window with ordered input enabled.");
-        if(c.quit||!timeout_ms)return;
+        if(c.quit||!timeout_ms||!c.pending_events.empty()||c.pending_overflow||c.pending_exposed)return;
+        if(e.multiwindow)for(const auto& [_,other]:e.canvases)
+            if(other.window&&(!other.pending_events.empty()||other.pending_overflow||other.pending_exposed))return;
         wait=e.sdl.wait_event_timeout;
     }
     // Windows are restricted to the main/video thread, so no other thread
@@ -853,23 +950,40 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
         throw std::runtime_error("Native UI poll requires a matching window with ordered input enabled.");
     result.width=c.width;result.height=c.height;
     if(!c.window)return result;
-    e.sdl.pump_events();
-    c.quit=c.quit||e.sdl.has_event(SDL_QUIT_EVENT)!=0;
-    result.quit=c.quit; result.mouse_buttons=e.sdl.mouse(&result.mouse_x,&result.mouse_y);
-    if(e.sdl.has_event(SDL_RENDER_DEVICE_RESET_EVENT)){
-        c.recreate_texture=true;c.full_upload=true;c.upload_damage.reset();result.exposed=true;
-    }else if(e.sdl.has_event(SDL_RENDER_TARGETS_RESET_EVENT)){
-        c.full_upload=true;c.upload_damage.reset();result.exposed=true;
+    const bool multi=e.multiwindow;
+    if(multi)e.collect_multi(c);else{
+        e.sdl.pump_events();
+        c.quit=c.quit||e.sdl.has_event(SDL_QUIT_EVENT)!=0;
+        if(e.sdl.has_event(SDL_RENDER_DEVICE_RESET_EVENT)){
+            c.recreate_texture=true;c.full_upload=true;c.upload_damage.reset();result.exposed=true;
+        }else if(e.sdl.has_event(SDL_RENDER_TARGETS_RESET_EVENT)){
+            c.full_upload=true;c.upload_damage.reset();result.exposed=true;
+        }
     }
+    result.quit=c.quit;
+    const bool mouse_focused=!multi||e.sdl.mouse_focus()==c.window;
+    const bool keyboard_focused=!multi||e.sdl.keyboard_focus()==c.window;
+    if(mouse_focused)result.mouse_buttons=e.sdl.mouse(&result.mouse_x,&result.mouse_y);
+    else{result.mouse_x=c.last_mouse_x;result.mouse_y=c.last_mouse_y;}
+    if(multi){
+        result.exposed=result.exposed||c.pending_exposed;c.pending_exposed=false;
+    }
+    const bool routed_overflow=multi&&c.pending_overflow;
+    if(multi)c.pending_overflow=false;
     result.left_press_x=result.left_release_x=result.mouse_x;
     result.left_press_y=result.left_release_y=result.mouse_y;
-    int count=0;const auto* keys=e.sdl.keyboard(&count);
+    int count=0;const auto* keys=keyboard_focused?e.sdl.keyboard(&count):nullptr;
     c.input.advance(keys,count,result.mouse_buttons);
     // Read input transitions before flushing irrelevant events. Limit each
     // poll even if another thread continuously posts synthetic SDL events.
-    const auto window=e.sdl.window_id(c.window);
+    const auto window=c.native_id;
     std::array<detail::Sdl2Event,64> batch{};
     auto drain=[&](Uint32 first,Uint32 last,auto observe) {
+        if(multi){
+            if(!routed_overflow)for(const auto& event:c.pending_events)
+                if(event.type()>=first&&event.type()<=last)observe(event);
+            return;
+        }
         for(int n=0;n<1024;++n){
             const int received=e.sdl.peep_events(batch.data(),static_cast<int>(batch.size()),
                                                  detail::sdl_getevent,first,last);
@@ -1020,7 +1134,7 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
     if(c.ordered_ui){
         // One GETEVENT range preserves the physical order of focus changes,
         // committed text and editing keys, including same-timestamp events.
-        drain((ui_only||c.drag_events||c.resizable)?detail::sdl_windowevent:detail::sdl_keydown,c.wheel_events?detail::sdl_wheel:detail::sdl_buttonup,[&](const auto& event){
+        drain((multi||ui_only||c.drag_events||c.resizable)?detail::sdl_windowevent:detail::sdl_keydown,c.wheel_events?detail::sdl_wheel:detail::sdl_buttonup,[&](const auto& event){
             if(event.type()==detail::sdl_buttondown||event.type()==detail::sdl_buttonup)buttons(event);
             else if(event.type()==detail::sdl_motion){
                 event_mouse_x=event.motion_x();event_mouse_y=event.motion_y();
@@ -1045,7 +1159,8 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
                 const auto kind=event.window_event();
                 resize_event(event);
                 if(kind==detail::sdl_focus_lost)cancel_drag();
-                if(ui_only){
+                if(multi&&kind==detail::sdl_leave)event_mouse_x=event_mouse_y=-1;
+                if(ui_only||multi){
                     if(kind==detail::sdl_close){c.quit=true;result.quit=true;cancel_drag();}
                     if(kind==detail::sdl_shown||kind==detail::sdl_exposed||kind==detail::sdl_maximized||kind==detail::sdl_restored)
                         result.exposed=true;
@@ -1054,9 +1169,19 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
         });
         if(result.ui_overflow)c.drag_pressed=false;
     }else{
-        if(c.resizable)drain(detail::sdl_windowevent,detail::sdl_windowevent,resize_event);
-        drain(detail::sdl_keydown,detail::sdl_textinput,keyboard_text);
-        drain(detail::sdl_buttondown,detail::sdl_buttonup,buttons);
+        if(multi)drain(detail::sdl_windowevent,detail::sdl_wheel,[&](const auto& event){
+            if(event.type()==detail::sdl_windowevent){
+                resize_event(event);
+                if(event.window_event()==detail::sdl_leave)event_mouse_x=event_mouse_y=-1;
+            }else if(event.type()==detail::sdl_motion){
+                event_mouse_x=event.motion_x();event_mouse_y=event.motion_y();
+            }else if(event.type()==detail::sdl_buttondown||event.type()==detail::sdl_buttonup)buttons(event);
+            else keyboard_text(event);
+        });else{
+            if(c.resizable)drain(detail::sdl_windowevent,detail::sdl_windowevent,resize_event);
+            drain(detail::sdl_keydown,detail::sdl_textinput,keyboard_text);
+            drain(detail::sdl_buttondown,detail::sdl_buttonup,buttons);
+        }
     }
     if(c.resizable){
         int w=0,h=0;e.sdl.get_window_size(c.window,&w,&h);
@@ -1089,7 +1214,23 @@ static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
         }
         result.width=c.width;result.height=c.height;
     }
-    e.sdl.flush_events(0,0xffff);
+    if(multi){
+        c.pending_events.clear();
+        if(!mouse_focused){result.mouse_x=event_mouse_x;result.mouse_y=event_mouse_y;}
+        c.last_mouse_x=result.mouse_x;c.last_mouse_y=result.mouse_y;
+        if(routed_overflow){
+            // Do not deliver an ambiguous partial queue. Snapshot queries
+            // remain current; cancel ordered gestures and report overflow.
+            result.ui_events.clear();result.text_events.clear();
+            if(!mouse_focused){result.mouse_x=result.mouse_y=-1;c.last_mouse_x=c.last_mouse_y=-1;}
+            result.ui_overflow=c.ordered_ui;result.text_overflow=!ui_only&&c.text_enabled;
+            c.drag_pressed=false;c.input.pressed_buttons=c.input.released_buttons=0;
+            c.input.pressed_keys.reset();c.input.released_keys.reset();
+        }
+    }else{
+        c.last_mouse_x=result.mouse_x;c.last_mouse_y=result.mouse_y;
+        e.sdl.flush_events(0,0xffff);
+    }
     result.mouse_pressed=c.input.mouse_pressed();result.mouse_released=c.input.mouse_released();
     return result;
 }

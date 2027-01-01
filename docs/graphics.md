@@ -46,8 +46,24 @@ raven build examples/graphics/paddle.rvn -o paddle
 
 The standalone executable uses Raven's built-in interpreter/Corvus runtime.
 The optional host C++ AOT backend does not yet expose graphics builtins.
-Window calls must run on the main OS thread. The initial implementation
-supports one fixed-size window per process and multiple headless canvases.
+Window calls must run on the main OS thread. Up to eight fixed-size or
+resizable native windows can coexist with headless canvases, subject to the
+existing total canvas and pixel limits. Poll each live window independently.
+The global SDL2 event queue is routed in order by native window ID: input
+and close requests stay with their respective window, global quit and
+renderer reset reach every window, and keyboard/mouse held snapshots are
+limited to the focused window. Native text input follows the focused
+window's enabled setting. Closing one window preserves other windows'
+pending events and video resources. A 4,096-event per-window queue bounds
+memory; on overflow, the ambiguous queue is discarded, ordered input
+reports overflow and active gestures are cancelled. The existing
+single-window fast path is preserved until a second window is opened.
+
+Run `raven run examples/graphics/ui_multiwindow.rvn` for linked settings
+and preview windows. `gfx_ui_wait` can wake for activity in another
+window; follow it with polling the other live windows. Background windows
+receive no global held key/button snapshot. These SDL dummy tests do not
+establish physical multi-display or IME behavior.
 
 Developers with SDL2 development headers can configure
 `-DRAVEN_TEST_SDL2_ABI=ON` and run `ctest --test-dir build -R SDL2HeaderABI`.
