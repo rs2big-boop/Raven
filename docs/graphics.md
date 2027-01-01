@@ -471,8 +471,13 @@ triangle arrays accepted by `gfx_mesh4`. Draw multiple instances with
 Angles follow the same XY/XZ/XW/YZ/YW/ZW order as `gfx_transform4`.
 Each shared vertex is transformed once, then triangles are clipped against
 the 4D near-W plane before projection through the active 3D camera
-(perspective or orthographic). The render target is changed only after
-all transformed vertices and projection distance are validated.
+(perspective or orthographic). On dense meshes entirely inside the 4D
+near-W plane, the same scratch buffer caches the projected camera-space
+vertices, avoiding repeated projections of shared vertices without
+additional storage. Meshes that cross the plane retain exact 4D clipping,
+and sparse meshes avoid the additional projection pass. The render target
+is changed only after all transformed vertices and projection distance are
+validated.
 `gfx_mesh4_stats(mesh)` returns vertices, faces and storage_bytes;
 `gfx_mesh4_close(mesh)` releases it. The last asset of each dimension
 releases that dimension's scratch buffer. `gfx_mesh_resources()` (also

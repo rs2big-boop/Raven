@@ -2640,3 +2640,41 @@ TEST(GraphicsTest, RetainedMesh4BuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"[255, 0, 0]\n3 1 1 1\n0\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, RetainedMesh4DenseViewCacheMatchesClippingAndReusesScratch) {
+    std::vector<gfx::Vec4> points;
+    std::vector<gfx::MeshFace> faces;
+    constexpr std::size_t side=8;
+    for(std::size_t y=0;y<side;++y)for(std::size_t x=0;x<side;++x)
+        points.push_back({double(x)*.3-1,double(y)*.3-1,0.1*double((x+y)%3),.2*double((x+2*y)%5)});
+    for(std::size_t y=0;y+1<side;++y)for(std::size_t x=0;x+1<side;++x){
+        const auto i=y*side+x;
+        const gfx::Color col{static_cast<unsigned char>(x*30),static_cast<unsigned char>(y*30),150};
+        faces.push_back({{i,i+1,i+side+1},col});
+        faces.push_back({{i,i+side+1,i+side},col});
+    }
+    ASSERT_GE(faces.size(),points.size());
+    auto mesh=gfx::create_mesh4(points,faces);
+    auto a=gfx::canvas(96,80),b=gfx::canvas(96,80);
+    const gfx::Vec4 scale{1,.8,1,1};
+    const std::array<double,6> angles{.2,.1,.25,.3,-.2,.15};
+    std::size_t scratch=0;
+    for(double span:{0.,5.}){
+        const gfx::Camera camera{{3,2,-6},{0,0,0},{0,1,0},60,.1,100,span};
+        gfx::set_camera(a,camera);gfx::set_camera(b,camera);
+        // Alternate the all-inside view cache and 4D clipping fallback.
+        for(double w:{0.,3.5,0.,4.5,0.}){
+            const gfx::Vec4 shift{.1,-.2,.3,w};
+            gfx::clear(a,{0,0,0});gfx::clear(b,{0,0,0});
+            auto transformed=gfx::transform4(points,scale,angles,shift);
+            gfx::mesh4(a,transformed,faces,4.);
+            gfx::draw_mesh4(b,mesh,scale,angles,shift,4.);
+            if(scratch==0)scratch=gfx::mesh_resources().scratch_bytes;
+            EXPECT_EQ(gfx::mesh_resources().scratch_bytes,scratch);
+            for(int y=0;y<80;++y)for(int x=0;x<96;++x)
+                ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+        }
+    }
+    gfx::close_mesh4(mesh);gfx::close(a);gfx::close(b);
+    EXPECT_EQ(gfx::mesh_resources().scratch_bytes,0u);
+}

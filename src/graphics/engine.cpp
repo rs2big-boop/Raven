@@ -1558,11 +1558,32 @@ void draw_mesh4(Handle destination,Handle id,Vec4 scales,const std::array<double
     auto& e=engine();std::lock_guard lock(e.mutex);
     auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
     auto& scratch=e.mesh4_scratch;scratch.resize(mesh.vertices.size());
-    for(std::size_t i=0;i<mesh.vertices.size();++i)
+    // Sparse meshes may have very many unused vertices. Only do the cached
+    // projection pass if there are enough faces to amortize it.
+    bool cache_view=mesh.faces.size()>=mesh.vertices.size();
+    for(std::size_t i=0;i<mesh.vertices.size();++i){
         scratch[i]=model4_point(mesh.vertices[i],scales,rotations,translation);
+        if(cache_view && scratch[i].w>max_w)cache_view=false;
+    }
     canvas.mark_external();
-    for(const auto& f:mesh.faces)
-        draw_triangle4(canvas,scratch[f.indices[0]],scratch[f.indices[1]],scratch[f.indices[2]],distance,max_w,f.color);
+    if(cache_view){
+        // Every vertex lies inside the 4D near plane. Overwrite the same
+        // scratch xyz with the exact 4D projection and 3D view transform.
+        // The near-W clipping path below needs original world coordinates,
+        // so never enter this path if any vertex crosses that plane.
+        for(auto& point:scratch){
+            const auto view=view_space(canvas.view,project4_unchecked(point,distance));
+            point.x=view.x;point.y=view.y;point.z=view.z;
+        }
+        const auto vertex=[&scratch](std::size_t index){
+            const auto& p=scratch[index];return Vertex{{p.x,p.y,p.z}};
+        };
+        for(const auto& f:mesh.faces)
+            draw_triangle_view(canvas,vertex(f.indices[0]),vertex(f.indices[1]),vertex(f.indices[2]),f.color);
+    }else{
+        for(const auto& f:mesh.faces)
+            draw_triangle4(canvas,scratch[f.indices[0]],scratch[f.indices[1]],scratch[f.indices[2]],distance,max_w,f.color);
+    }
 }
 std::optional<Vec3> project4(Vec4 p,double distance) {
     validate(p);
