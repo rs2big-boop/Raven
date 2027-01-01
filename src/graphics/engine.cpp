@@ -184,7 +184,7 @@ Vec3 unit(Vec3 p) {
 }
 struct View {
     Vec3 eye{0,0,-5},right{1,0,0},up{0,1,0},forward{0,0,1};
-    double tan_y=std::tan(std::numbers::pi/6),near_plane=0.05,far_plane=1000;
+    double tan_y=std::tan(std::numbers::pi/6),near_plane=0.05,far_plane=1000,ortho_half_height=0;
 };
 View make_view(const Camera& camera) {
     validate(camera.eye); validate(camera.target); validate(camera.up);
@@ -192,23 +192,27 @@ View make_view(const Camera& camera) {
         !std::isfinite(camera.near_plane)||camera.near_plane<1e-6 ||
         !std::isfinite(camera.far_plane)||camera.far_plane<=camera.near_plane||camera.far_plane>1e12)
         throw std::runtime_error("Camera requires FOV 1..170 and 1e-6 <= near < far <= 1e12.");
+    if(!std::isfinite(camera.orthographic_height)||
+       (camera.orthographic_height!=0&&(camera.orthographic_height<1e-6||camera.orthographic_height>1e12)))
+        throw std::runtime_error("Orthographic height requires 1e-6..1e12 (or zero for perspective).");
     const Vec3 forward=unit(minus(camera.target,camera.eye));
     const Vec3 right=unit(cross(unit(camera.up),forward));
     return {camera.eye,right,cross(forward,right),forward,
-            std::tan(camera.fov_y*std::numbers::pi/360),camera.near_plane,camera.far_plane};
+            std::tan(camera.fov_y*std::numbers::pi/360),camera.near_plane,camera.far_plane,camera.orthographic_height*.5};
 }
 Vec3 view_space(const View& v,Vec3 p) {
     p=minus(p,v.eye);
     return {dot(p,v.right),dot(p,v.up),dot(p,v.forward)};
 }
 double plane_distance(const View& v,double aspect,Vec3 p,int plane) {
+    if(plane==0)return p.z-v.near_plane;
+    if(plane==1)return v.far_plane-p.z;
+    const double half_y=v.ortho_half_height>0?v.ortho_half_height:p.z*v.tan_y;
     switch (plane) {
-        case 0: return p.z-v.near_plane;
-        case 1: return v.far_plane-p.z;
-        case 2: return p.z*v.tan_y*aspect+p.x;
-        case 3: return p.z*v.tan_y*aspect-p.x;
-        case 4: return p.z*v.tan_y+p.y;
-        default:return p.z*v.tan_y-p.y;
+        case 2: return half_y*aspect+p.x;
+        case 3: return half_y*aspect-p.x;
+        case 4: return half_y+p.y;
+        default:return half_y-p.y;
     }
 }
 Vec3 intersect(Vec3 a,Vec3 b,double da,double db) {
@@ -351,6 +355,10 @@ Engine& engine() { static Engine e; return e; }
 
 double aspect(const Canvas& c) { return static_cast<double>(c.width)/c.height; }
 Vec3 screen_space(const Canvas& c,Vec3 p) {
+    if(c.view.ortho_half_height>0){
+        const double pixels_per_unit=0.5*c.height/c.view.ortho_half_height;
+        return {0.5*c.width+pixels_per_unit*p.x,0.5*c.height-pixels_per_unit*p.y,p.z};
+    }
     const double focal=0.5*c.height/c.view.tan_y;
     return {0.5*c.width+focal*p.x/p.z,0.5*c.height-focal*p.y/p.z,p.z};
 }
@@ -371,12 +379,17 @@ void draw_line3(Canvas& c,Vec3 a,Vec3 b,Color color) {
     c.ensure_depth();
     const double dx=b.x-a.x,dy=b.y-a.y;
     const int steps=std::max(1,static_cast<int>(std::ceil(std::max(std::abs(dx),std::abs(dy)))));
-    for(int i=0;i<=steps;++i){
-        const double t=static_cast<double>(i)/steps;
-        const int x=std::clamp(static_cast<int>(std::floor(a.x+t*dx)),0,c.width-1);
-        const int y=std::clamp(static_cast<int>(std::floor(a.y+t*dy)),0,c.height-1);
-        c.depth_pixel(x,y,(1-t)/a.z+t/b.z,color);
-    }
+    const auto raster=[&]<bool Orthographic>(){
+        for(int i=0;i<=steps;++i){
+            const double t=static_cast<double>(i)/steps;
+            const int x=std::clamp(static_cast<int>(std::floor(a.x+t*dx)),0,c.width-1);
+            const int y=std::clamp(static_cast<int>(std::floor(a.y+t*dy)),0,c.height-1);
+            if constexpr(Orthographic)c.depth_pixel(x,y,1/std::lerp(a.z,b.z,t),color);
+            else c.depth_pixel(x,y,(1-t)/a.z+t/b.z,color);
+        }
+    };
+    if(c.view.ortho_half_height>0)raster.template operator()<true>();
+    else raster.template operator()<false>();
 }
 double edge(Vec3 a,Vec3 b,double x,double y) {
     return (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x);
@@ -385,7 +398,8 @@ Color multiply(Color a,Color b) {
     return {static_cast<uint8_t>((a.r*b.r+127)/255),static_cast<uint8_t>((a.g*b.g+127)/255),
             static_cast<uint8_t>((a.b*b.b+127)/255),255};
 }
-void raster_triangle(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,const Canvas* tex=nullptr) {
+template<bool Orthographic>
+void raster_triangle_impl(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,const Canvas* tex) {
     Vec3 a=va.p,b=vb.p,d=vd.p;
     if(!bounded_screen(c,a)||!bounded_screen(c,b)||!bounded_screen(c,d))return;
     const double area=edge(a,b,d.x,d.y);
@@ -395,21 +409,30 @@ void raster_triangle(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,const C
     const int y0=std::max(0,static_cast<int>(std::floor(std::min({a.y,b.y,d.y}))));
     const int y1=std::min(c.height-1,static_cast<int>(std::ceil(std::max({a.y,b.y,d.y}))));
     c.ensure_depth();
-    const double ia=1/a.z,ib=1/b.z,id=1/d.z;
+    const double ia=Orthographic?1.0:1/a.z,ib=Orthographic?1.0:1/b.z,id=Orthographic?1.0:1/d.z;
     for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x){
         const double wa=edge(b,d,x+0.5,y+0.5)/area;
         const double wb=edge(d,a,x+0.5,y+0.5)/area;
         const double wd=edge(a,b,x+0.5,y+0.5)/area;
         if(wa < -1e-10 || wb < -1e-10 || wd < -1e-10)continue;
-        const double qa=wa*ia,qb=wb*ib,qd=wd*id,z=qa+qb+qd;
+        const double qa=wa*ia,qb=wb*ib,qd=wd*id;
+        double z;
+        if constexpr(Orthographic){
+            // Parallel projection interpolates view-space depth linearly.
+            // Convert to reciprocal depth for the existing comparison.
+            const double linear_z=wa*a.z+wb*b.z+wd*d.z;
+            if(!std::isfinite(linear_z)||linear_z<=0)continue;
+            z=1/linear_z;
+        }else z=qa+qb+qd;
         if(!std::isfinite(z)||z<=0)continue;
         if(static_cast<float>(z)<=c.depth[static_cast<std::size_t>(y)*c.width+x])continue;
         Color result=color;
         if(tex){
-            // Interpolate u/z and v/z then recover u,v; clamp addressing,
-            // nearest-neighbor filtering, origin at top-left.
-            const double u=(qa*va.uv.x+qb*vb.uv.x+qd*vd.uv.x)/z;
-            const double v=(qa*va.uv.y+qb*vb.uv.y+qd*vd.uv.y)/z;
+            // Perspective uses u/z and v/z; orthographic coordinates are
+            // affine in screen space. Both use the same clamp sampler.
+            const double uv_divisor=Orthographic?1.0:z;
+            const double u=(qa*va.uv.x+qb*vb.uv.x+qd*vd.uv.x)/uv_divisor;
+            const double v=(qa*va.uv.y+qb*vb.uv.y+qd*vd.uv.y)/uv_divisor;
             if(!std::isfinite(u)||!std::isfinite(v))continue;
             const int tx=std::min(tex->width-1,static_cast<int>(std::clamp(u,0.,1.)*tex->width));
             const int ty=std::min(tex->height-1,static_cast<int>(std::clamp(v,0.,1.)*tex->height));
@@ -417,6 +440,11 @@ void raster_triangle(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,const C
         }
         c.depth_pixel(x,y,z,result);
     }
+}
+void raster_triangle(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const Canvas* tex=nullptr){
+    // Select the projection once per triangle, not per pixel.
+    if(c.view.ortho_half_height>0)raster_triangle_impl<true>(c,a,b,d,color,tex);
+    else raster_triangle_impl<false>(c,a,b,d,color,tex);
 }
 void draw_triangle(Canvas& c, Vertex a, Vertex b, Vertex d, Color color,const Canvas* tex=nullptr) {
     a.p=view_space(c.view,a.p);b.p=view_space(c.view,b.p);d.p=view_space(c.view,d.p);

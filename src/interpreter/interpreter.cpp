@@ -1183,6 +1183,14 @@ void Interpreter::register_builtins() {
                              gfx_number(a[4]),gfx_number(a[5]),gfx_number(a[6])});
         return Value();
     });
+    def("gfx_camera_ortho", 7, [gfx_handle,gfx_vec3,gfx_number](Interpreter&, const std::vector<Value>& a) -> Value {
+        const double height=gfx_number(a[4]);
+        if(height<1e-6||height>1e12||!std::isfinite(height))
+            throw std::runtime_error("Orthographic height requires 1e-6..1e12.");
+        graphics::set_camera(gfx_handle(a[0]),{gfx_vec3(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),
+                             60.0,gfx_number(a[5]),gfx_number(a[6]),height});
+        return Value();
+    });
     def("gfx_project3", 2, [gfx_handle,gfx_vec3,gfx_value3](Interpreter&, const std::vector<Value>& a) -> Value {
         auto point=graphics::project3(gfx_handle(a[0]),gfx_vec3(a[1]));
         return point ? gfx_value3(*point) : Value();

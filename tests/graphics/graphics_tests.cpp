@@ -2257,3 +2257,105 @@ TEST(GraphicsTest, RetainedUIWheelBuiltinPreservesLegacyEventShape) {
     EXPECT_EQ(ast.str(),"[20, 20]\n2\n2\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, OrthographicCameraProjectionAndClipping) {
+    const auto c=gfx::canvas(100,80);
+    const gfx::Camera camera{{0,0,0},{0,0,1},{0,1,0},60,1,10,4};
+    gfx::set_camera(c,camera);
+    auto a=gfx::project3(c,{1,1,2}),b=gfx::project3(c,{1,1,8});
+    ASSERT_TRUE(a);ASSERT_TRUE(b);
+    EXPECT_NEAR(a->x,70,1e-9);EXPECT_NEAR(a->y,20,1e-9);
+    EXPECT_NEAR(b->x,a->x,1e-9);EXPECT_NEAR(b->y,a->y,1e-9);
+    EXPECT_EQ(a->z,2);EXPECT_EQ(b->z,8);
+    EXPECT_FALSE(gfx::project3(c,{0,0,.9}));
+    EXPECT_FALSE(gfx::project3(c,{0,0,11}));
+    constexpr gfx::Color black{0,0,0},green{0,255,0},red{255,0,0};
+    gfx::clear(c,black);
+    gfx::line3(c,{-1e9,0,5},{1e9,0,5},green);
+    EXPECT_EQ(gfx::get_pixel(c,0,40),green);
+    EXPECT_EQ(gfx::get_pixel(c,99,40),green);
+    gfx::clear(c,black);
+    gfx::triangle3(c,{-1,-1,.5},{1,-1,.5},{0,1,.5},red);
+    gfx::triangle3(c,{-1,-1,11},{1,-1,11},{0,1,11},red);
+    EXPECT_EQ(gfx::get_pixel(c,50,40),black);
+    gfx::triangle3(c,{-1,-1,2},{1,-1,2},{0,1,.5},green);
+    EXPECT_EQ(gfx::get_pixel(c,50,40),green);
+    auto invalid=camera;
+    for(double span:{-1.0,1e-7,1e13,std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::quiet_NaN()}){
+        invalid.orthographic_height=span;
+        EXPECT_THROW(gfx::set_camera(c,invalid),std::runtime_error);
+        EXPECT_NEAR(gfx::project3(c,{1,1,2})->x,70,1e-9);
+    }
+    invalid=camera;invalid.orthographic_height=1e-6;
+    gfx::set_camera(c,invalid);
+    gfx::clear(c,black);
+    gfx::line3(c,{-1e9,0,2},{1e9,0,2},green);
+    EXPECT_EQ(gfx::get_pixel(c,50,40),green);
+    gfx::set_camera(c,{{0,0,0},{0,0,1},{0,1,0},60,1,10});
+    EXPECT_GT(gfx::project3(c,{1,0,2})->x,gfx::project3(c,{1,0,8})->x);
+    gfx::close(c);
+}
+
+TEST(GraphicsTest, OrthographicDepthIsLinearInViewSpace) {
+    const auto c=gfx::canvas(100,80);
+    gfx::set_camera(c,{{0,0,0},{0,0,1},{0,1,0},60,1,10,4});
+    constexpr gfx::Color black{0,0,0},red{255,0,0},blue{0,0,255};
+    // At the center of the sloped triangle, linear view depth is >6;
+    // perspective-style reciprocal interpolation would put it in front of 5.
+    const auto sloped=[&]{gfx::triangle3(c,{-2,-1.5,2},{2,-1.5,8},{0,1.5,8},red);};
+    const auto flat=[&]{gfx::triangle3(c,{-2,-1.5,5},{2,-1.5,5},{0,1.5,5},blue);};
+    gfx::clear(c,black);sloped();flat();EXPECT_EQ(gfx::get_pixel(c,50,40),blue);
+    gfx::clear(c,black);flat();sloped();EXPECT_EQ(gfx::get_pixel(c,50,40),blue);
+    const auto slope_line=[&]{gfx::line3(c,{-2,0,2},{2,0,8},red);};
+    const auto flat_line=[&]{gfx::line3(c,{-2,0,4.5},{2,0,4.5},blue);};
+    gfx::clear(c,black);slope_line();flat_line();EXPECT_EQ(gfx::get_pixel(c,50,40),blue);
+    gfx::clear(c,black);flat_line();slope_line();EXPECT_EQ(gfx::get_pixel(c,50,40),blue);
+    // 4D w=0 projects directly into the 3D world and shares its depth buffer.
+    gfx::clear(c,black);
+    gfx::triangle4(c,{-1,-1,3,0},{1,-1,3,0},{0,1,3,0},4,blue);
+    gfx::triangle3(c,{-1,-1,6},{1,-1,6},{0,1,6},red);
+    EXPECT_EQ(gfx::get_pixel(c,50,40),blue);
+    gfx::close(c);
+}
+
+TEST(GraphicsTest, OrthographicTextureCoordinatesAreAffine) {
+    auto c=gfx::canvas(100,80), tex=gfx::canvas(4,1);
+    constexpr gfx::Color black{0,0,0},white{255,255,255};
+    gfx::pixel(tex,0,0,{255,0,0});gfx::pixel(tex,1,0,{0,255,0});
+    gfx::pixel(tex,2,0,{0,0,255});gfx::pixel(tex,3,0,white);
+    gfx::set_camera(c,{{0,0,0},{0,0,1},{0,1,0},60,1,10,4});
+    const auto draw=[&](double z1,double z2,double z3){
+        gfx::clear(c,black);
+        gfx::textured_triangle3(c,tex,{-2,-1.5,z1},{2,-1.5,z2},{0,1.5,z3},
+                                {0,0},{1,0},{1,0},white);
+    };
+    draw(5,5,5);
+    std::vector<gfx::Color> expected;
+    for(int y=0;y<80;++y)for(int x=0;x<100;++x)expected.push_back(gfx::get_pixel(c,x,y));
+    EXPECT_EQ(gfx::get_pixel(c,55,40),white);
+    draw(2,8,8);
+    for(int y=0;y<80;++y)for(int x=0;x<100;++x)
+        ASSERT_EQ(gfx::get_pixel(c,x,y),expected[static_cast<std::size_t>(y)*100+x]);
+    gfx::close(tex);gfx::close(c);
+}
+
+TEST(GraphicsTest, OrthographicCameraBuiltinMatchesInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let c=gfx_canvas(100,80);
+        gfx_camera_ortho(c,[0,0,0],[0,0,1],[0,1,0],4,1,10);
+        println(gfx_project3(c,[1,1,2]));
+        println(gfx_project3(c,[1,1,8]));
+        gfx_triangle3(c,[-2,-1.5,2],[2,-1.5,8],[0,1.5,8],255,0,0);
+        gfx_triangle3(c,[-2,-1.5,5],[2,-1.5,5],[0,1.5,5],0,0,255);
+        println(gfx_get_pixel(c,50,40));
+        gfx_close(c);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[70, 20, 2]\n[70, 20, 8]\n[0, 0, 255]\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

@@ -103,10 +103,21 @@ raven --vm examples/graphics/cube3d_window.rvn
 | Function | Meaning |
 | --- | --- |
 | `gfx_camera(handle,eye,target,up,fov_degrees,near,far)` | Set look-at camera, using 3-number arrays |
+| `gfx_camera_ortho(handle,eye,target,up,height,near,far)` | Set parallel look-at projection with vertical world span |
 | `gfx_project3(handle,[x,y,z])` | Screen `[x,y,view_z]`, or nil outside depth planes |
 | `gfx_triangle3(handle,a,b,c,r,g,b)` | Depth-tested solid triangle |
 | `gfx_line3(handle,a,b,r,g,b)` | Clipped, depth-tested line |
 | `gfx_rotate3(point,axis,radians)` | Right-handed rotation about X=0, Y=1, Z=2 |
+
+The perspective camera remains the default. `gfx_camera_ortho` selects
+parallel projection: equal world-space x/y extents remain equal on screen
+at different view depths. Its vertical world span is finite and in
+1e-6..1e12, with the same near/far planes as perspective. Side clipping uses
+the camera box, depth is interpolated linearly in view space before
+conversion to the reciprocal depth buffer, and texture coordinates are
+affine. The 4D projection pipeline also uses the active 3D camera.
+Switching either camera clears the depth buffer; calling `gfx_camera`
+restores perspective. Try `raven --vm examples/graphics/orthographic_scene.rvn`.
 
 The renderer is a CPU software rasterizer, not a GPU 3D pipeline. It currently
 supports solid and textured opaque triangles, flat directional lighting,
@@ -304,8 +315,9 @@ policy; no referenced files are loaded implicitly.
 ### Textured OBJ meshes
 
 `gfx_mesh_tex3(dst,texture,vertices,uvs,uv_faces)` draws an indexed textured
-mesh in one batch through the same perspective-correct, depth-tested
-rasterizer as `gfx_triangle_tex`. A face row has nine components:
+mesh in one batch through the same depth-tested rasterizer as
+`gfx_triangle_tex`: perspective-correct sampling for perspective cameras
+and affine sampling for orthographic cameras. A face row has nine components:
 `[i,j,k,ui,uj,uk,r,g,b]`. The first three indices reference positions;
 the next three reference UVs independently, so texture seams do not need
 duplicate 3D positions. The final RGB values tint the texture.

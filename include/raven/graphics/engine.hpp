@@ -70,6 +70,8 @@ struct Camera {
     double fov_y = 60.0; // degrees
     double near_plane = 0.05;
     double far_plane = 1000.0;
+    // 0 preserves perspective; a positive height selects parallel projection.
+    double orthographic_height = 0.0;
 };
 
 // The software canvas is always available. Window presentation dynamically
