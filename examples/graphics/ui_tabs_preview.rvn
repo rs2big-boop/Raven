@@ -1,0 +1,50 @@
+// Self-contained tab helper example for AST, Corvus and standalone builds.
+
+// Native tab strip in a caller-owned column with retained, independently populated pages.
+fn graphics_ui_tabs_create(t,labels,parent) {
+    if type(labels)!="array"||len(labels)<1||len(labels)>16 {panic("Tab labels require an array of 1..16 strings");}
+    for label in labels {if type(label)!="string"||len(label)<1||len(label)>64 {panic("Tab labels require 1..64 bytes");}}
+    let strip=gfx_ui_add(t,parent,["row",0,38,0,0,4]);
+    let deck=gfx_ui_add(t,parent,["column",0,0,1,0,0]);
+    let buttons=[];let pages=[];let i=0;
+    for label in labels {
+        let button=gfx_ui_add(t,strip,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,button,["tab",label,true,i==0,"center"]);push(buttons,button);
+        let page=gfx_ui_add(t,deck,["column",0,0,1,12,8]);gfx_ui_widget(t,page,["panel","",true,false]);
+        if i!=0 {gfx_ui_set_shown(t,page,false);}push(pages,page);i+=1;
+    }
+    return {"tree":t,"strip":strip,"deck":deck,"buttons":buttons,"pages":pages,"active":0};
+}
+fn graphics_ui_tabs_select(tabs,index) {
+    if type(index)!="number"||index!=index||floor(index)!=index||index<0||index>=len(tabs.pages) {panic("Invalid tab index");}
+    if tabs.active==index {return false;}
+    gfx_ui_set_checked(tabs.tree,tabs.buttons[index],true);
+    gfx_ui_set_shown(tabs.tree,tabs.pages[tabs.active],false);
+    gfx_ui_set_shown(tabs.tree,tabs.pages[index],true);
+    tabs.active=index;return true;
+}
+fn graphics_ui_tabs_dispatch(tabs,event) {
+    let selected=-1;
+    if map_has_key(event,"activations") {
+        for activation in event.activations {
+            for i in range(0,len(tabs.buttons)) {if activation[0]==tabs.buttons[i]&&activation[1] {selected=i;break;}}
+        }
+    } else if map_has_key(event,"activated") {
+        for i in range(0,len(tabs.buttons)) {if event.activated==tabs.buttons[i] {selected=i;break;}}
+    }
+    if selected<0 {return false;}
+    return graphics_ui_tabs_select(tabs,selected);
+}
+let t=gfx_ui_create(["column",0,0,0,12,8]);let tabs=graphics_ui_tabs_create(t,["Overview","Settings","Activity"],0);
+let heading=gfx_ui_add(t,tabs.pages[0],["leaf",0,42,0,0,0]);gfx_ui_widget(t,heading,["label","Workspace overview",true,false]);
+let title=gfx_ui_add(t,tabs.pages[1],["leaf",0,35,0,0,0]);gfx_ui_widget(t,title,["label","Application preferences",true,false]);
+let label=gfx_ui_add(t,tabs.pages[1],["leaf",0,24,0,0,0]);gfx_ui_widget(t,label,["label","Profile name",true,false]);
+let field=gfx_ui_add(t,tabs.pages[1],["leaf",0,45,0,0,0]);gfx_ui_widget(t,field,["text","Raven workspace",true,false]);
+let flag=gfx_ui_add(t,tabs.pages[1],["leaf",0,42,0,0,0]);gfx_ui_widget(t,flag,["checkbox","Save preferences",true,true]);
+let progress=gfx_ui_add(t,tabs.pages[1],["leaf",0,48,0,0,0]);gfx_ui_widget(t,progress,["progress","Profile setup",true,false]);gfx_ui_set_number(t,progress,680);
+let activity=gfx_ui_add(t,tabs.pages[2],["leaf",0,36,0,0,0]);gfx_ui_widget(t,activity,["label","Recent activity",true,false]);
+gfx_ui_layout(t,640,340);let b=gfx_ui_rect(t,tabs.buttons[1]);let x=b[0]+8;let y=b[1]+8;
+let event=gfx_ui_dispatch_events(t,{"mouse_x":x,"mouse_y":y,"ui_events":[[7,x,y,""]]});println(graphics_ui_tabs_dispatch(tabs,event),tabs.active);gfx_ui_layout(t,640,340);
+println(gfx_ui_shown(t,tabs.pages[0]),gfx_ui_shown(t,tabs.pages[1]),gfx_ui_shown(t,tabs.pages[2]));
+gfx_ui_set_value(t,field,"Raven Studio");println(graphics_ui_tabs_select(tabs,2));gfx_ui_layout(t,640,340);println(graphics_ui_tabs_select(tabs,1));gfx_ui_layout(t,640,340);
+println(gfx_ui_value(t,field),gfx_ui_checked(t,tabs.buttons[1]),gfx_ui_number(t,progress));let c=gfx_canvas(640,340);gfx_ui_render(t,c,true);println(gfx_save_ppm(c,"raven-tabs.ppm"));gfx_ui_close(t);gfx_close(c);

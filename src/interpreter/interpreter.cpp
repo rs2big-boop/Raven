@@ -890,6 +890,7 @@ void Interpreter::register_builtins() {
         else if(name=="button")kind=WidgetKind::Button;
         else if(name=="checkbox")kind=WidgetKind::CheckBox;
         else if(name=="radio")kind=WidgetKind::Radio;
+        else if(name=="tab")kind=WidgetKind::Tab;
         else if(name=="text")kind=WidgetKind::TextField;
         else if(name=="slider")kind=WidgetKind::Slider;
         else if(name=="progress")kind=WidgetKind::Progress;

@@ -896,3 +896,23 @@ return value counts changed assignments, including repeated changes to the
 same node. Empty/unchanged batches return zero and do not repaint. Existing
 damage repaint and widget state rules still apply. Ascending adjacent widget
 IDs use a sequential lookup, and no extra retained per-widget storage is needed.
+
+### Tab strips and page navigation
+
+The native widget kind `"tab"` is focusable, checkable and exclusive among
+radio/tab siblings. It shares selection and arrow/Home/End navigation with
+radio buttons, but paints an accent underline rather than a circle (selected
+tab background uses the panel theme color). Keep strips in their own row if
+other controls use separate radio groups. Tab/Space/Enter and ordered
+activation events work without special handling.
+
+`import "stdlib/graphics"` and `graphics_ui_tabs_create(tree,labels,parent)` creates a
+native tab strip and page columns in the caller-owned column. Accepts
+1..16 nonempty labels of up to 64 bytes; use `tabs.tree`, `tabs.pages[index]`,
+`tabs.active`, and `tabs.buttons[index]` to build or inspect the page content.
+`graphics_ui_tabs_select(tabs,index)` changes the page while retaining its
+widgets and values; hidden page geometry takes no layout space.
+`graphics_ui_tabs_dispatch(tabs,event)` consumes the last matching activated
+tab in an ordered event result or a legacy summary and returns whether the
+active page changed. As with other visibility changes, call layout again
+after selection and before geometry queries or render. The caller owns the tree; close it when finished with `gfx_ui_close(tabs.tree)`. No per-node paint storage increase.

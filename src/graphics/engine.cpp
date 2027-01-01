@@ -1523,8 +1523,9 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
            p.text_align>UiTextAlign::Right||
            (p.text_align!=UiTextAlign::Left&&(p.caret>=0||p.selection_begin!=p.selection_end||p.text_scroll))||
            p.range_kind>UiRangeKind::Progress||p.range_value>ui_range_max||
-           (p.radio&&(p.checkbox||p.caret>=0||p.selection_begin!=p.selection_end))||
-           (p.range_kind!=UiRangeKind::None&&(p.checkbox||p.radio||p.caret>=0||p.selection_begin!=p.selection_end))||
+           (p.radio&&(p.checkbox||p.tab||p.caret>=0||p.selection_begin!=p.selection_end))||
+           (p.tab&&(p.checkbox||p.caret>=0||p.selection_begin!=p.selection_end))||
+           (p.range_kind!=UiRangeKind::None&&(p.checkbox||p.radio||p.tab||p.caret>=0||p.selection_begin!=p.selection_end))||
            p.text_scroll<0||p.text_scroll>1048576||(p.font&&!detail::single_line_utf8(p.text)))
             throw std::runtime_error("Invalid UI paint command.");
         if(p.font&&p.selection_begin<p.selection_end&&
@@ -1607,6 +1608,10 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
             clipped_rect(p.x,p.y+p.height-1,p.width,1,p.accent);
             clipped_rect(p.x,p.y,1,p.height,p.accent);
             clipped_rect(p.x+p.width-1,p.y,1,p.height,p.accent);
+        }
+        if(p.tab&&p.checked&&p.width>4&&p.height>=3){
+            const int thickness=std::min(3,p.height-1);
+            clipped_rect(p.x+2,p.y+p.height-thickness,p.width-4,thickness,p.accent);
         }
         int text_x=p.x+std::min(8,p.width);
         if((p.checkbox||p.radio)&&p.width>=14&&p.height>=14){

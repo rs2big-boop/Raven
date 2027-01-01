@@ -73,6 +73,7 @@ constexpr std::uint32_t hit_index_threshold=16;
 struct Placeholder {NodeId id;std::string text;};
 // A selected radio group is identified by its retained parent node.
 // No per-widget group allocation or scan on routine pointer movement.
+constexpr bool exclusive_kind(WidgetKind k){return k==WidgetKind::Radio||k==WidgetKind::Tab;}
 struct RadioSelection {NodeId parent,selected;};
 struct ImageState {
     NodeId id;Handle source;UiImageFit fit;std::uint8_t opacity;
@@ -953,7 +954,7 @@ struct Tree {
     }
     static bool focusable(const Widget& w){
         return w.spec.enabled&&
-            (w.spec.kind==WidgetKind::Button||w.spec.kind==WidgetKind::CheckBox||w.spec.kind==WidgetKind::Radio||w.spec.kind==WidgetKind::TextField||w.spec.kind==WidgetKind::Slider);
+            (w.spec.kind==WidgetKind::Button||w.spec.kind==WidgetKind::CheckBox||exclusive_kind(w.spec.kind)||w.spec.kind==WidgetKind::TextField||w.spec.kind==WidgetKind::Slider);
     }
     bool interactive(const Widget& w) const {
         const auto b=visible_bounds(w.id);
@@ -1073,12 +1074,12 @@ struct Tree {
         auto& n=get(id);
         if(spec.label.size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
         if(spec.kind!=WidgetKind::Panel&&spec.kind!=WidgetKind::Label&&
-           spec.kind!=WidgetKind::Button&&spec.kind!=WidgetKind::CheckBox&&spec.kind!=WidgetKind::TextField&&spec.kind!=WidgetKind::Slider&&spec.kind!=WidgetKind::Progress&&spec.kind!=WidgetKind::Image&&spec.kind!=WidgetKind::Radio)
+           spec.kind!=WidgetKind::Button&&spec.kind!=WidgetKind::CheckBox&&spec.kind!=WidgetKind::TextField&&spec.kind!=WidgetKind::Slider&&spec.kind!=WidgetKind::Progress&&spec.kind!=WidgetKind::Image&&!exclusive_kind(spec.kind))
             throw std::runtime_error("Invalid UI widget type.");
         if(spec.kind!=WidgetKind::Panel&&n.spec.direction!=Direction::Leaf)
             throw std::runtime_error("Only panels can be container widgets.");
-        if(spec.kind!=WidgetKind::CheckBox&&spec.kind!=WidgetKind::Radio&&spec.checked)
-            throw std::runtime_error("Only checkboxes and radio buttons have checked state.");
+        if(spec.kind!=WidgetKind::CheckBox&&!exclusive_kind(spec.kind)&&spec.checked)
+            throw std::runtime_error("Only checkboxes, radio buttons and tabs have checked state.");
         if(spec.text_align>UiTextAlign::Right||
            (spec.kind==WidgetKind::TextField&&spec.text_align!=UiTextAlign::Left))
             throw std::runtime_error("Invalid UI text alignment (text fields are left-aligned).");
@@ -1088,10 +1089,10 @@ struct Tree {
             throw std::runtime_error("UI text field requires valid single-line UTF-8.");
         const auto end=static_cast<std::uint16_t>(spec.kind==WidgetKind::TextField?spec.label.size():0);
         const bool ascii=spec.kind!=WidgetKind::TextField||ascii_only(spec.label);
-        const bool new_radio=spec.kind==WidgetKind::Radio, new_checked=spec.checked;
+        const bool new_radio=exclusive_kind(spec.kind), new_checked=spec.checked;
         if(new_radio&&new_checked)prepare_radio(id);
         auto it=widget_at(id);
-        const bool was_radio=it!=widgets.end()&&it->id==id&&it->spec.kind==WidgetKind::Radio;
+        const bool was_radio=it!=widgets.end()&&it->id==id&&exclusive_kind(it->spec.kind);
         if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec),end,ascii});invalidate(id);}
         else if(it->spec!=spec){
             if(drag==id)drag=no_node;
@@ -1127,12 +1128,12 @@ struct Tree {
     }
     bool set_checked(NodeId id,bool value){
         auto& w=require_widget(id);
-        if(w.spec.kind==WidgetKind::Radio){
+        if(exclusive_kind(w.spec.kind)){
             if(value)prepare_radio(id);
             return select_radio(id,value);
         }
         if(w.spec.kind!=WidgetKind::CheckBox)
-            throw std::runtime_error("UI checked state requires a checkbox or radio button.");
+            throw std::runtime_error("UI checked state requires a checkbox, radio button or tab.");
         if(w.spec.checked==value)return false;
         w.spec.checked=value;invalidate(id);return true;
     }
@@ -1337,7 +1338,7 @@ struct Tree {
             spec.checked=!spec.checked;invalidate(id);
             return {id,spec.checked};
         }
-        if(spec.kind==WidgetKind::Radio){
+        if(exclusive_kind(spec.kind)){
             set_checked(id,true);return {id,true};
         }
         return {id,false};
@@ -1615,7 +1616,7 @@ struct Tree {
             }
             if(!passed&&(direction==2||(direction==1&&first!=no_node)))continue;
             if(passed&&direction==-2)break;
-            auto w=widget_at(id);if(w==widgets.end()||w->id!=id||w->spec.kind!=WidgetKind::Radio||!focusable(*w))continue;
+            auto w=widget_at(id);if(w==widgets.end()||w->id!=id||!exclusive_kind(w->spec.kind)||!focusable(*w))continue;
             if(!interactive(*w)){
                 if(!focus_reveal_enabled||scroll_states.empty()||nodes[id].reveal_blocked()||!calculate_reveal(id,false).possible)
                     continue;
@@ -1671,7 +1672,7 @@ struct Tree {
         for(const auto& e:events){
             const auto old_focus=focus;
             const int radio_step=radio_count?radio_direction(e.action):0;
-            if(radio_step&&interactive(focus)&&widget_at(focus)->spec.kind==WidgetKind::Radio){
+            if(radio_step&&interactive(focus)&&exclusive_kind(widget_at(focus)->spec.kind)){
                 const auto selected=navigate_radio(radio_step,moved_viewport);
                 if(selected!=no_node)observe({selected,true});
             }else if(e.action<=UiAction::End||(e.action>=UiAction::VisualLeft&&e.action<=UiAction::SelectAll)){
@@ -1764,8 +1765,8 @@ struct Tree {
             const bool field=s.kind==WidgetKind::TextField;
             const auto range_kind=s.kind==WidgetKind::Slider?UiRangeKind::Slider:
                                   s.kind==WidgetKind::Progress?UiRangeKind::Progress:UiRangeKind::None;
-            const bool control=s.kind==WidgetKind::Button||s.kind==WidgetKind::CheckBox||s.kind==WidgetKind::Radio||field||range_kind!=UiRangeKind::None;
-            Color background=s.kind==WidgetKind::Panel||s.kind==WidgetKind::Image?colors.panel:colors.button;
+            const bool control=s.kind==WidgetKind::Button||s.kind==WidgetKind::CheckBox||exclusive_kind(s.kind)||field||range_kind!=UiRangeKind::None;
+            Color background=s.kind==WidgetKind::Panel||s.kind==WidgetKind::Image||(s.kind==WidgetKind::Tab&&s.checked)?colors.panel:colors.button;
             if(control){
                 if(!s.enabled)background=colors.disabled;
                 else if(w.id==hover)background=colors.hover;
@@ -1812,7 +1813,7 @@ struct Tree {
             paint.push_back(UiPaint{b.x,b.y,b.width,b.height,background,foreground,colors.accent,visible,
                 s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret,selected,scroll,
                 static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
-                static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,s.text_align,s.kind==WidgetKind::Radio});
+                static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,s.text_align,s.kind==WidgetKind::Radio,s.kind==WidgetKind::Tab});
             if(!scroll_states.empty())paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
             if(s.kind==WidgetKind::Image&&clip.width&&clip.height){
                 const auto image=image_at(w.id);
@@ -1989,8 +1990,8 @@ bool image_region(TreeHandle h,NodeId id,Handle source,UiImageRegion region,UiIm
 bool checked(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     auto it=t.widget_at(id);
-    if(it==t.widgets.end()||it->id!=id||(it->spec.kind!=WidgetKind::CheckBox&&it->spec.kind!=WidgetKind::Radio))
-        throw std::runtime_error("UI checked state requires a checkbox or radio button.");
+    if(it==t.widgets.end()||it->id!=id||(it->spec.kind!=WidgetKind::CheckBox&&!exclusive_kind(it->spec.kind)))
+        throw std::runtime_error("UI checked state requires a checkbox, radio button or tab.");
     return it->spec.checked;
 }
 bool set_checked(TreeHandle h,NodeId id,bool value){

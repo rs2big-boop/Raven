@@ -4815,3 +4815,22 @@ TEST(GraphicsTest, RetainedDirectionalLightingScriptMatchesSerializedVM){
     Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
     std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[200, 100, 60]\n[50, 25, 15]\n");EXPECT_EQ(ast.str(),vmout.str());
 }
+
+TEST(GraphicsTest, RetainedTabStripExclusiveNavigationAndUnderlinePaint){
+    namespace u=gfx::ui;auto t=u::create({u::Direction::Row,0,0,0,0,0}),c=gfx::canvas(120,40);
+    auto a=u::add(t,0,{u::Direction::Leaf,0,0,1,0,0}),b=u::add(t,0,{u::Direction::Leaf,0,0,1,0,0}),d=u::add(t,0,{u::Direction::Leaf,0,0,1,0,0});
+    u::widget(t,a,{u::WidgetKind::Tab,"A",true,true,gfx::UiTextAlign::Center});u::widget(t,b,{u::WidgetKind::Tab,"B",true,false,gfx::UiTextAlign::Center});u::widget(t,d,{u::WidgetKind::Tab,"C",true,false,gfx::UiTextAlign::Center});u::layout(t,120,40);
+    ASSERT_TRUE(u::checked(t,a));EXPECT_FALSE(u::checked(t,b));u::render(t,c,true);gfx::Color accent{82,201,211};EXPECT_EQ(gfx::get_pixel(c,20,39),accent);EXPECT_NE(gfx::get_pixel(c,60,39),accent);
+    ASSERT_TRUE(u::set_focus(t,a,false));gfx::UiInputEvent right{gfx::UiAction::Right,0,0,{}};auto event=u::dispatch_events(t,0,0,std::span<const gfx::UiInputEvent>(&right,1));ASSERT_EQ(event.focus,b);ASSERT_EQ(event.activations.size(),1u);EXPECT_EQ(event.activations[0].id,b);EXPECT_TRUE(event.activations[0].checked);
+    EXPECT_FALSE(u::checked(t,a));EXPECT_TRUE(u::checked(t,b));u::render(t,c,false);EXPECT_EQ(gfx::get_pixel(c,60,38),accent);EXPECT_NE(gfx::get_pixel(c,20,38),accent);
+    u::set_enabled(t,d,false);event=u::dispatch_events(t,0,0,std::span<const gfx::UiInputEvent>(&right,1));EXPECT_EQ(event.focus,a);EXPECT_TRUE(u::checked(t,a));
+    u::widget(t,d,{u::WidgetKind::Radio,"Radio",true,true});EXPECT_FALSE(u::checked(t,a));EXPECT_TRUE(u::checked(t,d));EXPECT_EQ(u::stats(t).radio_groups,1u);u::set_checked(t,b,true);EXPECT_FALSE(u::checked(t,d));EXPECT_TRUE(u::checked(t,b));u::close(t);gfx::close(c);
+}
+TEST(GraphicsTest, RetainedTabStripScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let t=gfx_ui_create(["row",0,0,0,0,0]);let a=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);let b=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,a,["tab","A",true,true,"center"]);gfx_ui_widget(t,b,["tab","B",true,false,"center"]);gfx_ui_layout(t,100,40);
+        println(gfx_ui_checked(t,a),gfx_ui_checked(t,b));gfx_ui_set_focus(t,a,false);let e=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[4,0,0,""]]});println(e.focus,e.activations[0][0],gfx_ui_checked(t,b));gfx_ui_close(t);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(statements));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"true false\n2 2 true\n");EXPECT_EQ(ast.str(),out.str());
+}

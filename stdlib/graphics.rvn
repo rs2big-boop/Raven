@@ -297,3 +297,39 @@ fn graphics_mesh3_pick(canvas,mesh,screen,scale,angles,translation) { return gfx
 
 fn graphics_mesh3_draw_lit(canvas,mesh,scale,angles,translation,light,ambient) { gfx_mesh3_draw_lit(canvas,mesh,scale,angles,translation,light,ambient); }
 fn graphics_mesh_tex3_draw_lit(canvas,texture,mesh,scale,angles,translation,light,ambient) { gfx_mesh_tex3_draw_lit(canvas,texture,mesh,scale,angles,translation,light,ambient); }
+
+// Native tab strip in a caller-owned column with retained, independently populated pages.
+fn graphics_ui_tabs_create(t,labels,parent) {
+    if type(labels)!="array"||len(labels)<1||len(labels)>16 {panic("Tab labels require an array of 1..16 strings");}
+    for label in labels {if type(label)!="string"||len(label)<1||len(label)>64 {panic("Tab labels require 1..64 bytes");}}
+    let strip=gfx_ui_add(t,parent,["row",0,38,0,0,4]);
+    let deck=gfx_ui_add(t,parent,["column",0,0,1,0,0]);
+    let buttons=[];let pages=[];let i=0;
+    for label in labels {
+        let button=gfx_ui_add(t,strip,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,button,["tab",label,true,i==0,"center"]);push(buttons,button);
+        let page=gfx_ui_add(t,deck,["column",0,0,1,12,8]);gfx_ui_widget(t,page,["panel","",true,false]);
+        if i!=0 {gfx_ui_set_shown(t,page,false);}push(pages,page);i+=1;
+    }
+    return {"tree":t,"strip":strip,"deck":deck,"buttons":buttons,"pages":pages,"active":0};
+}
+fn graphics_ui_tabs_select(tabs,index) {
+    if type(index)!="number"||index!=index||floor(index)!=index||index<0||index>=len(tabs.pages) {panic("Invalid tab index");}
+    if tabs.active==index {return false;}
+    gfx_ui_set_checked(tabs.tree,tabs.buttons[index],true);
+    gfx_ui_set_shown(tabs.tree,tabs.pages[tabs.active],false);
+    gfx_ui_set_shown(tabs.tree,tabs.pages[index],true);
+    tabs.active=index;return true;
+}
+fn graphics_ui_tabs_dispatch(tabs,event) {
+    let selected=-1;
+    if map_has_key(event,"activations") {
+        for activation in event.activations {
+            for i in range(0,len(tabs.buttons)) {if activation[0]==tabs.buttons[i]&&activation[1] {selected=i;break;}}
+        }
+    } else if map_has_key(event,"activated") {
+        for i in range(0,len(tabs.buttons)) {if event.activated==tabs.buttons[i] {selected=i;break;}}
+    }
+    if selected<0 {return false;}
+    return graphics_ui_tabs_select(tabs,selected);
+}
