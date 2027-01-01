@@ -60,3 +60,7 @@ fn graphics_mesh4(handle, vertices, faces, distance) {
 }
 
 fn graphics_load_obj(path, rgb) { return gfx_load_obj(path,rgb[0],rgb[1],rgb[2]); }
+
+fn graphics_mesh_tex3(handle, texture, vertices, uvs, uv_faces) {
+    gfx_mesh_tex3(handle,texture,vertices,uvs,uv_faces);
+}

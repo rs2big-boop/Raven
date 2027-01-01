@@ -526,3 +526,71 @@ TEST(GraphicsTest, ObjFileImportBuiltinMatchesEngines) {
     EXPECT_EQ(ast.str(),"3\n1\n[80, 120, 220]\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, ObjUvIndicesSurviveConcaveTriangulationAndSeams) {
+    const auto mesh=gfx::parse_obj(
+        "v 0 0 0\nv 2 0 0\nv 2 1 0\nv 1 1 0\nv 1 2 0\nv 0 2 0\n"
+        "vt 0 0\nvt 1 0\nvt 1 .5\nvt .5 .5\nvt .5 1\nvt 0 1\n"
+        "f -6/-6 -5/-5 -4/-4 -3/-3 -2/-2 -1/-1\n"
+        "f 1/6 2/5 3/4\nf 1 2 3\n",{80,100,120});
+    ASSERT_EQ(mesh.uvs.size(),6u);ASSERT_EQ(mesh.faces.size(),6u);
+    ASSERT_EQ(mesh.uv_faces.size(),mesh.faces.size());
+    EXPECT_DOUBLE_EQ(mesh.uvs[0].x,0);EXPECT_DOUBLE_EQ(mesh.uvs[0].y,1);
+    EXPECT_DOUBLE_EQ(mesh.uvs[4].x,.5);EXPECT_DOUBLE_EQ(mesh.uvs[4].y,0);
+    for(std::size_t i=0;i<4;++i){
+        EXPECT_EQ(mesh.uv_faces[i].indices,mesh.faces[i].indices);
+        EXPECT_EQ(mesh.uv_faces[i].uv_indices,mesh.faces[i].indices);
+    }
+    EXPECT_EQ(mesh.uv_faces[4].indices,(std::array<std::size_t,3>{0,1,2}));
+    EXPECT_EQ(mesh.uv_faces[4].uv_indices,(std::array<std::size_t,3>{5,4,3}));
+    for(auto idx:mesh.uv_faces[5].uv_indices)EXPECT_EQ(idx,gfx::missing_uv);
+}
+
+TEST(GraphicsTest, TexturedMeshMatchesTriangleRasterizerAndRejectsInvalidRows) {
+    auto h=gfx::canvas(64,64),ref=gfx::canvas(64,64),tex=gfx::canvas(2,2);
+    gfx::pixel(tex,0,0,{255,0,0});gfx::pixel(tex,1,0,{0,255,0});
+    gfx::pixel(tex,0,1,{0,0,255});gfx::pixel(tex,1,1,{255,255,0});
+    const std::array<gfx::Vec3,4> v{{{-2,-1,0},{2,-1,1},{2,1,1},{-2,1,0}}};
+    const std::array<gfx::Vec2,4> uv{{{0,1},{1,1},{1,0},{0,0}}};
+    const std::array<gfx::TexturedMeshFace,2> f{{{{0,1,2},{0,1,2},{255,255,255}},
+                                                {{0,2,3},{3,1,0},{128,255,200}}}};
+    for(auto face:f)
+        gfx::textured_triangle3(ref,tex,v[face.indices[0]],v[face.indices[1]],v[face.indices[2]],
+              uv[face.uv_indices[0]],uv[face.uv_indices[1]],uv[face.uv_indices[2]],face.tint);
+    gfx::textured_mesh3(h,tex,v,uv,f);
+    for(int y=0;y<64;++y)for(int x=0;x<64;++x)
+        EXPECT_EQ(gfx::get_pixel(h,x,y),gfx::get_pixel(ref,x,y));
+    gfx::clear(h,{0,0,0});
+    auto bad=f;bad[1].uv_indices[2]=gfx::missing_uv;
+    EXPECT_THROW(gfx::textured_mesh3(h,tex,v,uv,bad),std::runtime_error);
+    bad=f;bad[1].indices[2]=4;
+    EXPECT_THROW(gfx::textured_mesh3(h,tex,v,uv,bad),std::runtime_error);
+    auto bad_uv=uv;bad_uv[3].y=NAN;
+    EXPECT_THROW(gfx::textured_mesh3(h,tex,v,bad_uv,f),std::runtime_error);
+    EXPECT_THROW(gfx::textured_mesh3(h,h,v,uv,f),std::runtime_error);
+    for(int y=0;y<64;++y)for(int x=0;x<64;++x)EXPECT_EQ(gfx::get_pixel(h,x,y),(gfx::Color{0,0,0}));
+    gfx::close(tex);gfx::close(ref);gfx::close(h);
+}
+
+TEST(GraphicsTest, ImportedObjTexturedMeshBuiltinsMatchEngines) {
+    raven::platform::TemporaryDirectory temp;
+    ASSERT_FALSE(temp.path().empty());
+    const auto file=(std::filesystem::path(temp.path())/"uv.obj");
+    {std::ofstream out(file,std::ios::binary);
+     out<<"v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\n"
+          "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3 4/4\n";}
+    const std::string source="let model=gfx_load_obj(\""+file.generic_string()+"\",255,255,255);\n"
+        "let frame=gfx_canvas(64,64);let tex=gfx_canvas(2,2);\n"
+        "gfx_rect(tex,0,0,2,1,255,0,0);gfx_rect(tex,0,1,2,1,0,0,255);\n"
+        "gfx_mesh_tex3(frame,tex,model.vertices,model.uvs,model.uv_faces);\n"
+        "println(len(model.uvs));println(len(model.uv_faces));\n"
+        "println(gfx_get_pixel(frame,32,24));println(gfx_get_pixel(frame,32,39));\n"
+        "gfx_close(tex);gfx_close(frame);";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"4\n2\n[255, 0, 0]\n[0, 0, 255]\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

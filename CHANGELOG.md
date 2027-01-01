@@ -5,6 +5,7 @@ All notable changes to the Raven programming language are documented in this fil
 ## [Unreleased]
 
 ### Added
+- OBJ per-corner texture coordinates and validated indexed textured mesh batching, with a procedural textured model demo.
 - Bounded geometry-only Wavefront OBJ import with relative indices, planar concave polygon triangulation, and a model gallery demo.
 - Validated indexed 3D/4D meshes and filled 4D surface triangles clipped before 4D-to-3D projection, with solid tesseract demos.
 - Headless 2D/3D/4D AABB and hypersphere collision queries, continuous swept-box contact and restitution response, with fixed-step graphics demos.

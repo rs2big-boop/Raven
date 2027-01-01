@@ -213,14 +213,14 @@ raven --vm examples/graphics/tesseract4d_faces_window.rvn
 
 ## Wavefront OBJ model assets
 
-`gfx_load_obj(path,r,g,b)` returns `{vertices,faces}`, ready to pass to
+`gfx_load_obj(path,r,g,b)` returns `{vertices,faces,uvs,uv_faces}`, ready to pass to
 `gfx_mesh3(handle,model.vertices,model.faces)`. RGB is the initial flat
 face color; edit the face rows or use `gfx_light3` for per-face lighting.
 
 The bounded geometry-only loader accepts:
 - vertex positions `v x y z [w]` (homogeneous w is divided out);
-- texture/normal coordinates `vt` and `vn`; their indices are validated
-  but the flat mesh renderer does not yet consume them;
+- texture coordinates `vt` (retained per corner), and normal coordinates
+  `vn` (indices validated, normals not used by the flat renderer);
 - face corners `v`, `v/vt`, `v//vn`, `v/vt/vn`, using OBJ's one-based
   positive indices or negative indices relative to the current arrays;
 - simple planar polygons of 3–64 corners, including concave faces,
@@ -234,7 +234,7 @@ Only previously declared vertices, texture coordinates and normals may be
 referenced. Input is capped at 16 MiB, lines at 16 KiB, vertices/normals/UVs
 at 65,536 each and triangles at 32,768. Material definitions and texture
 files are **not** opened or interpreted. The loader does not yet support
-glTF, animation, curves or full textured OBJ materials.
+glTF, animation, curves or automatic OBJ materials.
 
 ```sh
 # from the repository root
@@ -245,3 +245,26 @@ raven --vm examples/graphics/obj_gallery.rvn
 External OBJ files are ordinary runtime assets, not automatically embedded
 in standalone executables. Reads follow Raven's existing filesystem-read
 policy; no referenced files are loaded implicitly.
+
+### Textured OBJ meshes
+
+`gfx_mesh_tex3(dst,texture,vertices,uvs,uv_faces)` draws an indexed textured
+mesh in one batch through the same perspective-correct, depth-tested
+rasterizer as `gfx_triangle_tex`. A face row has nine components:
+`[i,j,k,ui,uj,uk,r,g,b]`. The first three indices reference positions;
+the next three reference UVs independently, so texture seams do not need
+duplicate 3D positions. The final RGB values tint the texture.
+
+OBJ import preserves each corner's UV during triangulation and converts
+the OBJ lower-left UV origin to Raven's upper-left origin (`v -> 1-v`).
+A missing UV becomes `-1` in `model.uv_faces`. Textured mesh draws reject
+missing or invalid indices before drawing; use the flat `model.faces`
+instead for models without full UV coverage. Multiple materials and
+automatic MTL/texture file loading are not supported. Supply a texture
+canvas or a P6 image loaded with `gfx_load_ppm`.
+
+```sh
+# from the repository root
+raven --vm examples/graphics/obj_textured.rvn
+# outputs raven-textured-obj.ppm
+```

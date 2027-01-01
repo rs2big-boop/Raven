@@ -874,8 +874,25 @@ void Interpreter::register_builtins() {
             std::initializer_list<Value>{Value(static_cast<double>(f.indices[0])),
                 Value(static_cast<double>(f.indices[1])),Value(static_cast<double>(f.indices[2])),
                 Value(static_cast<double>(f.color.r)),Value(static_cast<double>(f.color.g)),Value(static_cast<double>(f.color.b))})));
+        auto uvs=std::make_shared<std::vector<Value>>();
+        uvs->reserve(mesh.uvs.size());
+        for(auto uv:mesh.uvs)uvs->push_back(Value(std::make_shared<std::vector<Value>>(
+            std::initializer_list<Value>{Value(uv.x),Value(uv.y)})));
+        auto uv_faces=std::make_shared<std::vector<Value>>();
+        uv_faces->reserve(mesh.uv_faces.size());
+        for(const auto& f:mesh.uv_faces){
+            auto row=std::make_shared<std::vector<Value>>();
+            row->reserve(9);
+            for(auto index:f.indices)row->emplace_back(static_cast<double>(index));
+            for(auto index:f.uv_indices)row->emplace_back(index==graphics::missing_uv?-1.:static_cast<double>(index));
+            row->emplace_back(static_cast<double>(f.tint.r));
+            row->emplace_back(static_cast<double>(f.tint.g));
+            row->emplace_back(static_cast<double>(f.tint.b));
+            uv_faces->push_back(Value(row));
+        }
         auto result=std::make_shared<std::unordered_map<std::string,Value>>();
         (*result)["vertices"]=Value(vertices);(*result)["faces"]=Value(faces);
+        (*result)["uvs"]=Value(uvs);(*result)["uv_faces"]=Value(uv_faces);
         return Value(result);
     });
     def("gfx_mesh3", 3, [gfx_handle,gfx_vec3,gfx_faces](Interpreter&, const std::vector<Value>& a) -> Value {
@@ -885,6 +902,29 @@ void Interpreter::register_builtins() {
         for(const auto& p:*a[1].as_array())vertices.push_back(gfx_vec3(p));
         auto faces=gfx_faces(a[2]);
         graphics::mesh3(gfx_handle(a[0]),vertices,faces);return Value();
+    });
+    def("gfx_mesh_tex3", 5, [gfx_handle,gfx_vec3,gfx_vec2,gfx_int,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
+        if(!a[2].is_array()||a[2].as_array()->size()>graphics::max_mesh_vertices||
+           !a[3].is_array()||a[3].as_array()->size()>graphics::max_mesh_vertices||
+           !a[4].is_array()||a[4].as_array()->size()>graphics::max_mesh_faces)
+            throw std::runtime_error("Textured mesh expects bounded vertex, UV and face arrays.");
+        std::vector<graphics::Vec3> vertices;vertices.reserve(a[2].as_array()->size());
+        for(const auto& p:*a[2].as_array())vertices.push_back(gfx_vec3(p));
+        std::vector<graphics::Vec2> uvs;uvs.reserve(a[3].as_array()->size());
+        for(const auto& uv:*a[3].as_array())uvs.push_back(gfx_vec2(uv));
+        std::vector<graphics::TexturedMeshFace> faces;faces.reserve(a[4].as_array()->size());
+        for(const auto& face:*a[4].as_array()){
+            if(!face.is_array()||face.as_array()->size()!=9)
+                throw std::runtime_error("Textured face expects [i,j,k,ui,uj,uk,r,g,b].");
+            const auto& row=*face.as_array();
+            std::array<std::size_t,3> indices{},uv_indices{};
+            for(std::size_t i=0;i<3;++i){
+                indices[i]=static_cast<std::size_t>(gfx_int(row[i],"mesh index",0,graphics::max_mesh_vertices-1));
+                uv_indices[i]=static_cast<std::size_t>(gfx_int(row[i+3],"UV index",0,graphics::max_mesh_vertices-1));
+            }
+            faces.push_back({indices,uv_indices,gfx_color(row,6)});
+        }
+        graphics::textured_mesh3(gfx_handle(a[0]),gfx_handle(a[1]),vertices,uvs,faces);return Value();
     });
     def("gfx_triangle4", 8, [gfx_handle,gfx_vec4,gfx_number,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::triangle4(gfx_handle(a[0]),gfx_vec4(a[1]),gfx_vec4(a[2]),gfx_vec4(a[3]),

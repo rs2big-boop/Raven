@@ -716,6 +716,25 @@ void mesh3(Handle id,std::span<const Vec3> vertices,std::span<const MeshFace> fa
     for(const auto& f:faces)
         draw_triangle(c,{vertices[f.indices[0]]},{vertices[f.indices[1]]},{vertices[f.indices[2]]},f.color);
 }
+void textured_mesh3(Handle dst,Handle src,std::span<const Vec3> points,
+                    std::span<const Vec2> uvs,std::span<const TexturedMeshFace> faces) {
+    if(points.size()>max_mesh_vertices||uvs.size()>max_mesh_vertices||faces.size()>max_mesh_faces)
+        throw std::runtime_error("Textured mesh exceeds vertex, UV or face capacity.");
+    for(auto point:points)validate(point);
+    for(auto uv:uvs)if(!valid_component(uv.x)||!valid_component(uv.y))
+        throw std::runtime_error("Texture coordinates must be finite and within +/-1e9.");
+    for(const auto& face:faces)for(std::size_t i=0;i<3;++i){
+        if(face.indices[i]>=points.size())throw std::runtime_error("Mesh face index is out of bounds.");
+        if(face.uv_indices[i]>=uvs.size())throw std::runtime_error("Mesh UV index is missing or out of bounds.");
+    }
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& c=e.get(dst);const auto& texture=e.get(src);
+    if(dst==src)throw std::runtime_error("Texture and destination must be distinct canvases.");
+    for(const auto& f:faces)
+        draw_triangle(c,{points[f.indices[0]],uvs[f.uv_indices[0]]},
+                      {points[f.indices[1]],uvs[f.uv_indices[1]]},
+                      {points[f.indices[2]],uvs[f.uv_indices[2]]},f.tint,&texture);
+}
 void textured_triangle3(Handle dst,Handle src,Vec3 a,Vec3 b,Vec3 c0,
                         Vec2 ua,Vec2 ub,Vec2 uc,Color tint) {
     validate(a);validate(b);validate(c0);

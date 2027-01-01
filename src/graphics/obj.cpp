@@ -62,17 +62,18 @@ std::size_t index(std::string_view token,std::size_t count,std::size_t line) {
     if(resolved<0||resolved>=signed_count)fail(line,"face index out of bounds or forward reference");
     return static_cast<std::size_t>(resolved);
 }
-std::size_t corner(std::string_view token,std::size_t vertices,std::size_t uv,std::size_t normals,std::size_t line) {
+struct Corner { std::size_t vertex, uv=missing_uv; };
+Corner corner(std::string_view token,std::size_t vertices,std::size_t uv,std::size_t normals,std::size_t line) {
     const auto first=token.find('/');
-    if(first==std::string_view::npos)return index(token,vertices,line);
-    const auto v=index(token.substr(0,first),vertices,line);
+    if(first==std::string_view::npos)return {index(token,vertices,line)};
+    Corner result{index(token.substr(0,first),vertices,line)};
     const auto rest=token.substr(first+1);
     const auto second=rest.find('/');
-    if(second==std::string_view::npos){(void)index(rest,uv,line);return v;}
+    if(second==std::string_view::npos){result.uv=index(rest,uv,line);return result;}
     const auto tex=rest.substr(0,second);
-    if(!tex.empty())(void)index(tex,uv,line);
+    if(!tex.empty())result.uv=index(tex,uv,line);
     (void)index(rest.substr(second+1),normals,line);
-    return v;
+    return result;
 }
 Vec3 sub(Vec3 a,Vec3 b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
 Vec3 cross(Vec3 a,Vec3 b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
@@ -90,7 +91,7 @@ bool intersects(Vec2 a,Vec2 b,Vec2 c,Vec2 d){
     return on_segment(a,b,c)||on_segment(a,b,d)||on_segment(c,d,a)||on_segment(c,d,b);
 }
 
-void triangulate(ObjMesh& mesh,const std::vector<std::size_t>& ids,Color color,std::size_t line) {
+void triangulate(ObjMesh& mesh,const std::vector<Corner>& ids,Color color,std::size_t line) {
     const std::size_t n=ids.size();
     if(mesh.faces.size()+n-2>max_mesh_faces)fail(line,"triangle capacity exceeded");
     // Work in a translated, normalized coordinate system, keeping the
@@ -98,7 +99,7 @@ void triangulate(ObjMesh& mesh,const std::vector<std::size_t>& ids,Color color,s
     std::vector<Vec3> local;local.reserve(n);
     double extent=0;
     for(auto id:ids){
-        const auto p=sub(mesh.vertices[id],mesh.vertices[ids.front()]);
+        const auto p=sub(mesh.vertices[id.vertex],mesh.vertices[ids.front().vertex]);
         extent=std::max({extent,std::abs(p.x),std::abs(p.y),std::abs(p.z)});
         local.push_back(p);
     }
@@ -131,6 +132,11 @@ void triangulate(ObjMesh& mesh,const std::vector<std::size_t>& ids,Color color,s
     }
     if(std::abs(area)<=epsilon)fail(line,"zero-area polygon");
     const double sign=area>0?1:-1;
+    auto emit=[&](std::size_t a,std::size_t b,std::size_t c){
+        const std::array<std::size_t,3> indices{ids[a].vertex,ids[b].vertex,ids[c].vertex};
+        mesh.faces.push_back({indices,color});
+        mesh.uv_faces.push_back({indices,{ids[a].uv,ids[b].uv,ids[c].uv},color});
+    };
     std::vector<std::size_t> remaining(n);std::iota(remaining.begin(),remaining.end(),0);
     while(remaining.size()>3){
         bool found=false;
@@ -147,7 +153,7 @@ void triangulate(ObjMesh& mesh,const std::vector<std::size_t>& ids,Color color,s
                    sign*turn(points[next],points[prev],p)>=-epsilon){occupied=true;break;}
             }
             if(occupied)continue;
-            mesh.faces.push_back({{ids[prev],ids[cur],ids[next]},color});
+            emit(prev,cur,next);
             remaining.erase(remaining.begin()+static_cast<std::ptrdiff_t>(i));
             found=true;break;
         }
@@ -155,7 +161,7 @@ void triangulate(ObjMesh& mesh,const std::vector<std::size_t>& ids,Color color,s
     }
     if(sign*turn(points[remaining[0]],points[remaining[1]],points[remaining[2]])<=epsilon)
         fail(line,"degenerate final triangle");
-    mesh.faces.push_back({{ids[remaining[0]],ids[remaining[1]],ids[remaining[2]]},color});
+    emit(remaining[0],remaining[1],remaining[2]);
 }
 
 } // namespace
@@ -164,7 +170,7 @@ ObjMesh parse_obj(std::string_view source,Color color) {
     if(source.size()>max_bytes)throw std::runtime_error("OBJ exceeds 16 MiB input limit.");
     if(source.starts_with("\xef\xbb\xbf"))source.remove_prefix(3);
     ObjMesh mesh;
-    std::size_t line_no=0,uv=0,normals=0;
+    std::size_t line_no=0,normals=0;
     while(!source.empty()){
         ++line_no;
         const auto newline=source.find('\n');
@@ -185,17 +191,24 @@ ObjMesh parse_obj(std::string_view source,Color color) {
             }
             bounded(p.x,line_no);bounded(p.y,line_no);bounded(p.z,line_no);
             mesh.vertices.push_back(p);
-        }else if(kind=="vt"||kind=="vn"){
-            if((kind=="vt"&&(fields.size()<2||fields.size()>4))||(kind=="vn"&&fields.size()!=4))
-                fail(line_no,"invalid texture/normal coordinate count");
-            auto& count=kind=="vt"?uv:normals;
-            if(count>=max_mesh_vertices)fail(line_no,"texture/normal capacity exceeded");
+        }else if(kind=="vt"){
+            if(fields.size()<2||fields.size()>4)fail(line_no,"invalid texture coordinate count");
+            if(mesh.uvs.size()>=max_mesh_vertices)fail(line_no,"texture coordinate capacity exceeded");
+            const double u=number(fields[1],line_no),v=fields.size()>=3?number(fields[2],line_no):0.;
+            bounded(u,line_no);bounded(v,line_no);bounded(1-v,line_no);
+            if(fields.size()==4)bounded(number(fields[3],line_no),line_no);
+            // Wavefront UV origin is lower-left; the rasterizer samples from
+            // upper-left, so convert once during import.
+            mesh.uvs.push_back({u,1-v});
+        }else if(kind=="vn"){
+            if(fields.size()!=4)fail(line_no,"invalid normal coordinate count");
+            if(normals>=max_mesh_vertices)fail(line_no,"normal capacity exceeded");
             for(std::size_t i=1;i<fields.size();++i)bounded(number(fields[i],line_no),line_no);
-            ++count;
+            ++normals;
         }else if(kind=="f"){
             if(fields.size()<4||fields.size()>max_polygon+1)fail(line_no,"face requires 3..64 corners");
-            std::vector<std::size_t> ids;ids.reserve(fields.size()-1);
-            for(std::size_t i=1;i<fields.size();++i)ids.push_back(corner(fields[i],mesh.vertices.size(),uv,normals,line_no));
+            std::vector<Corner> ids;ids.reserve(fields.size()-1);
+            for(std::size_t i=1;i<fields.size();++i)ids.push_back(corner(fields[i],mesh.vertices.size(),mesh.uvs.size(),normals,line_no));
             triangulate(mesh,ids,color,line_no);
         }else if(kind=="o"||kind=="g"||kind=="s"||kind=="usemtl"||kind=="mtllib"){
             // Metadata is ignored. In particular mtllib is NEVER opened.

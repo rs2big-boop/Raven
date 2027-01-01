@@ -28,6 +28,8 @@ struct Vec2 { double x, y; };
 struct Vec3 { double x, y, z; };
 struct Vec4 { double x, y, z, w; };
 struct MeshFace { std::array<std::size_t,3> indices; Color color; };
+struct TexturedMeshFace { std::array<std::size_t,3> indices, uv_indices; Color tint; };
+inline constexpr std::size_t missing_uv=static_cast<std::size_t>(-1);
 inline constexpr std::size_t max_mesh_vertices=65536;
 inline constexpr std::size_t max_mesh_faces=32768;
 
@@ -74,6 +76,8 @@ void line3(Handle, Vec3, Vec3, Color);
 void triangle3(Handle, Vec3, Vec3, Vec3, Color);
 // Indexed triangles; all vertices/indices are validated before drawing.
 void mesh3(Handle, std::span<const Vec3>, std::span<const MeshFace>);
+void textured_mesh3(Handle destination, Handle texture, std::span<const Vec3>,
+                    std::span<const Vec2>, std::span<const TexturedMeshFace>);
 void textured_triangle3(Handle destination, Handle texture, Vec3 a, Vec3 b, Vec3 c,
                         Vec2 uv_a, Vec2 uv_b, Vec2 uv_c, Color tint);
 // Lambert diffuse plus ambient. Direction points toward the light.
