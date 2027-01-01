@@ -1,0 +1,16 @@
+// Three draws of one retained asset; directional light is per draw.
+let c=gfx_canvas(720,400);gfx_clear(c,15,24,40);
+gfx_camera_ortho(c,[0,3,-9],[0,0,0],[0,1,0],5,0.1,50);
+let v=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+let f=[[0,2,1,108,201,195],[0,3,2,108,201,195],[4,5,6,108,201,195],[4,6,7,108,201,195],
+       [0,4,7,108,201,195],[0,7,3,108,201,195],[1,2,6,108,201,195],[1,6,5,108,201,195],
+       [0,1,5,108,201,195],[0,5,4,108,201,195],[3,7,6,108,201,195],[3,6,2,108,201,195]];
+let m=gfx_mesh3_create(v,f);let s=[0.78,0.78,0.78];let angles=[0.15,0.46,0];
+gfx_mesh3_draw_lit(c,m,s,angles,[-2.5,0,0],[-3,4,-5],0.22);
+gfx_mesh3_draw_lit(c,m,s,angles,[0,0,0],[3,3,-5],0.22);
+gfx_mesh3_draw_lit(c,m,s,angles,[2.5,0,0],[0,1,-1],1);
+gfx_text(c,20,17,"RAVEN / DIRECTIONAL LIGHT",3,111,215,208);
+gfx_text(c,20,50,"One immutable asset, three light settings",2,185,200,218);
+for x in [42,282,522]{gfx_rect(c,x,315,156,52,28,43,61);}
+gfx_text(c,55,332,"LIGHT A",2,232,230,172);gfx_text(c,295,332,"LIGHT B",2,232,230,172);gfx_text(c,535,332,"AMBIENT 1",2,232,230,172);
+println(gfx_mesh3_stats(m).faces);println(gfx_save_ppm(c,"raven-lit-mesh.ppm"));gfx_mesh3_close(m);gfx_close(c);

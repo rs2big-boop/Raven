@@ -1651,6 +1651,9 @@ void Interpreter::register_builtins() {
         graphics::draw_mesh3(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]));
         return Value();
     });
+    def("gfx_mesh3_draw_lit",7,[gfx_handle,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_mesh3_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]),gfx_vec3(a[5]),gfx_number(a[6]));return Value();
+    });
     def("gfx_mesh3_pick",6,[gfx_handle,gfx_vec2,gfx_vec3,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value {
         const auto hit=graphics::pick_mesh3(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec2(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]),gfx_vec3(a[5]));
         if(!hit)return Value();
@@ -1716,6 +1719,9 @@ void Interpreter::register_builtins() {
         auto mesh=gfx_textured_input(a[0],a[1],a[2]);
         return Value(static_cast<double>(graphics::create_textured_mesh3(
             std::move(mesh.vertices),std::move(mesh.uvs),std::move(mesh.faces))));
+    });
+    def("gfx_mesh_tex3_draw_lit",8,[gfx_handle,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_textured_mesh3_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_handle(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]),gfx_vec3(a[5]),gfx_vec3(a[6]),gfx_number(a[7]));return Value();
     });
     def("gfx_mesh_tex3_draw",6,[gfx_handle,gfx_vec3](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::draw_textured_mesh3(gfx_handle(a[0]),gfx_handle(a[1]),gfx_handle(a[2]),

@@ -2116,17 +2116,32 @@ void textured_triangle3(Handle dst,Handle src,Vec3 a,Vec3 b,Vec3 c0,
     if(dst==src)throw std::runtime_error("Texture and destination must be distinct canvases.");
     draw_triangle(c,{a,ua},{b,ub},{c0,uc},tint,&tex);
 }
-Color light3(Vec3 a,Vec3 b,Vec3 c,Vec3 direction,double ambient,Color base) {
-    validate(a);validate(b);validate(c);validate(direction);
+namespace {
+Vec3 checked_light(Vec3 direction,double ambient){
+    validate(direction);
     if(!std::isfinite(ambient)||ambient<0||ambient>1)
         throw std::runtime_error("Ambient light must be in 0..1.");
-    const auto l=unit(direction),normal=cross(minus(b,a),minus(c,a));
+    return unit(direction);
+}
+Color shade_face(Vec3 a,Vec3 b,Vec3 c,Vec3 unit_light,double ambient,Color base){
+    if(ambient==1)return base;
+    const auto normal=cross(minus(b,a),minus(c,a));
     const double magnitude=std::hypot(normal.x,normal.y,normal.z);
-    const double diffuse=magnitude>0?std::clamp(dot({normal.x/magnitude,normal.y/magnitude,normal.z/magnitude},l),0.,1.):0.;
+    const double diffuse=magnitude>0?std::clamp(dot({normal.x/magnitude,normal.y/magnitude,normal.z/magnitude},unit_light),0.,1.):0.;
     const double intensity=ambient+(1-ambient)*diffuse;
     auto shade=[=](uint8_t channel){return static_cast<uint8_t>(std::lround(channel*intensity));};
     return {shade(base.r),shade(base.g),shade(base.b),base.a};
 }
+Vec3 light_in_view(const View& view,Vec3 unit_light){
+    // Rotate the direction, without camera translation.
+    return {dot(unit_light,view.right),dot(unit_light,view.up),dot(unit_light,view.forward)};
+}
+}
+Color light3(Vec3 a,Vec3 b,Vec3 c,Vec3 direction,double ambient,Color base) {
+    validate(a);validate(b);validate(c);
+    return shade_face(a,b,c,checked_light(direction,ambient),ambient,base);
+}
+
 Vec3 rotate3(Vec3 p,int axis,double radians) {
     validate(p);
     if(axis<0||axis>2||!valid_component(radians))throw std::runtime_error("Invalid 3D rotation axis or angle.");
@@ -2252,6 +2267,25 @@ void draw_mesh3(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 translation){
         draw_triangle_view(canvas,{scratch[f.indices[0]]},{scratch[f.indices[1]]},
                            {scratch[f.indices[2]]},f.color);
 }
+void draw_mesh3_lit(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 translation,Vec3 direction,double ambient){
+    const auto l=checked_light(direction,ambient);
+    if(ambient==1){draw_mesh3(dst,id,scales,radians,translation);return;}
+    const auto rotations=model_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+    const auto* faces=std::get_if<std::vector<CompactMeshFace>>(&mesh.geometry);
+    if(!faces)throw std::runtime_error("Colored mesh draw requires a colored retained mesh.");
+    if(const auto bounds=transformed_mesh_bounds(canvas,mesh,scales,rotations,translation);bounds&&bounds_outside_view(canvas,*bounds)){
+        canvas.mark_external();return;
+    }
+    const auto& scratch=prepare_mesh_view(e,canvas,mesh,scales,rotations,translation);
+    const auto view_light=light_in_view(canvas.view,l);
+    canvas.mark_external();
+    for(const auto& f:*faces){
+        const auto a=scratch[f.indices[0]],b=scratch[f.indices[1]],c=scratch[f.indices[2]];
+        draw_triangle_view(canvas,{a},{b},{c},shade_face(a,b,c,view_light,ambient,f.color));
+    }
+}
 std::optional<MeshPick3> pick_mesh3(Handle dst,Handle id,Vec2 screen,Vec3 scales,Vec3 radians,Vec3 translation){
     if(!std::isfinite(screen.x)||!std::isfinite(screen.y))throw std::runtime_error("Mesh pick coordinates must be finite.");
     const auto rotations=model_rotations(scales,radians,translation);
@@ -2313,6 +2347,26 @@ void draw_textured_mesh3(Handle dst,Handle texture_id,Handle id,Vec3 scales,Vec3
         draw_triangle_view(canvas,{scratch[f.indices[0]],textured->uvs[f.uv_indices[0]]},
                            {scratch[f.indices[1]],textured->uvs[f.uv_indices[1]]},
                            {scratch[f.indices[2]],textured->uvs[f.uv_indices[2]]},f.tint,&texture);
+}
+void draw_textured_mesh3_lit(Handle dst,Handle texture_id,Handle id,Vec3 scales,Vec3 radians,Vec3 translation,Vec3 direction,double ambient){
+    const auto l=checked_light(direction,ambient);
+    if(ambient==1){draw_textured_mesh3(dst,texture_id,id,scales,radians,translation);return;}
+    const auto rotations=model_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& canvas=e.get(dst);const auto& texture=e.get(texture_id);const auto& mesh=e.get_mesh(id);
+    if(dst==texture_id)throw std::runtime_error("Texture and destination must be distinct canvases.");
+    const auto* textured=std::get_if<RetainedTextureGeometry>(&mesh.geometry);
+    if(!textured)throw std::runtime_error("Textured mesh draw requires a textured retained mesh.");
+    if(const auto bounds=transformed_mesh_bounds(canvas,mesh,scales,rotations,translation);bounds&&bounds_outside_view(canvas,*bounds)){
+        canvas.mark_external();return;
+    }
+    const auto& scratch=prepare_mesh_view(e,canvas,mesh,scales,rotations,translation);
+    const auto view_light=light_in_view(canvas.view,l);canvas.mark_external();
+    for(const auto& f:textured->faces){
+        const auto a=scratch[f.indices[0]],b=scratch[f.indices[1]],c=scratch[f.indices[2]];
+        draw_triangle_view(canvas,{a,textured->uvs[f.uv_indices[0]]},{b,textured->uvs[f.uv_indices[1]]},
+                           {c,textured->uvs[f.uv_indices[2]]},shade_face(a,b,c,view_light,ambient,f.tint),&texture);
+    }
 }
 namespace {
 std::array<PlaneRotation,6> model4_rotations(Vec4 scales,const std::array<double,6>& radians,Vec4 translation){

@@ -241,6 +241,11 @@ Handle create_mesh3(std::vector<Vec3>,std::vector<MeshFace>);
 Handle create_textured_mesh3(std::vector<Vec3>,std::vector<Vec2>,std::vector<TexturedMeshFace>);
 void close_mesh3(Handle mesh);
 void draw_mesh3(Handle destination,Handle mesh,Vec3 scale,Vec3 radians,Vec3 translation);
+// Flat directional Lambert lighting in world space; normals follow the
+// transformed face, including non-uniform or mirrored model scales.
+void draw_mesh3_lit(Handle destination,Handle mesh,Vec3 scale,Vec3 radians,
+                    Vec3 translation,Vec3 direction,double ambient);
+
 // Read-only geometric mesh picking in continuous screen coordinates. The
 // nearest triangle within the camera depth range wins (first face on ties).
 // Does not consult texture alpha, other objects, or the depth buffer.
@@ -249,6 +254,9 @@ std::optional<MeshPick3> pick_mesh3(Handle destination,Handle mesh,Vec2 screen,
                                      Vec3 scale,Vec3 radians,Vec3 translation);
 
 void draw_textured_mesh3(Handle destination,Handle texture,Handle mesh,Vec3 scale,Vec3 radians,Vec3 translation);
+void draw_textured_mesh3_lit(Handle destination,Handle texture,Handle mesh,Vec3 scale,
+                             Vec3 radians,Vec3 translation,Vec3 direction,double ambient);
+
 struct Mesh3Stats {std::size_t vertices,faces,storage_bytes,uvs;bool textured;};
 struct MeshResourceStats {std::size_t count,storage_bytes,scratch_bytes;};
 Mesh3Stats mesh3_stats(Handle mesh);

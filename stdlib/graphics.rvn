@@ -294,3 +294,6 @@ fn graphics_ui_set_alignment(tree,node,x,y){return gfx_ui_set_alignment(tree,nod
 fn graphics_ui_set_numbers(tree,updates) { return gfx_ui_set_numbers(tree,updates); }
 
 fn graphics_mesh3_pick(canvas,mesh,screen,scale,angles,translation) { return gfx_mesh3_pick(canvas,mesh,screen,scale,angles,translation); }
+
+fn graphics_mesh3_draw_lit(canvas,mesh,scale,angles,translation,light,ambient) { gfx_mesh3_draw_lit(canvas,mesh,scale,angles,translation,light,ambient); }
+fn graphics_mesh_tex3_draw_lit(canvas,texture,mesh,scale,angles,translation,light,ambient) { gfx_mesh_tex3_draw_lit(canvas,texture,mesh,scale,angles,translation,light,ambient); }

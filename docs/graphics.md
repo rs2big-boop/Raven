@@ -708,3 +708,17 @@ bound of its eight transformed corners skips wholly offscreen draws and
 ray misses before allocating or transforming shared vertex scratch. Tiny
 meshes and uncertain/out-of-range corners use the existing exact path.
 This is coarse object-level rejection, not per-triangle BVH or GPU culling.
+
+### Retained flat directional lighting
+
+Use `gfx_mesh3_draw_lit(canvas,mesh,scale,angles,translation,direction,ambient)`
+or `gfx_mesh_tex3_draw_lit(canvas,texture,mesh,scale,angles,translation,direction,ambient)`
+for Lambert illumination of a retained colored or textured asset. Direction
+is a nonzero world-space vector pointing toward the light; ambient is 0..1.
+Normals are computed from the transformed face, so non-uniform and mirrored
+scales affect orientation correctly, with ambient alone for degenerate
+faces. Colors/tints are shaded without changing alpha or retained asset
+contents. Ambient 1 takes the original unlit route. This is flat directional
+lighting, not smooth vertex normals, shadows, or physically-based shading.
+No extra retained per-mesh buffers are allocated; existing view scratch and
+coarse culling are reused.

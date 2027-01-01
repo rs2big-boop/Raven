@@ -4788,3 +4788,30 @@ TEST(GraphicsTest, DenseRetainedMeshBoundsRejectOffscreenDrawsAndPicksWithoutScr
     }
     gfx::close_mesh3(mesh);gfx::close_mesh3(textured);gfx::close(a);gfx::close(b);gfx::close(tex);EXPECT_EQ(gfx::mesh_resources().storage_bytes,initial.storage_bytes);
 }
+
+TEST(GraphicsTest, RetainedDirectionalLightingMatchesImmediateWorldNormalsAndPreservesAlpha){
+    auto a=gfx::canvas(100,80),b=gfx::canvas(100,80),tex=gfx::canvas(4,4);gfx::clear(tex,{180,150,120,200});
+    std::vector<gfx::Vec3> v{{-1,-1,0},{1,-1,0},{0,1,.2}};std::vector<gfx::MeshFace> f{{{0,1,2},{160,100,50,180}}};std::vector<gfx::Vec2> uv{{0,0},{1,0},{.5,1}};std::vector<gfx::TexturedMeshFace> tf{{{0,1,2},{0,1,2},f[0].color}};
+    auto m=gfx::create_mesh3(v,f),tm=gfx::create_textured_mesh3(v,uv,tf);const gfx::Vec3 light{1,2,3},zero{0,0,0},one{1,1,1};
+    for(double span:{0.,5.}){gfx::Camera camera{{2,1,-5},{0,0,0},{0,1,0},60,.1,30,span};gfx::set_camera(a,camera);gfx::set_camera(b,camera);
+        for(double sign:{1.,-1.}){gfx::Vec3 s{sign*1.1,.6,1.3},r{.3,-.4,.2},t{.1,-.2,.3};auto world=gfx::transform3(v,s,r,t);auto shaded=f;auto textured=tf;
+            shaded[0].color=gfx::light3(world[0],world[1],world[2],light,.25,f[0].color);textured[0].tint=shaded[0].color;EXPECT_EQ(shaded[0].color.a,f[0].color.a);
+            gfx::clear(a,{11,22,33});gfx::clear(b,{11,22,33});gfx::draw_mesh3_lit(a,m,s,r,t,light,.25);gfx::mesh3(b,world,shaded);for(int y=0;y<80;y++)for(int x=0;x<100;x++)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+            gfx::clear(a,{11,22,33});gfx::clear(b,{11,22,33});gfx::draw_textured_mesh3_lit(a,tex,tm,s,r,t,light,.25);gfx::textured_mesh3(b,tex,world,uv,textured);for(int y=0;y<80;y++)for(int x=0;x<100;x++)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+        }
+    }
+    auto rev=gfx::canvas_revision(a);EXPECT_THROW(gfx::draw_mesh3_lit(a,m,one,zero,zero,zero,.5),std::runtime_error);
+    EXPECT_THROW(gfx::draw_textured_mesh3_lit(a,tex,tm,one,zero,zero,light,1.1),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    gfx::clear(a,{1,2,3});gfx::clear(b,{1,2,3});gfx::draw_mesh3_lit(a,m,one,zero,zero,light,1);gfx::draw_mesh3(b,m,one,zero,zero);for(int y=0;y<80;y++)for(int x=0;x<100;x++)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    gfx::close_mesh3(m);gfx::close_mesh3(tm);gfx::close(a);gfx::close(b);gfx::close(tex);
+}
+TEST(GraphicsTest, RetainedDirectionalLightingScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let c=gfx_canvas(80,80);let m=gfx_mesh3_create([[-1,-1,0],[1,-1,0],[0,1,0]],[[0,1,2,200,100,60]]);
+        gfx_mesh3_draw_lit(c,m,[1,1,1],[0,0,0],[0,0,0],[0,0,1],0.25);println(gfx_get_pixel(c,40,40));
+        gfx_clear(c,0,0,0);gfx_mesh3_draw_lit(c,m,[1,1,1],[0,0,0],[0,0,0],[0,0,-1],0.25);println(gfx_get_pixel(c,40,40));
+        gfx_mesh3_close(m);gfx_close(c);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[200, 100, 60]\n[50, 25, 15]\n");EXPECT_EQ(ast.str(),vmout.str());
+}
