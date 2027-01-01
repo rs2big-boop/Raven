@@ -1,0 +1,25 @@
+// A live canvas can be displayed inside a retained application layout.
+let scene=gfx_canvas(160,90);
+gfx_clear(scene,16,31,53);
+gfx_rect(scene,0,60,160,30,30,72,81);
+gfx_rect(scene,0,72,160,18,19,50,64);
+gfx_rect(scene,10,36,34,24,55,101,120);
+gfx_rect(scene,48,26,34,34,44,87,111);
+gfx_rect(scene,88,42,48,18,70,110,126);
+gfx_rect(scene,112,10,21,21,243,192,104);
+gfx_text(scene,8,6,"PREVIEW",1,218,235,240);
+let t=gfx_ui_create(["column",0,0,0,12,8]);
+let title=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+let view=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+let button=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+gfx_ui_widget(t,title,["label","Raven live canvas",true,false,"center"]);
+gfx_ui_widget(t,view,["image","",true,false]);
+gfx_ui_widget(t,button,["button","Scene ready",true,false,"center"]);
+gfx_ui_layout(t,480,320);gfx_ui_damage(t,true);
+println(gfx_ui_image(t,view,scene,"contain",255));
+let c=gfx_canvas(480,320);
+println(gfx_ui_render(t,c,false),gfx_ui_render(t,c,false));
+gfx_rect(scene,55,48,12,12,108,220,190);
+println(gfx_ui_render(t,c,false),gfx_ui_render(t,c,false));
+println(gfx_save_ppm(c,"raven-image-widget.ppm"));
+gfx_ui_close(t);gfx_close(scene);gfx_close(c);

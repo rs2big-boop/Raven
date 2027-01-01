@@ -3685,3 +3685,90 @@ TEST(GraphicsTest, HiddenSubtreeBuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"[0, 25, 100, 75]\ntrue false false\n[0, 0, 100, 100] 2\nfalse\n[0, 25, 100, 75]\n");
     EXPECT_EQ(vmout.str(),ast.str());
 }
+
+TEST(GraphicsTest, RetainedImagesFitBlendAndTrackSourceUpdates) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    const auto source=gfx::canvas(4,2);gfx::clear(source,{240,10,20});
+    gfx::rectangle(source,2,0,2,2,{20,30,240});
+    const auto t=ui::create({D::Column,0,0,0,0,0});
+    const auto image=ui::add(t,0,{D::Leaf,0,40,0,0,0});
+    const auto button=ui::add(t,0,{D::Leaf,0,40,0,0,0});
+    ui::widget(t,image,{K::Image,"",true,false});ui::widget(t,button,{K::Button,"Save",true,false});
+    ui::layout(t,40,80);ui::damage_repaint(t,true);
+    const auto canvas=gfx::canvas(40,80),ref=gfx::canvas(40,80);
+    const auto initial=ui::stats(t);
+    ASSERT_TRUE(ui::image(t,image,source,gfx::UiImageFit::Contain,255));
+    EXPECT_FALSE(ui::image(t,image,source,gfx::UiImageFit::Contain,255));
+    ASSERT_TRUE(ui::render(t,canvas));EXPECT_FALSE(ui::render(t,canvas));
+    EXPECT_EQ(gfx::get_pixel(canvas,0,0),ui::Theme{}.panel);
+    EXPECT_EQ(gfx::get_pixel(canvas,0,10),(gfx::Color{240,10,20}));
+    EXPECT_EQ(gfx::get_pixel(canvas,19,29),(gfx::Color{240,10,20}));
+    EXPECT_EQ(gfx::get_pixel(canvas,20,29),(gfx::Color{20,30,240}));
+    EXPECT_EQ(gfx::get_pixel(canvas,39,30),ui::Theme{}.panel);
+    EXPECT_FALSE(ui::set_focus(t,image,false));
+    const auto button_color=gfx::get_pixel(canvas,0,45);
+    gfx::clear(source,{30,200,80});
+    EXPECT_TRUE(ui::dispatch_events(t,0,0,{}).redraw);
+    ASSERT_TRUE(ui::render(t,canvas));
+    EXPECT_EQ(ui::stats(t).last_paint_pixels,1600u);
+    EXPECT_EQ(gfx::get_pixel(canvas,0,10),(gfx::Color{30,200,80}));
+    EXPECT_EQ(gfx::get_pixel(canvas,0,45),button_color);
+    EXPECT_FALSE(ui::render(t,canvas));
+    ASSERT_TRUE(ui::image(t,image,source,gfx::UiImageFit::Stretch,128));
+    ASSERT_TRUE(ui::render(t,canvas));
+    const auto base=ui::Theme{}.panel;
+    const auto mix=[](int a,int b){return static_cast<std::uint8_t>((a*128+b*127+127)/255);};
+    EXPECT_EQ(gfx::get_pixel(canvas,0,0),(gfx::Color{mix(30,base.r),mix(200,base.g),mix(80,base.b)}));
+    ASSERT_TRUE(ui::render(t,ref,true));
+    for(int y=0;y<80;++y)for(int x=0;x<40;++x)EXPECT_EQ(gfx::get_pixel(canvas,x,y),gfx::get_pixel(ref,x,y));
+    EXPECT_EQ(ui::stats(t).layout_passes,initial.layout_passes);
+    EXPECT_EQ(ui::stats(t).widget_capacity_bytes,initial.widget_capacity_bytes);
+    EXPECT_EQ(ui::stats(t).images,1u);
+    EXPECT_GT(ui::stats(t).image_capacity_bytes,0u);
+    ASSERT_TRUE(ui::image(t,image,0,gfx::UiImageFit::Contain,255));
+    EXPECT_EQ(ui::stats(t).images,0u);EXPECT_EQ(ui::stats(t).image_capacity_bytes,0u);
+    EXPECT_EQ(ui::stats(t).image_paint_capacity_bytes,0u);
+    ui::close(t);gfx::close(canvas);gfx::close(ref);gfx::close(source);
+}
+
+TEST(GraphicsTest, RetainedImagesRejectClosedAndSelfSourcesAtomically) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto t=ui::create({D::Column,0,0,0,0,0});auto n=ui::add(t,0,{D::Leaf,0,20,1,0,0});
+    ui::widget(t,n,{K::Image,"",true,false});ui::layout(t,30,20);ui::damage_repaint(t,true);
+    const auto canvas=gfx::canvas(30,20),source=gfx::canvas(2,2);
+    gfx::clear(source,{10,20,30});ui::image(t,n,source,gfx::UiImageFit::Stretch,255);ui::render(t,canvas);
+    const auto revision=gfx::canvas_revision(canvas);
+    gfx::close(source);
+    EXPECT_THROW(ui::render(t,canvas),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(canvas),revision);
+    EXPECT_EQ(gfx::get_pixel(canvas,0,0),(gfx::Color{10,20,30}));
+    ui::set_shown(t,n,false);ui::layout(t,30,20);EXPECT_TRUE(ui::render(t,canvas));
+    ui::set_shown(t,n,true);ui::layout(t,30,20);
+    EXPECT_TRUE(ui::image(t,n,canvas,gfx::UiImageFit::Stretch,255));
+    const auto before=gfx::canvas_revision(canvas);
+    EXPECT_THROW(ui::render(t,canvas),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(canvas),before);
+    ui::widget(t,n,{K::Label,"Text",true,false});
+    EXPECT_EQ(ui::stats(t).images,0u);EXPECT_TRUE(ui::render(t,canvas));
+    ui::close(t);gfx::close(canvas);
+}
+
+TEST(GraphicsTest, RetainedImageBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);let n=gfx_ui_add(t,0,["leaf",0,20,1,0,0]);
+        gfx_ui_widget(t,n,["image","",true,false]);gfx_ui_layout(t,40,20);
+        let src=gfx_canvas(2,2);gfx_clear(src,80,120,160);
+        println(gfx_ui_image(t,n,src,"stretch",255),gfx_ui_image(t,n,src,"stretch",255));
+        let dst=gfx_canvas(40,20);println(gfx_ui_render(t,dst,false),gfx_ui_render(t,dst,false));
+        println(gfx_get_pixel(dst,0,0));gfx_clear(src,6,8,10);
+        println(gfx_ui_render(t,dst,false),gfx_get_pixel(dst,0,0));
+        println(gfx_ui_stats(t).images);gfx_ui_close(t);gfx_close(src);gfx_close(dst);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true false\ntrue false\n[80, 120, 160]\ntrue [6, 8, 10]\n1\n");
+    EXPECT_EQ(vmout.str(),ast.str());
+}

@@ -1179,12 +1179,15 @@ void font_text(Handle id,font::Handle font_id,int x,int y,std::string_view str,C
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
     font_text_clipped(c,font_id,x,y,str,color,0,0,c.width,c.height);
 }
+std::uint64_t canvas_revision(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);return e.get(id).revision;
+}
 std::uint64_t validate_ui_canvas(Handle id,int width,int height){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
     return c.revision;
 }
-std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage,std::optional<std::uint64_t> expected,std::span<const UiDamage> clips){
+std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage,std::optional<std::uint64_t> expected,std::span<const UiDamage> clips,std::span<UiImagePaint> images){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
     if(scale<1||scale>4)throw std::runtime_error("UI text scale must be 1..4.");
@@ -1226,6 +1229,17 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
             throw std::runtime_error("UI selection must align with grapheme boundaries.");
         if(p.font&&p.font!=last_font){font::validate(p.font);last_font=p.font;}
     }
+    // Check every image before clearing even a single destination pixel.
+    // Source/destination must be different; the same engine lock keeps
+    // all sampled pixels and their recorded revisions consistent.
+    std::size_t previous=0;bool first=true;
+    for(auto& image:images){
+        if(image.command>=widgets.size()||(!first&&image.command<=previous)||
+           image.source==id||image.fit>UiImageFit::Stretch)
+            throw std::runtime_error("Invalid UI image paint command.");
+        const auto& source=e.get(image.source);
+        image.revision=source.revision;previous=image.command;first=false;
+    }
     if(!region.width||!region.height)return c.revision;
     c.mark_ui(damage);
     if(!damage){std::fill(c.pixels.begin(),c.pixels.end(),background);c.reset_depth();}
@@ -1235,8 +1249,11 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
         if(!c.depth.empty())std::fill_n(c.depth.begin()+offset,region.width,0.f);
     }
     font::Handle measured_font=0;int measured_line_height=0;
+    std::size_t image_index=0;
     for(std::size_t i=0;i<widgets.size();++i){
         const auto& p=widgets[i];
+        const UiImagePaint* image=nullptr;
+        if(image_index<images.size()&&images[image_index].command==i)image=&images[image_index++];
         int cx0=std::max(p.x,region.x),cy0=std::max(p.y,region.y);
         int cx1=std::min(p.x+p.width,rx),cy1=std::min(p.y+p.height,ry);
         if(!clips.empty()){
@@ -1251,6 +1268,34 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
             if(x0<x1&&y0<y1)fill_rect(c,x0,y0,x1-x0,y1-y0,color);
         };
         if(p.fill)clipped_rect(p.x,p.y,p.width,p.height,p.background);
+        if(image){
+            // Nearest-neighbor sample in raw widget coordinates, then clip
+            // to the dirty region/scroll scissors. No intermediate surface.
+            const auto& source=e.get(image->source);
+            int iw=p.width,ih=p.height;
+            if(image->fit==UiImageFit::Contain){
+                if(static_cast<std::int64_t>(iw)*source.height>
+                   static_cast<std::int64_t>(ih)*source.width)
+                    iw=std::max(1,static_cast<int>(static_cast<std::int64_t>(ih)*source.width/source.height));
+                else ih=std::max(1,static_cast<int>(static_cast<std::int64_t>(iw)*source.height/source.width));
+            }
+            const int ix=p.x+(p.width-iw)/2,iy=p.y+(p.height-ih)/2;
+            const int x0=std::max(ix,cx0),x1=std::min(ix+iw,cx1);
+            const int y0=std::max(iy,cy0),y1=std::min(iy+ih,cy1);
+            if(image->opacity)for(int y=y0;y<y1;++y){
+                const auto sy=static_cast<std::size_t>(static_cast<std::int64_t>(y-iy)*source.height/ih);
+                for(int x=x0;x<x1;++x){
+                    const auto sx=static_cast<std::size_t>(static_cast<std::int64_t>(x-ix)*source.width/iw);
+                    const auto src=source.pixels[sy*source.width+sx];
+                    auto& dst=c.pixels[static_cast<std::size_t>(y)*width+x];
+                    const int alpha=(image->opacity*src.a+127)/255;
+                    if(alpha==255){dst={src.r,src.g,src.b,255};continue;}
+                    const auto mix=[alpha](int a,int b){return static_cast<std::uint8_t>((a*alpha+b*(255-alpha)+127)/255);};
+                    dst={mix(src.r,dst.r),mix(src.g,dst.g),mix(src.b,dst.b),255};
+                }
+            }
+            continue;
+        }
         if(p.focus){
             clipped_rect(p.x,p.y,p.width,1,p.accent);
             clipped_rect(p.x,p.y+p.height-1,p.width,1,p.accent);

@@ -66,6 +66,10 @@ struct Widget {
 };
 constexpr std::uint32_t hit_index_threshold=16;
 struct Placeholder {NodeId id;std::string text;};
+struct ImageState {
+    NodeId id;Handle source;UiImageFit fit;std::uint8_t opacity;
+    std::uint64_t revision=0;
+};
 struct HitGroup {NodeId parent,offset;};
 struct ScrollState {NodeId id;int offset=0,maximum=0;bool scrollbar=false;};
 bool contains(Rect b,int x,int y){
@@ -95,6 +99,8 @@ struct Tree {
     std::vector<Widget> widgets;
     // Sparse optional strings: normal widgets keep their existing record.
     std::vector<Placeholder> placeholders;
+    std::vector<ImageState> images;
+    std::vector<UiImagePaint> image_paint;
     std::vector<UiPaint> paint;
     Theme colors;
     font::Handle font_id=0;
@@ -547,11 +553,46 @@ struct Tree {
         if(w->spec.label.empty())invalidate(id);
         return true;
     }
+    auto image_at(NodeId id){
+        return std::lower_bound(images.begin(),images.end(),id,
+            [](const ImageState& image,NodeId key){return image.id<key;});
+    }
+    void erase_image(NodeId id){
+        if(images.empty())return;
+        auto it=image_at(id);
+        if(it==images.end()||it->id!=id)return;
+        images.erase(it);
+        if(images.empty()){
+            std::vector<ImageState>().swap(images);
+            std::vector<UiImagePaint>().swap(image_paint);
+        }
+    }
+    bool configure_image(NodeId id,Handle source,UiImageFit fit,std::uint8_t opacity){
+        get(id);const auto w=widget_at(id);
+        if(w==widgets.end()||w->id!=id||w->spec.kind!=WidgetKind::Image)
+            throw std::runtime_error("UI image requires an image widget.");
+        if(fit>UiImageFit::Stretch)throw std::runtime_error("Invalid UI image fit.");
+        auto it=image_at(id);
+        const bool exists=it!=images.end()&&it->id==id;
+        if(!source){if(!exists)return false;erase_image(id);invalidate(id);return true;}
+        const auto revision=graphics::canvas_revision(source);
+        if(exists&&it->source==source&&it->fit==fit&&it->opacity==opacity)return false;
+        const ImageState value{id,source,fit,opacity,revision};
+        if(exists)*it=value;else images.insert(it,value);
+        invalidate(id);return true;
+    }
+    void refresh_images(){
+        for(const auto& image:images){
+            const auto clip=visible_bounds(image.id);
+            if(!clip.width||!clip.height)continue;
+            if(graphics::canvas_revision(image.source)!=image.revision)invalidate(image.id);
+        }
+    }
     void configure(NodeId id,WidgetSpec spec) {
         auto& n=get(id);
         if(spec.label.size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
         if(spec.kind!=WidgetKind::Panel&&spec.kind!=WidgetKind::Label&&
-           spec.kind!=WidgetKind::Button&&spec.kind!=WidgetKind::CheckBox&&spec.kind!=WidgetKind::TextField&&spec.kind!=WidgetKind::Slider&&spec.kind!=WidgetKind::Progress)
+           spec.kind!=WidgetKind::Button&&spec.kind!=WidgetKind::CheckBox&&spec.kind!=WidgetKind::TextField&&spec.kind!=WidgetKind::Slider&&spec.kind!=WidgetKind::Progress&&spec.kind!=WidgetKind::Image)
             throw std::runtime_error("Invalid UI widget type.");
         if(spec.kind!=WidgetKind::Panel&&n.spec.direction!=Direction::Leaf)
             throw std::runtime_error("Only panels can be container widgets.");
@@ -560,6 +601,8 @@ struct Tree {
         if(spec.text_align>UiTextAlign::Right||
            (spec.kind==WidgetKind::TextField&&spec.text_align!=UiTextAlign::Left))
             throw std::runtime_error("Invalid UI text alignment (text fields are left-aligned).");
+        if(spec.kind==WidgetKind::Image&&(!spec.label.empty()||spec.text_align!=UiTextAlign::Left))
+            throw std::runtime_error("UI image widgets require an empty label and default alignment.");
         if(spec.kind==WidgetKind::TextField&&!detail::single_line_utf8(spec.label))
             throw std::runtime_error("UI text field requires valid single-line UTF-8.");
         const auto end=static_cast<std::uint16_t>(spec.kind==WidgetKind::TextField?spec.label.size():0);
@@ -570,6 +613,8 @@ struct Tree {
             if(drag==id)drag=no_node;
             if(it->spec.kind==WidgetKind::TextField&&spec.kind!=WidgetKind::TextField)
                 erase_placeholder(id);
+            if(it->spec.kind==WidgetKind::Image&&spec.kind!=WidgetKind::Image)
+                erase_image(id);
             if(it->spec.kind!=spec.kind||(spec.kind==WidgetKind::TextField&&it->spec.label!=spec.label)){
                 it->cursor=end;it->ascii=ascii;it->trailing=false;it->anchor=no_anchor;
             }
@@ -777,6 +822,7 @@ struct Tree {
     Event dispatch(PointerInput input,int tab,bool activate){
         require_layout();
         if(tab<-1||tab>1)throw std::runtime_error("UI tab direction requires -1, 0 or 1.");
+        refresh_images();
         drag=scroll_drag=no_node; // legacy pointer snapshot has no ordered capture
         const auto old_focus=focus,old_hover=hover;
         auto target=hit(input.x,input.y);
@@ -1026,6 +1072,7 @@ struct Tree {
                (e.action==UiAction::Insert?!detail::single_line_utf8(e.text):!e.text.empty()))
                 throw std::runtime_error("Invalid ordered UI event.");
         }
+        refresh_images();
         OrderedResult result;
         result.activations.reserve(std::count_if(events.begin(),events.end(),[](const auto& e){
             return e.action==UiAction::Press||e.action==UiAction::Activate;
@@ -1095,6 +1142,7 @@ struct Tree {
     bool render(Handle canvas,bool force){
         require_layout();
         if(font_id)font::validate(font_id);
+        refresh_images();
         const bool same_canvas=last_canvas==canvas;
         const auto revision=damage_enabled?graphics::validate_ui_canvas(canvas,width,height):0;
         const bool surface_matches=same_canvas&&(!damage_enabled||revision==last_revision);
@@ -1102,7 +1150,7 @@ struct Tree {
         const auto area=[](Rect b){return static_cast<std::uint64_t>(b.width)*b.height;};
         const bool partial=damage_enabled&&!force&&!full_damage&&surface_matches&&area(damage)>0&&
             area(damage)<=area({0,0,width,height})/2;
-        paint.clear();paint_clips.clear();
+        paint.clear();paint_clips.clear();image_paint.clear();
         // A large scrolling list may have only a few visible widgets.
         // Keep paint storage proportional to what is actually emitted.
         if(!partial&&visible.empty())paint.reserve(widgets.size());
@@ -1117,7 +1165,7 @@ struct Tree {
             const auto range_kind=s.kind==WidgetKind::Slider?UiRangeKind::Slider:
                                   s.kind==WidgetKind::Progress?UiRangeKind::Progress:UiRangeKind::None;
             const bool control=s.kind==WidgetKind::Button||s.kind==WidgetKind::CheckBox||field||range_kind!=UiRangeKind::None;
-            Color background=s.kind==WidgetKind::Panel?colors.panel:colors.button;
+            Color background=s.kind==WidgetKind::Panel||s.kind==WidgetKind::Image?colors.panel:colors.button;
             if(control){
                 if(!s.enabled)background=colors.disabled;
                 else if(w.id==hover)background=colors.hover;
@@ -1166,6 +1214,12 @@ struct Tree {
                 static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
                 static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,s.text_align});
             if(!scroll_states.empty())paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
+            if(s.kind==WidgetKind::Image&&clip.width&&clip.height){
+                const auto image=image_at(w.id);
+                if(image!=images.end()&&image->id==w.id)
+                    image_paint.push_back({paint.size()-1,image->source,image->fit,image->opacity,
+                        static_cast<std::uint32_t>(image-images.begin()),0});
+            }
         }
         // Scrollbars use the same clipped paint commands as panels. Their
         // reserved gutters never overlap descendant content, and only
@@ -1190,10 +1244,11 @@ struct Tree {
         // renderer never calls back into the UI registry. No text copies.
         const auto painted=graphics::paint_ui(canvas,width,height,colors.background,colors.scale,paint,
             partial?std::optional<UiDamage>{{damage.x,damage.y,damage.width,damage.height}}:std::nullopt,
-            partial?std::optional<std::uint64_t>{last_revision}:std::nullopt,paint_clips);
+            partial?std::optional<std::uint64_t>{last_revision}:std::nullopt,paint_clips,image_paint);
         // Another headless canvas writer may race the preflight. Retry
         // full, never leave an incomplete partial frame.
         if(!painted)return render(canvas,true);
+        for(const auto& image:image_paint)images[image.tag].revision=image.revision;
         last_revision=*painted;
         last_paint_pixels=partial?area(damage):area({0,0,width,height});
         paint_pixels+=last_paint_pixels;if(partial)++partial_paints;
@@ -1294,13 +1349,17 @@ Stats stats(TreeHandle h){
         label_bytes,t.paint_passes,t.paint_hits,t.partial_paints,t.paint_pixels,t.last_paint_pixels,
         t.hit_groups.capacity()*sizeof(HitGroup)+t.hit_order.capacity()*sizeof(NodeId),
         t.scroll_states.capacity()*sizeof(ScrollState)+t.visible.capacity()*sizeof(Rect)+t.paint_clips.capacity()*sizeof(UiDamage),
-        t.placeholders.capacity()*sizeof(Placeholder),placeholder_bytes};
+        t.placeholders.capacity()*sizeof(Placeholder),placeholder_bytes,
+        t.images.size(),t.images.capacity()*sizeof(ImageState),t.image_paint.capacity()*sizeof(UiImagePaint)};
 }
 void widget(TreeHandle h,NodeId id,WidgetSpec s){
     auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure(id,std::move(s));
 }
 bool placeholder(TreeHandle h,NodeId id,std::string text){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).configure_placeholder(id,std::move(text));
+}
+bool image(TreeHandle h,NodeId id,Handle source,UiImageFit fit,std::uint8_t opacity){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).configure_image(id,source,fit,opacity);
 }
 bool checked(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
@@ -1421,6 +1480,7 @@ WindowPollResult wait_window(TreeHandle h,Handle window,int timeout_ms){
     {
         auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
         t.require_layout();width=t.width;height=t.height;
+        t.refresh_images();
         idle=!t.redraw&&t.last_canvas==window&&(!t.damage_enabled||
             graphics::validate_ui_canvas(window,width,height)==t.last_revision);
     }

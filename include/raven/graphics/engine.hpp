@@ -84,6 +84,7 @@ bool window_available();
 Handle canvas(int width, int height);
 struct CanvasSize {int width,height;};
 CanvasSize canvas_size(Handle);
+std::uint64_t canvas_revision(Handle);
 // Headless surfaces only. Preserve the top-left overlap optionally; new
 // pixels are opaque black and dimension changes discard the depth buffer.
 bool resize_canvas(Handle,int width,int height,bool preserve);
@@ -148,13 +149,24 @@ struct UiPaint {
 };
 std::uint64_t validate_ui_canvas(Handle,int width,int height);
 struct UiDamage {int x,y,width,height;};
+enum class UiImageFit : std::uint8_t { Contain, Stretch };
+// Optional sparse image commands, ordered by their UiPaint index. The
+// renderer records the source revision under the same lock as the blit.
+struct UiImagePaint {
+    std::size_t command;
+    Handle source;
+    UiImageFit fit=UiImageFit::Contain;
+    std::uint8_t opacity=255;
+    std::uint32_t tag=0; // retained UI's opaque state slot
+    std::uint64_t revision=0;
+};
 // Upper bound for raw off-screen geometry in explicitly clipped paint batches.
 inline constexpr int max_ui_geometry=1<<28;
 // Returns the new canvas revision, or nullopt if an expected revision changed
 // before a partial repaint (no pixels are modified).
 std::optional<std::uint64_t> paint_ui(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>,
               std::optional<UiDamage> damage=std::nullopt,std::optional<std::uint64_t> expected=std::nullopt,
-              std::span<const UiDamage> clips={});
+              std::span<const UiDamage> clips={},std::span<UiImagePaint> images={});
 
 
 bool save_ppm(Handle, const std::string& path);

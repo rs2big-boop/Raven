@@ -771,7 +771,10 @@ void Interpreter::register_builtins() {
         (*m)["hit_index_capacity_bytes"]=Value(static_cast<double>(s.hit_index_capacity_bytes));
         (*m)["scroll_capacity_bytes"]=Value(static_cast<double>(s.scroll_capacity_bytes));
         (*m)["placeholder_capacity_bytes"]=Value(static_cast<double>(s.placeholder_capacity_bytes));
-        (*m)["placeholder_bytes"]=Value(static_cast<double>(s.placeholder_bytes));return Value(m);
+        (*m)["placeholder_bytes"]=Value(static_cast<double>(s.placeholder_bytes));
+        (*m)["images"]=Value(static_cast<double>(s.images));
+        (*m)["image_capacity_bytes"]=Value(static_cast<double>(s.image_capacity_bytes));
+        (*m)["image_paint_capacity_bytes"]=Value(static_cast<double>(s.image_paint_capacity_bytes));return Value(m);
     });
     const auto ui_bool=[](const Value& v) {
         if(!v.is_bool())throw std::runtime_error("UI flag expects a boolean.");
@@ -827,6 +830,7 @@ void Interpreter::register_builtins() {
         else if(name=="text")kind=WidgetKind::TextField;
         else if(name=="slider")kind=WidgetKind::Slider;
         else if(name=="progress")kind=WidgetKind::Progress;
+        else if(name=="image")kind=WidgetKind::Image;
         else throw std::runtime_error("Invalid UI widget type.");
         auto align=graphics::UiTextAlign::Left;
         if(spec.size()==5){
@@ -838,6 +842,15 @@ void Interpreter::register_builtins() {
         }
         graphics::ui::widget(ui_handle(a[0]),ui_node(a[1]),{kind,spec[1].as_string(),ui_bool(spec[2]),ui_bool(spec[3]),align});
         return Value();
+    });
+    def("gfx_ui_image",5,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[3].is_string())throw std::runtime_error("UI image fit expects contain or stretch.");
+        const auto& name=a[3].as_string();auto fit=graphics::UiImageFit::Contain;
+        if(name=="stretch")fit=graphics::UiImageFit::Stretch;
+        else if(name!="contain")throw std::runtime_error("Invalid UI image fit.");
+        const auto source=static_cast<graphics::Handle>(gfx_int(a[2],"UI image canvas",0,std::numeric_limits<int>::max()));
+        return Value(graphics::ui::image(ui_handle(a[0]),ui_node(a[1]),source,fit,
+            static_cast<std::uint8_t>(gfx_int(a[4],"UI image opacity",0,255))));
     });
     def("gfx_ui_placeholder",3,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         if(!a[2].is_string())throw std::runtime_error("UI placeholder expects a string.");

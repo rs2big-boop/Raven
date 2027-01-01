@@ -33,6 +33,7 @@ struct Stats {
     std::uint64_t partial_paints,paint_pixels,last_paint_pixels;
     std::size_t hit_index_capacity_bytes,scroll_capacity_bytes;
     std::size_t placeholder_capacity_bytes,placeholder_bytes;
+    std::size_t images,image_capacity_bytes,image_paint_capacity_bytes;
 };
 
 // Retained layout tree. Node IDs are stable until the tree is closed; root is 0.
@@ -65,7 +66,7 @@ ScrollbarInfo scrollbar_info(TreeHandle,NodeId);
 NodeId hit(TreeHandle, int x, int y);
 Stats stats(TreeHandle);
 
-enum class WidgetKind { Panel, Label, Button, CheckBox, TextField, Slider, Progress };
+enum class WidgetKind { Panel, Label, Button, CheckBox, TextField, Slider, Progress, Image };
 struct WidgetSpec {
     WidgetKind kind=WidgetKind::Label;
     std::string label;
@@ -84,6 +85,8 @@ struct Event {NodeId activated=no_node,focus=no_node,hover=no_node;bool checked=
 void widget(TreeHandle,NodeId,WidgetSpec);
 // Optional empty-field hint; not part of the editable value. Empty clears it.
 bool placeholder(TreeHandle,NodeId,std::string);
+// Borrow a live source canvas (0 unbinds). The caller owns the source.
+bool image(TreeHandle,NodeId,Handle,UiImageFit,std::uint8_t opacity);
 bool checked(TreeHandle,NodeId);
 bool set_checked(TreeHandle,NodeId,bool);
 bool enabled(TreeHandle,NodeId);

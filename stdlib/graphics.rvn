@@ -98,6 +98,7 @@ fn graphics_ui_widget_aligned(tree,node,kind,label,enabled,checked,alignment) {
     gfx_ui_widget(tree,node,[kind,label,enabled,checked,alignment]);
 }
 fn graphics_ui_placeholder(tree,node,text) { return gfx_ui_placeholder(tree,node,text); }
+fn graphics_ui_image(tree,node,canvas,fit,opacity) { return gfx_ui_image(tree,node,canvas,fit,opacity); }
 fn graphics_ui_focused(tree) { return gfx_ui_focused(tree); }
 fn graphics_ui_set_focus(tree,node,reveal) { return gfx_ui_set_focus(tree,node,reveal); }
 fn graphics_ui_render(tree,canvas,force) { return gfx_ui_render(tree,canvas,force); }

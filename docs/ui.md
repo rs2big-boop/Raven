@@ -85,7 +85,7 @@ measurements, not full window rendering or a comparison against Qt.
 
 Attach reusable widgets to layout nodes with
 `gfx_ui_widget(tree,node,[kind,label,enabled,checked])`. Supported kinds
-are `panel`, `label`, `button`, `checkbox` and `text`. Only panels can occupy
+are `panel`, `label`, `button`, `checkbox`, `text`, `slider`, `progress` and `image`. Only panels can occupy
 container nodes; other widgets use leaves. Labels are UTF-8 strings up to
 256 bytes (the current bitmap font renders unsupported characters as a
 fallback). Checked state applies only to checkboxes; use
@@ -147,6 +147,24 @@ its two measurements are full repaint and cached no-paint calls, not FPS
 of a visible desktop application. Accessibility, custom fonts,
 multi-window composition and comprehensive native signals remain future
 work.
+
+## Image views
+
+Use a leaf image widget with an empty label:
+`gfx_ui_widget(tree,node,["image","",true,false])`, then bind a source canvas
+with `gfx_ui_image(tree,node,source,"contain",255)`. Fit modes are
+`contain` (preserve aspect ratio and center on the panel background) and
+`stretch` (fill the widget). Opacity is 0–255. Setting source to 0 unbinds
+the image. The source may be a loaded PPM, a headless drawing surface, or a
+different window surface; its owner must keep it live while bound.
+
+Image views use nearest-neighbor sampling directly from the source under the
+renderer lock, without an intermediate image copy. A visible source revision
+change invalidates the image's region on the next poll, wait or render;
+hidden images do not redraw. A closed visible source or rendering it into
+itself raises an error before the destination is painted. Change values or
+unbind without relayout. Image binding/storage statistics are separate from
+ordinary nodes/widgets.
 
 ## Single-line text fields
 

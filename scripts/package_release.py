@@ -159,6 +159,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("ui_programmatic_focus_preview", "raven-programmatic-focus.ppm", 420, 200, "true 4\nhello@example.org\ntrue false\ntrue"),
         ("ui_widget_state_preview", "raven-widget-state.ppm", 420, 250, "true Raven\ntrue true\ntrue false\ntrue false\ntrue"),
         ("ui_hidden_preview", "raven-hidden-panel.ppm", 420, 260, "true false\nLocal account true\n[12, 106, 396, 42]\ntrue false\ntrue"),
+        ("ui_image_preview", "raven-image-widget.ppm", 480, 320, "true\ntrue false\ntrue false\ntrue"),
         ("ui_damage_preview", "raven-damage.ppm", 480, 180, "true\n1 33600\nfalse\ntrue"),
         ("ui_drag_preview", "raven-drag.ppm", 480, 180, "[0, 5]\ntrue\nfalse\ntrue\nCorvus graphics [6, 6]"),
         ("ui_selection_preview", "raven-selection.ppm", 480, 180, "[0, 14]\ntrue\nfalse\ntrue\nRaven desktop [13, 13]"),
