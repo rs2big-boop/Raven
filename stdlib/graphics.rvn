@@ -290,3 +290,5 @@ fn graphics_ui_reorder(tree,node,before=-1){return gfx_ui_reorder(tree,node,befo
 fn graphics_ui_tab_order(tree,order){return gfx_ui_tab_order(tree,order);}
 
 fn graphics_ui_set_alignment(tree,node,x,y){return gfx_ui_set_alignment(tree,node,x,y);}
+
+fn graphics_ui_set_numbers(tree,updates) { return gfx_ui_set_numbers(tree,updates); }

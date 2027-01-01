@@ -885,3 +885,14 @@ memory increase: specs remain 24 bytes and retained nodes 64 bytes. Wide
 grids with aligned children store sparse cell-track endpoints for binary
 hit search instead of assuming every widget fills its cell; clearing
 alignment releases that extra storage. See `examples/graphics/ui_child_alignment_preview.rvn`.
+
+### Bulk numeric updates for dashboards
+
+`gfx_ui_set_numbers(tree, [[node, value], ...])` updates sliders and progress
+indicators under one retained-tree lock, without relayout or a per-widget
+Raven call. Up to 8192 updates are accepted, each value in 0..1000. All
+entries are validated before mutation; duplicates apply in array order. The
+return value counts changed assignments, including repeated changes to the
+same node. Empty/unchanged batches return zero and do not repaint. Existing
+damage repaint and widget state rules still apply. Ascending adjacent widget
+IDs use a sequential lookup, and no extra retained per-widget storage is needed.

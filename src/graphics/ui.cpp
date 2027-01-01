@@ -3,6 +3,7 @@
 #include "raven/graphics/grapheme.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bitset>
 #include <limits>
 #include <mutex>
@@ -2032,6 +2033,31 @@ bool set_number(TreeHandle h,NodeId id,int value){
     if(it==t.widgets.end()||it->id!=id||(it->spec.kind!=WidgetKind::Slider&&it->spec.kind!=WidgetKind::Progress))
         throw std::runtime_error("UI numeric value requires a slider or progress bar.");
     return t.set_range(*it,value);
+}
+std::size_t set_numbers(TreeHandle h,std::span<const NumberUpdate> updates){
+    if(updates.size()>max_nodes)throw std::runtime_error("UI numeric batch exceeds 8192 updates.");
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    // Preflight all values and targets before touching any widget. Dense
+    // ascending IDs reuse the previous search position, while sparse or
+    // unordered requests use the existing logarithmic lookup.
+    std::array<std::uint16_t,max_nodes> indexes;
+    auto previous=t.widgets.end();
+    for(std::size_t i=0;i<updates.size();++i){
+        const auto u=updates[i];
+        if(u.value<0||u.value>ui_range_max)throw std::runtime_error("UI numeric value requires 0..1000.");
+        auto pos=t.widgets.end();
+        if(previous!=t.widgets.end()){
+            if(previous->id==u.node)pos=previous;
+            else if(previous->id<u.node){auto next=previous+1;if(next!=t.widgets.end()&&next->id==u.node)pos=next;}
+        }
+        if(pos==t.widgets.end())pos=t.widget_at(u.node);
+        if(pos==t.widgets.end()||pos->id!=u.node||(pos->spec.kind!=WidgetKind::Slider&&pos->spec.kind!=WidgetKind::Progress))
+            throw std::runtime_error("UI numeric value requires a slider or progress bar.");
+        indexes[i]=static_cast<std::uint16_t>(pos-t.widgets.begin());previous=pos;
+    }
+    std::size_t changed=0;
+    for(std::size_t i=0;i<updates.size();++i)changed+=t.set_range(t.widgets[indexes[i]],updates[i].value);
+    return changed;
 }
 font::CaretPosition caret(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);

@@ -137,6 +137,11 @@ std::string value(TreeHandle,NodeId);
 bool set_value(TreeHandle,NodeId,std::string_view);
 int number(TreeHandle,NodeId);
 bool set_number(TreeHandle,NodeId,int value);
+// Ordered, validated batch. Returns the number of changed assignments;
+// duplicate nodes are allowed and retain sequential semantics.
+struct NumberUpdate {NodeId node;int value;};
+std::size_t set_numbers(TreeHandle,std::span<const NumberUpdate>);
+
 struct Selection {std::size_t begin,end;};
 Selection selection(TreeHandle,NodeId);
 font::CaretPosition caret(TreeHandle,NodeId); // content-relative visual x

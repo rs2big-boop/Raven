@@ -957,6 +957,16 @@ void Interpreter::register_builtins() {
     def("gfx_ui_set_number",3,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::set_number(ui_handle(a[0]),ui_node(a[1]),gfx_int(a[2],"UI number",0,graphics::ui_range_max)));
     });
+    def("gfx_ui_set_numbers",2,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[1].is_array()||a[1].as_array()->size()>graphics::ui::max_nodes)
+            throw std::runtime_error("UI numeric updates require a bounded array.");
+        std::vector<graphics::ui::NumberUpdate> updates;updates.reserve(a[1].as_array()->size());
+        for(const auto& entry:*a[1].as_array()){
+            if(!entry.is_array()||entry.as_array()->size()!=2)throw std::runtime_error("UI numeric update requires [node,value].");
+            const auto& fields=*entry.as_array();updates.push_back({ui_node(fields[0]),gfx_int(fields[1],"UI number",0,graphics::ui_range_max)});
+        }
+        return Value(static_cast<double>(graphics::ui::set_numbers(ui_handle(a[0]),updates)));
+    });
     def("gfx_ui_value",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::value(ui_handle(a[0]),ui_node(a[1])));
     });

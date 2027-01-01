@@ -4712,3 +4712,35 @@ TEST(GraphicsTest, CrossAlignmentSurvivesScrollingVirtualRowsAndOrderedReveal) {
     u::virtual_rows(t,0,100,20);u::layout(t,80,22);EXPECT_EQ(u::rect(t,a).width,12);
     u::close(t);
 }
+
+TEST(GraphicsTest, BulkNumericUpdatesMatchSequentialDamageAndRejectInvalidBatches) {
+    namespace u=gfx::ui;using D=u::Direction;using K=u::WidgetKind;
+    auto a=u::create({D::Grid,0,0,0,2,1,8}),b=u::create({D::Grid,0,0,0,2,1,8});
+    auto ca=gfx::canvas(240,160),cb=gfx::canvas(240,160);
+    struct Guard{u::TreeHandle a,b;gfx::Handle ca,cb;~Guard(){u::close(a);u::close(b);gfx::close(ca);gfx::close(cb);}} guard{a,b,ca,cb};
+    for(int i=0;i<64;++i){auto x=u::add(a,0,{D::Leaf,8,8}),y=u::add(b,0,{D::Leaf,8,8});ASSERT_EQ(x,y);auto k=i%2?K::Slider:K::Progress;u::widget(a,x,{k,"N"});u::widget(b,y,{k,"N"});}
+    u::layout(a,240,160);u::layout(b,240,160);u::damage_repaint(a,true);u::damage_repaint(b,true);u::render(a,ca,true);u::render(b,cb,true);
+    std::mt19937 rng(42);std::vector<u::NumberUpdate> updates;
+    for(int frame=0;frame<30;frame++){
+        updates.clear();std::size_t changed=0;
+        for(int i=0;i<100;++i){u::NodeId id=1+rng()%64;int value=rng()%1001;updates.push_back({id,value});changed+=u::set_number(a,id,value);}
+        ASSERT_EQ(u::set_numbers(b,updates),changed);ASSERT_EQ(u::render(a,ca),u::render(b,cb));
+        for(int y=0;y<160;++y)for(int x=0;x<240;++x)ASSERT_EQ(gfx::get_pixel(ca,x,y),gfx::get_pixel(cb,x,y));
+    }
+    auto before=u::number(b,1);EXPECT_THROW(u::set_numbers(b,std::array<u::NumberUpdate,2>{{{1,(before+1)%1001},{99999,0}}}),std::runtime_error);EXPECT_EQ(u::number(b,1),before);
+    EXPECT_THROW(u::set_numbers(b,std::array<u::NumberUpdate,2>{{{1,(before+1)%1001},{2,1001}}}),std::runtime_error);EXPECT_EQ(u::number(b,1),before);
+    EXPECT_EQ(u::set_numbers(b,{}),0u);EXPECT_FALSE(u::render(b,cb));
+    EXPECT_EQ(u::stats(a).widget_capacity_bytes,u::stats(b).widget_capacity_bytes);
+}
+TEST(GraphicsTest, BulkNumericUpdatesScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let t=gfx_ui_create(["row",0,0,0,0,0]);let a=gfx_ui_add(t,0,["leaf",5,5,1,0,0]);let b=gfx_ui_add(t,0,["leaf",5,5,1,0,0]);
+        gfx_ui_widget(t,a,["slider","A",true,false]);gfx_ui_widget(t,b,["progress","B",true,false]);
+        println(gfx_ui_set_numbers(t,[[a,100],[b,300],[a,200]]));println(gfx_ui_number(t,a),gfx_ui_number(t,b));
+        println(gfx_ui_set_numbers(t,[[a,200],[b,300]]));gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(src);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;{Interpreter interp(ast);interp.interpret(statements);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"3\n200 300\n0\n");EXPECT_EQ(out.str(),ast.str());
+}
