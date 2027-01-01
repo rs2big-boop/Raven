@@ -149,3 +149,48 @@ fn graphics_present_stats(window) { return gfx_present_stats(window); }
 
 fn graphics_ui_number(tree,node) { return gfx_ui_number(tree,node); }
 fn graphics_ui_set_number(tree,node,value) { return gfx_ui_set_number(tree,node,value); }
+
+// Reusable fixed-height button-row pool for large logical lists. The model
+// stays in the application: bind_row(tree,slot,index) supplies visible data.
+// Consume activation mappings before calling refresh after each event poll.
+fn graphics_ui_virtual_list(tree,column,count,row_height,pool_size) {
+    assert(type(pool_size)=="number","Virtual pool size must be an integer");
+    assert(pool_size>=1&&pool_size<=8191&&floor(pool_size)==pool_size,"Virtual pool size must be 1..8191");
+    gfx_ui_scrollable(tree,column,true);gfx_ui_scrollbar(tree,column,true);
+    gfx_ui_virtual_rows(tree,column,count,row_height);
+    let slots=[];let i=0;
+    while i<pool_size {
+        let slot=gfx_ui_add(tree,column,["leaf",0,row_height,0,0,0]);
+        gfx_ui_widget(tree,slot,["button","",false,false]);push(slots,slot);i+=1;
+    }
+    return {tree:tree,column:column,slots:slots,first:-1};
+}
+fn graphics_ui_virtual_refresh(list,bind_row,force=false) {
+    assert(type(bind_row)=="function","Virtual row binder must be a function");
+    let rows=gfx_ui_virtual_range(list.tree,list.column);
+    assert(rows[1]-rows[0]<=len(list.slots),"Virtual row pool is too small for the viewport");
+    if(!force&&list.first==rows[0]){return false;}
+    // Rebinding changes logical index but not data; bind every active slot
+    // before the next event poll/render. If binding throws, leave first
+    // invalid so that callers can retry the complete refresh.
+    for slot in list.slots {gfx_ui_set_enabled(list.tree,slot,false);}
+    gfx_ui_virtual_start(list.tree,list.column,rows[0]);
+    try {
+        for slot in list.slots {
+            let index=gfx_ui_virtual_index(list.tree,list.column,slot);
+            if index>=0 {
+                gfx_ui_set_enabled(list.tree,slot,true);
+                bind_row(list.tree,slot,index);
+            }
+        }
+    } catch(err) {
+        // A partially rebound pool must not activate stale data if the
+        // caller catches the error. A later refresh retries all slots.
+        for slot in list.slots {gfx_ui_set_enabled(list.tree,slot,false);}
+        list.first=-1;throw err;
+    }
+    list.first=rows[0];return true;
+}
+fn graphics_ui_virtual_activation(list,node) {
+    return gfx_ui_virtual_index(list.tree,list.column,node);
+}

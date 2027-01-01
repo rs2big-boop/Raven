@@ -683,7 +683,17 @@ batch cannot activate an unrelated newly recycled item. The application consumes
 old events **before** rebinding. Only the pool's nodes, widgets and a sparse
 virtual-column record are retained; logical count does not allocate per-row
 storage. `scroll_capacity_bytes` includes that optional metadata. Run `raven --vm examples/graphics/ui_virtual_rows_preview.rvn` for a
-headless one-million-record preview. The
+headless one-million-record preview. For a runnable window with event waiting,
+selection and scrollbar/wheel input, run `raven run examples/graphics/ui_virtual_rows_window.rvn`.
+The `stdlib/graphics` helpers `graphics_ui_virtual_list`,
+`graphics_ui_virtual_refresh(list,bind_row,force=false)` and
+`graphics_ui_virtual_activation(list,node)` manage a reusable button-row pool.
+The binder receives `(tree,slot,logical_index)` and updates the row data;
+force a refresh if data changes without scrolling. A too-small pool reports
+an error instead of silently leaving rows unbound; a failed binder disables
+all slots and can be retried. Binders update row data without polling input.
+Consume activation events before refresh, as in the window example.
+The
 `ui_virtual_rows_bench` target compares a 1,000-row retained list with a small
 pool using identical pixel output and reports a separate 1,000,000-row extent
 with the same pool. Software timings and tree allocations are not desktop FPS

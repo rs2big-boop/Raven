@@ -4013,3 +4013,26 @@ TEST(GraphicsTest, VirtualRowsBuiltinsMatchInterpreterAndVM) {
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[0, 25999878] [0, 5]\n[500000, 500005] 0\n500000 [0, 0, 88, 19] 9\n");EXPECT_EQ(out.str(),ast.str());
 }
+
+TEST(GraphicsTest, StdlibVirtualListConsumesMappingBeforeRefreshAndRetriesBinder) {
+    const std::string source=R"RVN(
+        import "stdlib/graphics";
+        let t=gfx_ui_create(["column",0,0,0,0,2]);
+        let list=graphics_ui_virtual_list(t,0,1000000,24,8);
+        fn bind(tree,slot,index){gfx_ui_widget(tree,slot,["button",str(index),true,false]);}
+        gfx_ui_layout(t,100,100);println(graphics_ui_virtual_refresh(list,bind),graphics_ui_virtual_refresh(list,bind));
+        println(graphics_ui_virtual_activation(list,list.slots[0]));
+        let e=gfx_ui_dispatch_events(t,{"mouse_x":10,"mouse_y":10,"ui_events":[[26,10,10,"",500],[7,10,10,""]]});
+        println(len(e.activations),graphics_ui_virtual_activation(list,list.slots[0]));
+        try {graphics_ui_virtual_refresh(list,fn(a,b,c){throw "retry";});}catch(err){println("retry");}
+        println(gfx_ui_enabled(t,list.slots[0]));
+        println(graphics_ui_virtual_refresh(list,bind),graphics_ui_virtual_activation(list,list.slots[0]));
+        let press=gfx_ui_dispatch_events(t,{"mouse_x":10,"mouse_y":10,"ui_events":[[7,10,10,""]]});
+        println(len(press.activations),graphics_ui_virtual_activation(list,press.activations[0][0]));
+        try {graphics_ui_virtual_refresh(list,fn(a,b,c){throw "forced";},true);}catch(err){println(gfx_ui_enabled(t,list.slots[0]));}
+        println(graphics_ui_virtual_refresh(list,bind),gfx_ui_stats(t).nodes);gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream out;Interpreter interp(out);interp.interpret(statements);
+    EXPECT_EQ(out.str(),"true false\n0\n0 0\nretry\nfalse\ntrue 19\n1 19\nfalse\ntrue 9\n");
+}

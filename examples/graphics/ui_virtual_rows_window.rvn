@@ -1,0 +1,33 @@
+// Real event-loop sample: one million records with an 18-row reusable pool.
+import "stdlib/graphics";
+let W=480;let H=300;let w=gfx_open("Raven / Million-record list",W,H);
+let t=gfx_ui_create(["column",0,0,0,16,8]);
+let title=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+let column=gfx_ui_add(t,0,["column",0,0,1,4,2]);
+let status=gfx_ui_add(t,0,["leaf",0,28,0,0,0]);
+gfx_ui_widget(t,title,["label","Virtual list / 1,000,000 records",true,false,"center"]);
+gfx_ui_widget(t,column,["panel","",true,false]);
+gfx_ui_widget(t,status,["label","Scroll and select a logical record",true,false]);
+let list=graphics_ui_virtual_list(t,column,1000000,28,18);
+fn bind_record(tree,slot,index){gfx_ui_widget(tree,slot,["button","Record "+str(index+1),true,false]);}
+gfx_ui_layout(t,W,H);gfx_ui_damage(t,true);gfx_ui_input(w,true);gfx_ui_drag_input(w,true);gfx_ui_wheel_input(w,true);
+gfx_ui_set_scroll(t,column,15000005);graphics_ui_virtual_refresh(list,bind_record);
+let running=true;let frames=0;
+while running {
+    let e=gfx_ui_wait(t,w,100);
+    if(e.quit||gfx_key(w,"Escape")){running=false;continue;}
+    // Consume logical indexes from the old bindings before recycling slots.
+    for a in e.activations {
+        let index=graphics_ui_virtual_activation(list,a[0]);
+        if index>=0 {gfx_ui_widget(t,status,["label","Selected record "+str(index+1),true,false]);}
+    }
+    graphics_ui_virtual_refresh(list,bind_record);
+    if(gfx_ui_render(t,w,false)||e.exposed){gfx_present(w);}
+    frames+=1;
+    if(get_env("RAVEN_UI_SMOKE")=="1"){
+        if frames==1 {gfx_ui_set_scroll(t,column,gfx_ui_scroll_info(t,column)[1]);}
+        if frames>=3 {running=false;}
+    }
+}
+println(gfx_ui_stats(t).nodes,gfx_ui_virtual_range(t,column));
+gfx_ui_close(t);gfx_close(w);
