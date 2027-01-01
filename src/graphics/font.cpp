@@ -1,6 +1,7 @@
 #include "raven/graphics/font.hpp"
 #include "raven/graphics/utf8.hpp"
 #include "raven/graphics/shaping.hpp"
+#include "raven/graphics/grapheme.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -211,8 +212,9 @@ struct Face {
         shape_bytes+=shape_lru.front().bytes();return shape_lru.front().layout;
     }
     Metrics layout(std::string_view text,const void* context,GlyphVisitor visit){
-        if(text.size()>max_text||!detail::single_line_utf8(text))
-            throw std::runtime_error("Font text requires up to 4096 bytes of valid single-line UTF-8.");
+        if(text.size()>max_text)throw std::runtime_error("Font text exceeds 4096 bytes.");
+        // A shaped cache hit is already validated. The shaper validates
+        // every cache miss; do not rescan hot shaped labels on every paint.
         if(shaper){
             const auto& shaped=shaped_layout(text);
             if(visit)for(const auto& p:shaped.glyphs){
@@ -222,6 +224,7 @@ struct Face {
             }
             return {shaped.width,line_height,ascender};
         }
+        if(!detail::single_line_utf8(text))throw std::runtime_error("Font text requires valid single-line UTF-8.");
         int pen=0;FT_UInt previous=0;
         for(std::size_t p=0;p<text.size();){
             const auto n=detail::utf8_width(text,p);
@@ -314,16 +317,32 @@ Metrics layout(Handle h,std::string_view text,const void* context,GlyphVisitor v
 #endif
 }
 Metrics measure(Handle h,std::string_view text){return layout(h,text,nullptr,nullptr);}
-int caret(Handle h,std::string_view text,std::size_t byte){
+CaretPosition visual_caret(Handle h,std::string_view text,std::size_t byte,bool trailing){
 #ifdef RAVEN_FREETYPE_HEADERS
-    if(text.size()>max_text||!detail::single_line_utf8(text)||byte>text.size()||
+    if(text.size()>max_text||byte>text.size()||
        (byte<text.size()&&(static_cast<unsigned char>(text[byte])&0xc0)==0x80))
         throw std::runtime_error("Font caret requires a valid UTF-8 byte boundary.");
     auto& r=registry();std::lock_guard lock(r.mutex);auto& f=r.get(h);
-    if(f.shaper)return f.shaped_layout(text).caret(byte);
-    return f.layout(text.substr(0,byte),nullptr,nullptr).width;
+    if(f.shaper){auto p=f.shaped_layout(text).visual_caret(byte,trailing);return {p.byte,p.x,p.trailing};}
+    if(!detail::single_line_utf8(text))throw std::runtime_error("Font caret requires valid single-line UTF-8.");
+    return {byte,f.layout(text.substr(0,byte),nullptr,nullptr).width,false};
 #else
-    (void)h;(void)text;(void)byte;unavailable();
+    (void)h;(void)text;(void)byte;(void)trailing;unavailable();
+#endif
+}
+int caret(Handle h,std::string_view text,std::size_t byte){return visual_caret(h,text,byte).x;}
+CaretPosition move_visual(Handle h,std::string_view text,std::size_t byte,bool trailing,int direction){
+#ifdef RAVEN_FREETYPE_HEADERS
+    if(text.size()>max_text||byte>text.size()||(direction!= -1&&direction!=1))
+        throw std::runtime_error("Visual caret movement requires a grapheme boundary and direction -1 or 1.");
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& f=r.get(h);
+    if(f.shaper){auto p=f.shaped_layout(text).move_visual(byte,trailing,direction);return {p.byte,p.x,p.trailing};}
+    if(!detail::single_line_utf8(text)||grapheme::at_or_after(text,byte)!=byte)
+        throw std::runtime_error("Visual caret movement requires a grapheme boundary.");
+    const auto next=direction<0?grapheme::previous(text,byte):grapheme::next(text,byte);
+    return {next,f.layout(text.substr(0,next),nullptr,nullptr).width,false};
+#else
+    (void)h;(void)text;(void)byte;(void)trailing;(void)direction;unavailable();
 #endif
 }
 Stats stats(Handle h){

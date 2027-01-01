@@ -8,15 +8,18 @@
 namespace gfx=raven::graphics;
 namespace ui=gfx::ui;
 using Clock=std::chrono::steady_clock;
-int main(){
+int main(int argc,char** argv){
     auto tree=ui::create({ui::Direction::Row,0,0,0,0,0});
     auto field=ui::add(tree,0,{ui::Direction::Leaf,0,0,1,0,0});
     ui::layout(tree,400,32);
-    const auto run=[&](std::string text,const char* name){
+    const auto run=[&](std::string text,const char* name,bool visual=false){
         ui::widget(tree,field,{ui::WidgetKind::TextField,text,true,false});
         // Explicitly focus the single field; leave the cursor at its end.
         ui::dispatch(tree,{0,0,5,5,true},0,false);
-        const std::array edits{gfx::TextEdit{gfx::EditAction::Left,""},gfx::TextEdit{gfx::EditAction::Right,""}};
+        if(visual)ui::edit(tree,std::array{gfx::TextEdit{gfx::EditAction::Home,""}});
+        const auto before=ui::caret(tree,field);
+        const std::array edits{gfx::TextEdit{visual?gfx::EditAction::VisualLeft:gfx::EditAction::Left,""},
+                               gfx::TextEdit{visual?gfx::EditAction::VisualRight:gfx::EditAction::Right,""}};
         std::vector<double> times;
         for(int sample=0;sample<8;++sample){
             auto start=Clock::now();
@@ -24,12 +27,21 @@ int main(){
             auto elapsed=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
             if(sample)times.push_back(elapsed);
         }
-        if(ui::value(tree,field)!=text)std::terminate();
+        const auto after=ui::caret(tree,field);
+        if(ui::value(tree,field)!=text||before.byte!=after.byte||before.x!=after.x||before.trailing!=after.trailing)std::terminate();
         std::sort(times.begin(),times.end());
         std::cout<<name<<" bytes="<<text.size()<<" median_100000_left_right_ms="<<times[3]<<"\n";
     };
     run(std::string(240,'a'),"ascii");
     std::string marked;for(int i=0;i<60;++i)marked+="\xd7\xa9\xd6\xb8";
     run(marked,"hebrew_marked");
+    if(argc>1){
+        if(!gfx::font::shaping_available())return 3;
+        auto font=gfx::font::load_shaped(argv[1],16);ui::set_font(tree,font);
+        run(marked,"hebrew_visual",true);
+        const auto s=gfx::font::stats(font);
+        std::cout<<"shape_cache_bytes="<<s.shape_bytes<<" shape_hits="<<s.shape_hits<<" shape_misses="<<s.shape_misses<<"\n";
+        ui::set_font(tree,0);gfx::font::close(font);
+    }
     ui::close(tree);
 }

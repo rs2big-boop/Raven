@@ -5,6 +5,7 @@ All notable changes to the Raven programming language are documented in this fil
 ## [Unreleased]
 
 ### Added
+- Visual Left/Right navigation for shaped text fields, mixed-direction caret affinity and grapheme-safe ligature-internal caret stops.
 - Unicode 17 default extended-grapheme navigation, deletion and insertion-boundary snapping in retained text fields, with a compact generated table and ASCII fast path.
 - Optional HarfBuzz and FriBidi single-line shaping, visual RTL/mixed script runs, cluster-based caret positions and bounded shaped-layout cache.
 - Optional FreeType scalable Unicode glyph rasterization, bounded LRU glyph masks, and retained UI font selection with bitmap fallback.

@@ -176,6 +176,17 @@ TEST(GraphicsSDL2ABI, OrderedFocusAndTextSurviveSamePoll) {
     const auto result=ui::dispatch_events(t,input.mouse_x,input.mouse_y,input.ui_events);
     EXPECT_EQ(ui::value(t,a),"XZ");EXPECT_EQ(ui::value(t,b),"Y!");
     EXPECT_EQ(result.focus,b);EXPECT_FALSE(input.ui_overflow);
+    SDL_Event left{};left.key.type=SDL_KEYDOWN;left.key.keysym.scancode=SDL_SCANCODE_LEFT;
+    SDL_Event right{};right.key.type=SDL_KEYDOWN;right.key.keysym.scancode=SDL_SCANCODE_RIGHT;
+    right.key.repeat=1;
+    ASSERT_EQ(SDL_PushEvent(&left),1);ASSERT_EQ(SDL_PushEvent(&right),1);
+    const auto arrows=gfx::poll(window);
+    ASSERT_EQ(arrows.ui_events.size(),2u);ASSERT_EQ(arrows.text_events.size(),2u);
+    EXPECT_EQ(arrows.ui_events[0].action,A::VisualLeft);EXPECT_EQ(arrows.ui_events[1].action,A::VisualRight);
+    EXPECT_EQ(arrows.text_events[0].action,gfx::EditAction::Left);EXPECT_EQ(arrows.text_events[1].action,gfx::EditAction::Right);
+    ui::dispatch_events(t,arrows.mouse_x,arrows.mouse_y,arrows.ui_events);
+    EXPECT_EQ(ui::caret(t,b).byte,2u);EXPECT_EQ(ui::value(t,b),"Y!");
+
     // Ordered prefix spans multiple SDL peep batches; old text cap is separate.
     for(std::size_t i=0;i<gfx::max_ui_events+10;++i)ASSERT_EQ(text("x"),1);
     const auto full=gfx::poll(window);EXPECT_EQ(full.ui_events.size(),gfx::max_ui_events);

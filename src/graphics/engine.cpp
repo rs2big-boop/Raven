@@ -599,7 +599,9 @@ Input poll(Handle id) {
         result.ui_events.push_back({action,x,y,std::string(text)});
     };
     auto append_edit=[&](EditAction action,std::string_view text={}){
-        append_ui(static_cast<UiAction>(action),0,0,text);
+        const auto ordered=action==EditAction::Left?UiAction::VisualLeft:
+                           action==EditAction::Right?UiAction::VisualRight:static_cast<UiAction>(action);
+        append_ui(ordered,0,0,text);
         if(result.text_events.size()>=max_text_events){result.text_overflow=true;return;}
         result.text_events.push_back({action,std::string(text)});
     };

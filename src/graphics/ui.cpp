@@ -35,6 +35,7 @@ struct Widget {
     WidgetSpec spec;
     std::uint16_t cursor=0;
     bool ascii=true; // text fields reject controls, so ASCII has one byte per cluster
+    bool trailing=false; // affinity at a mixed-direction visual boundary
 };
 struct Tree {
     std::vector<Node> nodes;
@@ -178,7 +179,7 @@ struct Tree {
         auto it=widget_at(id);
         if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec),end,ascii});redraw=true;}
         else if(it->spec!=spec){
-            if(it->spec.label!=spec.label||it->spec.kind!=spec.kind){it->cursor=end;it->ascii=ascii;}
+            if(it->spec.label!=spec.label||it->spec.kind!=spec.kind){it->cursor=end;it->ascii=ascii;it->trailing=false;}
             it->spec=std::move(spec);redraw=true;
         }
         if(focus==id&&!interactive(id)){focus=no_node;redraw=true;}
@@ -230,7 +231,7 @@ struct Tree {
         require_layout();
         if(events.size()>max_text_events)throw std::runtime_error("Too many UI text events.");
         for(const auto& e:events){
-            if(e.action<EditAction::Insert||e.action>EditAction::End||
+            if(e.action<EditAction::Insert||e.action>EditAction::VisualRight||
                e.text.size()>256||(e.action==EditAction::Insert?!detail::single_line_utf8(e.text):!e.text.empty()))
                 throw std::runtime_error("Invalid UI text event.");
         }
@@ -244,25 +245,33 @@ struct Tree {
             if(!w.ascii){w.ascii=ascii_only(s);if(!w.ascii)cursor=grapheme::at_or_after(s,cursor);}
         };
         for(const auto& e:events){
-            auto previous=cursor;
+            auto previous=cursor;const bool previous_trailing=w.trailing;
             switch(e.action){
                 case EditAction::Insert:
                     if(!e.text.empty()&&e.text.size()<=256-s.size()){
                         s.insert(cursor,e.text);cursor+=e.text.size();
                         w.ascii=w.ascii&&ascii_only(e.text);
                         if(!w.ascii)cursor=grapheme::at_or_after(s,cursor);
-                        changed=true;
+                        w.trailing=false;changed=true;
                     }break;
                 case EditAction::Backspace:
-                    if(cursor){cursor=left();s.erase(cursor,previous-cursor);normalize_after_delete();changed=true;}break;
+                    if(cursor){cursor=left();s.erase(cursor,previous-cursor);normalize_after_delete();w.trailing=false;changed=true;}break;
                 case EditAction::Delete:
-                    if(cursor<s.size()){s.erase(cursor,right()-cursor);normalize_after_delete();changed=true;}break;
-                case EditAction::Left:cursor=left();break;
-                case EditAction::Right:cursor=right();break;
-                case EditAction::Home:cursor=0;break;
-                case EditAction::End:cursor=s.size();break;
+                    if(cursor<s.size()){s.erase(cursor,right()-cursor);normalize_after_delete();w.trailing=false;changed=true;}break;
+                case EditAction::Left:cursor=left();w.trailing=false;break;
+                case EditAction::Right:cursor=right();w.trailing=false;break;
+                case EditAction::Home:cursor=0;w.trailing=false;break;
+                case EditAction::End:cursor=s.size();w.trailing=false;break;
+                case EditAction::VisualLeft:case EditAction::VisualRight:{
+                    const int direction=e.action==EditAction::VisualLeft?-1:1;
+                    if(font_id){
+                        auto p=font::move_visual(font_id,s,cursor,w.trailing,direction);
+                        cursor=p.byte;w.trailing=p.trailing;
+                    }else{cursor=direction<0?left():right();w.trailing=false;}
+                    break;
+                }
             }
-            changed=changed||cursor!=previous;
+            changed=changed||cursor!=previous||w.trailing!=previous_trailing;
         }
         w.cursor=static_cast<std::uint16_t>(cursor);
         if(changed)redraw=true;
@@ -273,7 +282,7 @@ struct Tree {
         if(events.size()>max_ui_events)throw std::runtime_error("Too many ordered UI events.");
         // Validate the complete batch before changing any state.
         for(const auto& e:events){
-            if(e.action<UiAction::Insert||e.action>UiAction::Activate||e.text.size()>256||
+            if(e.action<UiAction::Insert||e.action>UiAction::VisualRight||e.text.size()>256||
                (e.action==UiAction::Insert?!detail::single_line_utf8(e.text):!e.text.empty()))
                 throw std::runtime_error("Invalid ordered UI event.");
         }
@@ -292,8 +301,10 @@ struct Tree {
         if(focus!=no_node&&!interactive(focus)){focus=no_node;redraw=true;}
         for(const auto& e:events){
             const auto old_focus=focus;
-            if(e.action<=UiAction::End){
-                const TextEdit edit_event{static_cast<EditAction>(e.action),e.text};
+            if(e.action<=UiAction::End||e.action==UiAction::VisualLeft||e.action==UiAction::VisualRight){
+                const auto action=e.action==UiAction::VisualLeft?EditAction::VisualLeft:
+                    e.action==UiAction::VisualRight?EditAction::VisualRight:static_cast<EditAction>(e.action);
+                const TextEdit edit_event{action,e.text};
                 edit(std::span<const TextEdit>(&edit_event,1));
             }else if(e.action==UiAction::Press){
                 const auto pressed=hit(e.x,e.y);
@@ -331,7 +342,7 @@ struct Tree {
             const auto selected=font_id&&detail::single_line_utf8(visible)?font_id:0;
             if(field&&w.id==focus){
                 if(selected){
-                    const int pos=font::caret(selected,visible,w.cursor);
+                    const int pos=font::visual_caret(selected,visible,w.cursor,w.trailing).x;
                     const int max_px=std::max(0,b.width-10);
                     scroll=std::max(0,pos-max_px);caret=pos-scroll;
                 }else{
@@ -420,13 +431,22 @@ std::string value(TreeHandle h,NodeId id){
         throw std::runtime_error("UI value requires a text field.");
     return it->spec.label;
 }
+font::CaretPosition caret(TreeHandle h,NodeId id){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    auto it=t.widget_at(id);
+    if(it==t.widgets.end()||it->id!=id||it->spec.kind!=WidgetKind::TextField)
+        throw std::runtime_error("UI caret requires a text field.");
+    if(t.font_id)return font::visual_caret(t.font_id,it->spec.label,it->cursor,it->trailing);
+    int column=0;for(std::size_t p=0;p<it->cursor;p+=detail::utf8_width(it->spec.label,p))++column;
+    return {it->cursor,column*6*t.colors.scale,false};
+}
 bool edit(TreeHandle h,std::span<const TextEdit> events){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).edit(events);
 }
 void set_font(TreeHandle h,font::Handle value){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     if(value)font::validate(value);
-    if(t.font_id!=value){t.font_id=value;t.redraw=true;}
+    if(t.font_id!=value){t.font_id=value;for(auto& w:t.widgets)w.trailing=false;t.redraw=true;}
 }
 void theme(TreeHandle h,Theme value){
     if(value.scale<1||value.scale>4)throw std::runtime_error("UI theme text scale requires 1..4.");

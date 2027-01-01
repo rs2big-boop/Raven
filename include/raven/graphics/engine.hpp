@@ -19,12 +19,12 @@ struct Color {
     bool operator==(const Color&) const = default;
 };
 
-enum class EditAction { Insert, Backspace, Delete, Left, Right, Home, End };
+enum class EditAction { Insert, Backspace, Delete, Left, Right, Home, End, VisualLeft, VisualRight };
 struct TextEdit { EditAction action; std::string text; };
 inline constexpr std::size_t max_text_events=128;
-// IDs 0..6 align with EditAction, 7..10 are ordered UI focus/activation.
+// IDs 0..6 align with logical EditAction, 7..10 focus/activation, 11..12 physical arrows.
 enum class UiAction { Insert=0, Backspace, Delete, Left, Right, Home, End,
-                      Press, TabForward, TabBackward, Activate };
+                      Press, TabForward, TabBackward, Activate, VisualLeft, VisualRight };
 struct UiInputEvent { UiAction action; int x=0,y=0; std::string text{}; };
 inline constexpr std::size_t max_ui_events=256;
 struct Input {

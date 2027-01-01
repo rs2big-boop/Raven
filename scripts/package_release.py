@@ -149,7 +149,8 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         cases += (("font_preview", "raven-font-preview.ppm", 560, 340, "true\ntrue\nfalse\ntrue"),)
     fallback_images = []
     if text_env is not None and text_env.get("RAVEN_TEST_SHAPING") == "1":
-        cases += (("bidi_preview", "raven-bidi-preview.ppm", 640, 360, "true\ntrue\nfalse\ntrue"),)
+        cases += (("bidi_preview", "raven-bidi-preview.ppm", 640, 360, "true\ntrue\nfalse\ntrue"),
+                  ("ui_visual_caret_preview", "raven-visual-caret.ppm", 560, 230, "8 6 true\ntrue\nfalse\ntrue\n8"))
         shaping_probe = work / "shaping fallback.rvn"
         shaping_probe.write_text('println(gfx_font_available(),gfx_font_shaping_available());\n', encoding="utf-8")
         missing_shape = dict(text_env, RAVEN_HARFBUZZ_LIBRARY=str(work / "nonexistent shaping library"))
@@ -181,7 +182,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         print("Shaping and font runtime absence: actual fallback images verified.")
 
     for name, filename, width, height, expected in cases:
-        case_env = text_env if name in ("font_preview", "bidi_preview") else env
+        case_env = text_env if name in ("font_preview", "bidi_preview", "ui_visual_caret_preview") else env
         source = project / "examples" / "graphics" / (name + ".rvn")
         bytecode = project / "example.rvc"
         standalone = project / ("game executable" + suffix)

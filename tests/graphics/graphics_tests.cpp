@@ -1355,3 +1355,111 @@ TEST(GraphicsTest, GraphemeEditingBuiltinsMatchInterpreterAndVM) {
     std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"AB\n");EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, VisualNavigationFallsBackToLogicalGraphemesWithoutFont) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::EditAction;
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    const std::string text="A\xd7\xa9\xd6\xb8" "B";
+    ui::widget(t,id,{K::TextField,text,true,false});ui::layout(t,100,30);ui::dispatch(t,{},1,false);
+    EXPECT_EQ(ui::caret(t,id).byte,text.size());
+    EXPECT_TRUE(ui::edit(t,std::array{gfx::TextEdit{A::VisualLeft,""}}));EXPECT_EQ(ui::caret(t,id).byte,5u);
+    EXPECT_TRUE(ui::edit(t,std::array{gfx::TextEdit{A::VisualLeft,""}}));EXPECT_EQ(ui::caret(t,id).byte,1u);
+    EXPECT_TRUE(ui::edit(t,std::array{gfx::TextEdit{A::VisualRight,""}}));EXPECT_EQ(ui::caret(t,id).byte,5u);
+    EXPECT_TRUE(ui::edit(t,std::array{gfx::TextEdit{A::Backspace,""}}));EXPECT_EQ(ui::value(t,id),"AB");
+    ui::close(t);
+}
+
+TEST(GraphicsTest, OptionalVisualCaretLigaturesAndBidiAffinity) {
+    const auto* path=std::getenv("RAVEN_TEST_FONT");
+    const auto* enabled=std::getenv("RAVEN_TEST_SHAPING");
+    if(!path||!*path||!enabled||std::string(enabled)!="1")GTEST_SKIP();
+    ASSERT_TRUE(gfx::font::shaping_available());
+    std::ifstream in(path,std::ios::binary);ASSERT_TRUE(in);
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)),{});
+    auto shaper=gfx::shaping::create(bytes,24);
+    const auto ligature=shaper->layout("fi");
+    ASSERT_EQ(ligature.glyphs.size(),1u);
+    ASSERT_EQ(ligature.stops.size(),3u);
+    EXPECT_GT(ligature.caret(1),0);EXPECT_LT(ligature.caret(1),ligature.width);
+    EXPECT_EQ(ligature.move_visual(0,false,1).byte,1u);
+    EXPECT_EQ(ligature.move_visual(1,false,1).byte,2u);
+    const std::string hebrew="\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d";
+    const auto rtl=shaper->layout(hebrew);
+    ASSERT_EQ(rtl.stops.size(),5u);
+    EXPECT_EQ(rtl.stops.front().byte,hebrew.size());EXPECT_EQ(rtl.stops.back().byte,0u);
+    const auto moved=rtl.move_visual(hebrew.size(),false,1);
+    EXPECT_EQ(moved.byte,6u);EXPECT_GT(moved.x,0);
+    EXPECT_EQ(rtl.move_visual(moved.byte,moved.trailing,-1).byte,hebrew.size());
+    const auto mixed=shaper->layout("A "+hebrew+" 123 B");
+    const auto leading=mixed.visual_caret(2,false),trailing=mixed.visual_caret(2,true);
+    EXPECT_FALSE(leading.trailing);EXPECT_TRUE(trailing.trailing);EXPECT_GT(leading.x,trailing.x);
+    // Every visual stop is reversible, including multiple logical offsets
+    // at equal x and the two affinities for a single logical boundary.
+    for(std::size_t i=0;i<mixed.stops.size();++i){
+        auto p=mixed.stops[i];
+        EXPECT_EQ(mixed.visual_caret(p.byte,p.trailing),p);
+        if(i+1<mixed.stops.size()){
+            auto q=mixed.move_visual(p.byte,p.trailing,1);EXPECT_EQ(q,mixed.stops[i+1]);
+            EXPECT_EQ(mixed.move_visual(q.byte,q.trailing,-1),p);
+        }
+    }
+    const auto mark=shaper->layout("\xd7\xa9\xd6\xb8");
+    EXPECT_EQ(mark.stops.size(),2u);EXPECT_EQ(mark.caret(2),mark.caret(0));
+    const auto font=gfx::font::load_shaped(path,24);
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,id,{K::TextField,hebrew,true,false});
+    ui::layout(t,140,36);ui::set_font(t,font);ui::dispatch(t,{},1,false);
+    EXPECT_EQ(ui::caret(t,id).x,0);EXPECT_EQ(ui::caret(t,id).byte,8u);
+    auto frame=gfx::canvas(140,36);EXPECT_TRUE(ui::render(t,frame));EXPECT_FALSE(ui::render(t,frame));
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::VisualRight}});
+    EXPECT_EQ(ui::caret(t,id).byte,6u);EXPECT_GT(ui::caret(t,id).x,0);
+    EXPECT_TRUE(ui::render(t,frame));EXPECT_FALSE(ui::render(t,frame));
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::VisualLeft}});
+    EXPECT_EQ(ui::caret(t,id).byte,8u);EXPECT_EQ(ui::caret(t,id).x,0);
+    ui::widget(t,id,{K::TextField,"fi",true,false});
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::VisualLeft}});
+    EXPECT_EQ(ui::caret(t,id).byte,1u);EXPECT_GT(ui::caret(t,id).x,0);
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::Backspace}});
+    EXPECT_EQ(ui::value(t,id),"i");
+    ui::close(t);gfx::close(frame);gfx::font::close(font);
+}
+
+TEST(GraphicsTest, VisualCaretBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let t=gfx_ui_create(["row",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,a,["text","abc",true,false]);
+        gfx_ui_layout(t,100,30);
+        gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""],[11,0,0,""]]});
+        let c=gfx_ui_caret(t,a);
+        println(c[0],c[1],c[2]);
+        gfx_ui_edit(t,[[8,""]]);
+        println(gfx_ui_caret(t,a)[0]);
+        gfx_ui_close(t);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"2 24 false\n3\n");EXPECT_EQ(bytecode.str(),ast.str());
+}
+
+TEST(GraphicsTest, OptionalFontAuthoredLigatureCaret) {
+    const auto* enabled=std::getenv("RAVEN_TEST_SHAPING");
+    if(!enabled||std::string(enabled)!="1")GTEST_SKIP();
+    ASSERT_TRUE(gfx::font::shaping_available());
+    // The original tiny fixture has a 700-unit fi ligature and an
+    // author-specified GDEF caret at 200 units (not the midpoint).
+    const auto f=gfx::font::load_shaped("tests/graphics/data/VisualCaretFixture.ttf",20);
+    EXPECT_EQ(gfx::font::measure(f,"fi").width,14);
+    EXPECT_EQ(gfx::font::caret(f,"fi",1),4);
+    const auto p=gfx::font::move_visual(f,"fi",0,false,1);
+    EXPECT_EQ(p.byte,1u);EXPECT_EQ(p.x,4);
+    const auto q=gfx::font::move_visual(f,"fi",p.byte,p.trailing,1);
+    EXPECT_EQ(q.byte,2u);EXPECT_EQ(q.x,14);
+    gfx::font::close(f);
+}

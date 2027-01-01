@@ -390,12 +390,14 @@ eviction. `gfx_font_stats` includes `shaped_runs`, `shape_bytes`,
 `shape_hits`, `shape_misses`, and `shape_evictions`. These count Raven's
 cached data, not all library or process allocations.
 
-Caret offsets are logical UTF-8 byte positions. Within a shaping cluster
-(interior of a ligature or combining-mark cluster), the caret snaps to
-its leading visual edge; at ambiguous run boundaries the next logical
-cluster's leading edge is selected. This is not yet full visual-arrow
-navigation, ligature-internal caret affinity, font fallback, multiline bidi,
-selection, clipboard or IME preedit. Retained text fields separately implement logical Unicode 17 extended-grapheme editing. The basic and shaped handles can
+Caret offsets are logical UTF-8 byte positions. Shaped layouts now expose
+visual stops at extended grapheme boundaries, including ligature interiors
+(using font-authored GDEF carets when usable, otherwise interpolation).
+Offsets inside a grapheme snap to the cluster leading edge; direct
+`gfx_font_caret` selects leading affinity at ambiguous bidi boundaries,
+while retained UI visual arrows preserve affinity. Font fallback, multiline bidi,
+selection, clipboard and IME preedit remain future work. Retained text fields
+separately implement logical Unicode 17 extended-grapheme editing. The basic and shaped handles can
 coexist. See `examples/graphics/bidi_preview.rvn` and `bidi_window.rvn`;
 set `RAVEN_TEST_FONT` to a font that includes the scripts being displayed.
 

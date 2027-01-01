@@ -11,6 +11,7 @@ namespace raven::graphics::font {
 
 using Handle=std::uint32_t;
 struct Metrics {int width,line_height,ascender;};
+struct CaretPosition {std::size_t byte;int x;bool trailing;};
 struct Stats {
     std::size_t glyphs,mask_bytes,file_bytes;
     std::uint64_t hits,misses,evictions;
@@ -30,6 +31,8 @@ void close(Handle);
 void validate(Handle);
 Metrics measure(Handle,std::string_view);
 int caret(Handle,std::string_view,std::size_t logical_byte);
+CaretPosition visual_caret(Handle,std::string_view,std::size_t logical_byte,bool trailing=false);
+CaretPosition move_visual(Handle,std::string_view,std::size_t logical_byte,bool trailing,int direction);
 // Synchronous non-owning callback, valid only during layout. Avoids a heap
 // allocation per label. Visitor must not re-enter the font registry.
 Metrics layout(Handle,std::string_view,const void*,GlyphVisitor);

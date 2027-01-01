@@ -1,7 +1,9 @@
 #include "raven/graphics/shaping.hpp"
 #include "raven/graphics/utf8.hpp"
+#include "raven/graphics/grapheme.hpp"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <stdexcept>
 #ifdef RAVEN_SHAPING_HEADERS
@@ -66,6 +68,7 @@ struct Api {
     MEMBER(hb_blob_create);MEMBER(hb_blob_destroy);MEMBER(hb_face_create);MEMBER(hb_face_destroy);
     MEMBER(hb_face_get_glyph_count);MEMBER(hb_font_create);MEMBER(hb_font_destroy);
     MEMBER(hb_ot_font_set_funcs);MEMBER(hb_font_set_scale);MEMBER(hb_font_set_ppem);
+    MEMBER(hb_ot_layout_get_ligature_carets);
     MEMBER(hb_buffer_create);MEMBER(hb_buffer_destroy);MEMBER(hb_buffer_reset);
     MEMBER(hb_buffer_add_utf8);MEMBER(hb_buffer_set_direction);MEMBER(hb_buffer_set_script);
     MEMBER(hb_buffer_set_language);MEMBER(hb_buffer_set_cluster_level);MEMBER(hb_language_from_string);
@@ -86,6 +89,9 @@ struct Api {
         const char* fb_names[]={"libfribidi.so.0","libfribidi.so"};
 #endif
         if(!hb.open("RAVEN_HARFBUZZ_LIBRARY",hb_names)||!fb.open("RAVEN_FRIBIDI_LIBRARY",fb_names))return false;
+        // Older compatible HarfBuzz runtimes may omit GDEF caret querying.
+        // In that case the layout interpolates inside ligatures.
+        hb.bind(hb_ot_layout_get_ligature_carets_fn,"hb_ot_layout_get_ligature_carets");
 #define HB(name) hb.bind(name##_fn,#name)
 #define FB(name) fb.bind(name##_fn,#name)
         return HB(hb_blob_create)&&HB(hb_blob_destroy)&&HB(hb_face_create)&&HB(hb_face_destroy)&&
@@ -128,16 +134,44 @@ struct Run {std::size_t begin,end;FriBidiLevel level;hb_script_t script;};
 #endif
 }
 
-int Layout::caret(std::size_t logical_byte) const{
-    if(clusters.empty())return rtl?width:0;
+CaretStop Layout::visual_caret(std::size_t logical_byte,bool trailing) const{
+    const CaretStop* alternative=nullptr;
+    for(const auto& stop:stops){
+        if(stop.byte!=logical_byte)continue;
+        if(stop.trailing==trailing)return stop;
+        alternative=&stop;
+    }
+    if(alternative)return *alternative;
+    // Preserve the earlier cluster-leading behavior for an explicit byte
+    // offset inside a grapheme/shape cluster, but don't navigate to it.
+    if(clusters.empty())return {static_cast<std::uint32_t>(logical_byte),rtl?width:0,trailing};
     auto it=std::upper_bound(clusters.begin(),clusters.end(),logical_byte,
         [](std::size_t p,const Cluster& c){return p<c.begin;});
-    if(it==clusters.begin())return std::clamp(it->leading,0,width);
-    --it;
-    return std::clamp(logical_byte>=it->end?it->trailing:it->leading,0,width);
+    const int x=it==clusters.begin()?it->leading:
+        (logical_byte>=(it-1)->end?(it-1)->trailing:(it-1)->leading);
+    return {static_cast<std::uint32_t>(logical_byte),std::clamp(x,0,width),trailing};
+}
+CaretStop Layout::move_visual(std::size_t byte,bool trailing,int direction) const{
+    if(direction!= -1&&direction!=1)throw std::runtime_error("Visual caret direction must be -1 or 1.");
+    if(stops.empty()){
+        if(byte)throw std::runtime_error("Visual movement requires a grapheme boundary.");
+        return {0,0,false};
+    }
+    auto it=stops.end();
+    for(auto probe=stops.begin();probe!=stops.end();++probe){
+        if(probe->byte!=byte)continue;
+        it=probe;
+        if(probe->trailing==trailing)break;
+    }
+    if(it==stops.end())throw std::runtime_error("Visual movement requires a grapheme boundary.");
+    if(direction<0)return it==stops.begin()?*it:*(it-1);
+    return it+1==stops.end()?*it:*(it+1);
+}
+int Layout::caret(std::size_t logical_byte) const{
+    return visual_caret(logical_byte,false).x;
 }
 std::size_t Layout::bytes() const{
-    return glyphs.capacity()*sizeof(Glyph)+clusters.capacity()*sizeof(Cluster);
+    return glyphs.capacity()*sizeof(Glyph)+clusters.capacity()*sizeof(Cluster)+stops.capacity()*sizeof(CaretStop);
 }
 
 struct Font::Impl {
@@ -189,7 +223,7 @@ std::unique_ptr<Font> create(std::span<const std::uint8_t> bytes,int pixels){
 Layout Font::layout(std::string_view text) const{
 #ifdef RAVEN_SHAPING_HEADERS
     if(text.size()>max_text||!detail::single_line_utf8(text))throw std::runtime_error("Invalid shaping text.");
-    Layout result;if(text.empty())return result;
+    Layout result;if(text.empty()){result.stops.push_back({0,0,false});return result;}
     const auto& a=*impl_->api;
     std::vector<FriBidiChar> cps;
     std::vector<std::uint32_t> offsets;
@@ -253,6 +287,8 @@ Layout Font::layout(std::string_view text) const{
     } buffer{a,a.hb_buffer_create_fn()};
     if(!buffer.value)throw std::runtime_error("Unable to allocate shaping buffer.");
     std::int64_t pen=0;
+    struct ClusterSource {std::uint32_t byte,glyph,count;bool rtl;};
+    std::vector<ClusterSource> sources;sources.reserve(count);
     result.glyphs.reserve(count);result.clusters.reserve(count);
     for(auto run_index:order){
         const auto& run=runs[run_index];const bool rtl=run.level%2!=0;
@@ -278,6 +314,7 @@ Layout Font::layout(std::string_view text) const{
                 throw std::runtime_error("Invalid shaping cluster.");
             while(j<n&&info[j].cluster==cluster)++j;
             const int start=round_pixel(pen);
+            sources.push_back({cluster,static_cast<std::uint32_t>(result.glyphs.size()),j-i,rtl});
             for(unsigned k=i;k<j;++k){
                 const auto& p=pos[k];
                 // Reject excessive metrics before fixed-point addition.
@@ -301,6 +338,83 @@ Layout Font::layout(std::string_view text) const{
     }
     std::sort(result.clusters.begin(),result.clusters.end(),[](const Cluster& l,const Cluster& r){return l.begin<r.begin;});
     result.width=std::max(0,round_pixel(pen));
+    std::sort(sources.begin(),sources.end(),[](const auto& l,const auto& r){return l.byte<r.byte;});
+    const auto boundaries=grapheme::boundaries(text);
+    std::vector<bool> covered(boundaries.size(),false);
+    result.stops.reserve(boundaries.size());
+    auto add_stop=[&](std::size_t index,int x,bool trailing){
+        result.stops.push_back({static_cast<std::uint32_t>(boundaries[index]),std::clamp(x,0,result.width),trailing});
+        covered[index]=true;
+    };
+    // Each cluster edge contributes its own affinity. Only default extended
+    // grapheme boundaries become navigation stops, even inside glyph ligatures.
+    for(std::size_t k=0;k<result.clusters.size();++k){
+        const auto& c=result.clusters[k];
+        auto first=std::lower_bound(boundaries.begin(),boundaries.end(),c.begin);
+        auto last=std::upper_bound(boundaries.begin(),boundaries.end(),c.end);
+        if(first==last)continue;
+        if(*first==c.begin){add_stop(static_cast<std::size_t>(first-boundaries.begin()),c.leading,false);++first;}
+        if(first!=last&&*(last-1)==c.end){--last;add_stop(static_cast<std::size_t>(last-boundaries.begin()),c.trailing,true);}
+        const auto interior=static_cast<std::size_t>(last-first);
+        if(!interior)continue;
+        std::array<int,64> authored{};
+        bool have_authored=false;
+        const auto& source=sources[k];
+        // GDEF carets are positions from the ligature glyph origin. Use
+        // them only if there is one glyph and an exact set of valid stops.
+        if(source.byte==c.begin&&source.count==1&&interior<=authored.size()&&
+           a.hb_ot_layout_get_ligature_carets_fn){
+            std::array<hb_position_t,64> raw{};
+            unsigned n=static_cast<unsigned>(interior);
+            const auto& glyph=result.glyphs[source.glyph];
+            const auto total=a.hb_ot_layout_get_ligature_carets_fn(impl_->font,
+                source.rtl?HB_DIRECTION_RTL:HB_DIRECTION_LTR,glyph.index,0,&n,raw.data());
+            if(total==interior&&n==interior){
+                have_authored=true;
+                const auto lo=std::min(c.leading,c.trailing),hi=std::max(c.leading,c.trailing);
+                for(unsigned j=0;j<n;++j){
+                    if(raw[j]< -262144||raw[j]>262144){have_authored=false;break;}
+                    authored[j]=glyph.x+round_pixel(raw[j]);
+                    if(authored[j]<=lo||authored[j]>=hi){have_authored=false;break;}
+                }
+                if(have_authored){
+                    std::sort(authored.begin(),authored.begin()+n);
+                    if(std::adjacent_find(authored.begin(),authored.begin()+n)!=authored.begin()+n)have_authored=false;
+                    if(source.rtl)std::reverse(authored.begin(),authored.begin()+n);
+                }
+            }
+        }
+        for(std::size_t j=0;j<interior;++j){
+            const auto index=static_cast<std::size_t>(first-boundaries.begin())+j;
+            // Fonts without an exact GDEF caret list use even interpolation
+            // between the cluster edges, not a snap that hides letters.
+            const int x=have_authored?authored[j]:c.leading+static_cast<int>(
+                static_cast<std::int64_t>(c.trailing-c.leading)*static_cast<std::int64_t>(j+1)/static_cast<std::int64_t>(interior+1));
+            add_stop(index,x,false);
+        }
+    }
+    // Default ignorables can lack output glyphs. Compute a cluster-based
+    // fallback for any remaining logical boundary before sorting.
+    for(std::size_t i=0;i<boundaries.size();++i)if(!covered[i]){
+        auto it=std::upper_bound(result.clusters.begin(),result.clusters.end(),boundaries[i],
+            [](std::size_t p,const Cluster& c){return p<c.begin;});
+        int x=0;
+        if(it!=result.clusters.begin()){
+            --it;x=boundaries[i]>=it->end?it->trailing:it->leading;
+        }else if(it!=result.clusters.end())x=it->leading;
+        add_stop(i,x,false);
+    }
+    std::sort(result.stops.begin(),result.stops.end(),[](const auto& l,const auto& r){
+        if(l.x!=r.x)return l.x<r.x;
+        if(l.byte!=r.byte)return l.byte<r.byte;
+        return l.trailing<r.trailing;
+    });
+    result.stops.erase(std::unique(result.stops.begin(),result.stops.end(),[](const auto& l,const auto& r){
+        return l.x==r.x&&l.byte==r.byte;
+    }),result.stops.end());
+    // Release reserved duplicate-edge capacity. Important for long text
+    // under the existing bounded shaped-layout cache.
+    result.stops.shrink_to_fit();
     return result;
 #else
     (void)text;unavailable();
