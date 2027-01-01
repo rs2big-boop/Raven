@@ -2447,6 +2447,50 @@ void draw_mesh4(Handle destination,Handle id,Vec4 scales,const std::array<double
             draw_triangle4(canvas,scratch[f.indices[0]],scratch[f.indices[1]],scratch[f.indices[2]],distance,max_w,f.color);
     }
 }
+void draw_mesh4_lit(Handle destination,Handle id,Vec4 scales,const std::array<double,6>& radians,
+                    Vec4 translation,double distance,Vec3 direction,double ambient){
+    const auto light=checked_light(direction,ambient);
+    if(ambient==1){draw_mesh4(destination,id,scales,radians,translation,distance);return;}
+    const double max_w=distance-near4(distance);
+    const auto rotations=model4_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
+    auto& scratch=e.mesh4_scratch;scratch.resize(mesh.vertices.size());
+    bool cache_view=mesh.faces.size()>=mesh.vertices.size();
+    for(std::size_t i=0;i<mesh.vertices.size();++i){
+        scratch[i]=model4_point(mesh.vertices[i],scales,rotations,translation);
+        if(cache_view&&scratch[i].w>max_w)cache_view=false;
+    }
+    const auto view_light=light_in_view(canvas.view,light);
+    const auto draw_lit=[&](Vec3 a,Vec3 b,Vec3 c,Color color){
+        draw_triangle_view(canvas,{a},{b},{c},shade_face(a,b,c,view_light,ambient,color));
+    };
+    const auto project_view=[&](Vec4 p){return view_space(canvas.view,project4_unchecked(p,distance));};
+    canvas.mark_external();
+    if(cache_view){
+        for(auto& point:scratch){const auto p=project_view(point);point.x=p.x;point.y=p.y;point.z=p.z;}
+        const auto point=[&](std::size_t index){auto p=scratch[index];return Vec3{p.x,p.y,p.z};};
+        for(const auto& f:mesh.faces)draw_lit(point(f.indices[0]),point(f.indices[1]),point(f.indices[2]),f.color);
+    }else{
+        // A face can cross the 4D near plane. Clip before projecting or
+        // shading; a fan of at most two projected triangles follows the
+        // same winding and shared 3D depth path as an unlit 4D face.
+        for(const auto& f:mesh.faces){
+            const std::array<Vec4,3> input{scratch[f.indices[0]],scratch[f.indices[1]],scratch[f.indices[2]]};
+            std::array<Vec4,4> polygon{};std::size_t count=0;
+            auto prev=input.back();bool prev_inside=prev.w<=max_w;
+            for(auto cur:input){const bool inside=cur.w<=max_w;
+                if(inside!=prev_inside)polygon[count++]=intersect4(prev,cur,max_w);
+                if(inside)polygon[count++]=cur;
+                prev=cur;prev_inside=inside;
+            }
+            if(count<3)continue;
+            const auto first=project_view(polygon[0]);
+            auto prior=project_view(polygon[1]);
+            for(std::size_t i=2;i<count;++i){const auto next=project_view(polygon[i]);draw_lit(first,prior,next,f.color);prior=next;}
+        }
+    }
+}
 std::optional<Vec3> project4(Vec4 p,double distance) {
     validate(p);
     if(p.w>distance-near4(distance))return std::nullopt;

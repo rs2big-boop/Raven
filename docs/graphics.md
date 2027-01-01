@@ -722,3 +722,15 @@ contents. Ambient 1 takes the original unlit route. This is flat directional
 lighting, not smooth vertex normals, shadows, or physically-based shading.
 No extra retained per-mesh buffers are allocated; existing view scratch and
 coarse culling are reused.
+
+### Lighting retained 4D projections
+
+`gfx_mesh4_draw_lit(canvas,mesh,scale,angles,translation,distance,direction,ambient)`
+adds flat Lambert illumination in the projected 3D scene. Direction is a
+nonzero 3D world-space vector toward the light, not an intrinsic 4D light.
+The six rotation angles and W-projection distance are the same as an unlit
+4D retained draw. Faces crossing the W near plane are clipped before
+projection and shading, then rasterized into the shared 3D depth buffer.
+Dense all-visible faces reuse projected/view vertices in the existing 4D
+scratch array, with no additional retained storage. Ambient 1 uses the
+original unlit rendering path.

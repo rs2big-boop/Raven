@@ -4834,3 +4834,23 @@ TEST(GraphicsTest, RetainedTabStripScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(statements));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"true false\n2 2 true\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, Retained4DProjectedLightingMatchesImmediateClippedReference){
+    auto a=gfx::canvas(100,80),b=gfx::canvas(100,80);
+    std::vector<gfx::Vec4> v{{-1,-1,0,0},{1,-1,0,0},{0,1,.2,0}};std::vector<gfx::MeshFace> f{{{0,1,2},{160,100,50,180}},{{0,1,2},{160,100,50,180}},{{0,1,2},{160,100,50,180}}};auto m=gfx::create_mesh4(v,f);
+    const gfx::Vec4 s{-.8,1.2,.7,.9},t{.1,-.2,.3,0},one{1,1,1,1},zero{0,0,0,0};const gfx::Vec3 light{1,2,3};std::array<double,6> angles{.2,-.3,.4,.1,.2,-.3};
+    for(double span:{0.,6.}){gfx::Camera camera{{2,1,-6},{0,0,0},{0,1,0},60,.1,50,span};gfx::set_camera(a,camera);gfx::set_camera(b,camera);const auto world=gfx::transform4(v,s,angles,t);std::vector<gfx::Vec3> projected;for(auto p:world){auto q=gfx::project4(p,4.);ASSERT_TRUE(q);projected.push_back(*q);}auto shaded=f;for(auto& face:shaded){auto ids=face.indices;face.color=gfx::light3(projected[ids[0]],projected[ids[1]],projected[ids[2]],light,.25,face.color);}
+        gfx::clear(a,{10,20,30});gfx::clear(b,{10,20,30});gfx::draw_mesh4_lit(a,m,s,angles,t,4,light,.25);gfx::mesh3(b,projected,shaded);for(int y=0;y<80;y++)for(int x=0;x<100;x++)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+        gfx::clear(a,{10,20,30});gfx::clear(b,{10,20,30});gfx::draw_mesh4_lit(a,m,s,angles,t,4,light,1);gfx::draw_mesh4(b,m,s,angles,t,4);for(int y=0;y<80;y++)for(int x=0;x<100;x++)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    }
+    auto rev=gfx::canvas_revision(a);EXPECT_THROW(gfx::draw_mesh4_lit(a,m,one,{},zero,4,{0,0,0},.25),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    gfx::close_mesh4(m);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, Retained4DProjectedLightingScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let c=gfx_canvas(80,80);let m=gfx_mesh4_create([[-1,-1,0,0],[1,-1,0,0],[0,1,0,0]],[[0,1,2,200,100,60]]);
+        gfx_mesh4_draw_lit(c,m,[1,1,1,1],[0,0,0,0,0,0],[0,0,0,0],4,[0,0,1],0.25);println(gfx_get_pixel(c,40,40));
+        gfx_clear(c,0,0,0);gfx_mesh4_draw_lit(c,m,[1,1,1,1],[0,0,0,0,0,0],[0,0,0,0],4,[0,0,-1],0.25);println(gfx_get_pixel(c,40,40));gfx_mesh4_close(m);gfx_close(c);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[200, 100, 60]\n[50, 25, 15]\n");EXPECT_EQ(ast.str(),vmout.str());
+}

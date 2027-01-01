@@ -1,0 +1,10 @@
+// Tesseract surface lighting happens in the projected three-dimensional scene.
+let c=gfx_canvas(720,400);gfx_clear(c,15,24,40);gfx_camera_ortho(c,[0,2,-8],[0,0,0],[0,1,0],5.8,0.1,100);
+let vertices=[];for i in range(0,16){push(vertices,[2*(i%2)-1,2*(int(i/2)%2)-1,2*(int(i/4)%2)-1,2*(int(i/8)%2)-1]);}
+let strides=[1,2,4,8];let palette=[[66,143,187],[72,191,162],[232,160,83],[105,124,216],[200,110,159],[80,192,219]];let faces=[];let color_index=0;
+for a in range(0,4){for b in range(a+1,4){let da=strides[a];let db=strides[b];let rgb=palette[color_index];for i in range(0,16){if int(i/da)%2==0&&int(i/db)%2==0 {push(faces,[i,i+da,i+da+db,rgb[0],rgb[1],rgb[2]]);push(faces,[i,i+da+db,i+db,rgb[0],rgb[1],rgb[2]]);}}color_index+=1;}}
+let m=gfx_mesh4_create(vertices,faces);let s=[0.8,0.8,0.8,0.8];let a=[0.1,0.2,0.4,0.25,0.5,-0.2];
+gfx_mesh4_draw_lit(c,m,s,a,[-2,0,0,0],4.2,[-2,3,-5],0.4);gfx_mesh4_draw_lit(c,m,s,a,[2,0,0,0],4.2,[-2,3,-5],1);
+gfx_text(c,20,17,"RAVEN / 4D PROJECTED LIGHT",3,111,215,208);gfx_text(c,20,50,"Shading after W-plane clipping",2,185,200,218);
+gfx_rect(c,60,315,250,52,28,43,61);gfx_text(c,74,334,"DIRECTIONAL",2,232,230,172);gfx_rect(c,410,315,250,52,28,43,61);gfx_text(c,424,334,"AMBIENT 1",2,232,230,172);
+let stats=gfx_mesh4_stats(m);println(stats.vertices,stats.faces);println(gfx_save_ppm(c,"raven-lit-mesh4.ppm"));gfx_mesh4_close(m);gfx_close(c);

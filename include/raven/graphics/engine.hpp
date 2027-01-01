@@ -296,6 +296,10 @@ void mesh4(Handle, std::span<const Vec4>, std::span<const MeshFace>, double dist
 // Retained 4D assets share the 3D asset pool and handle namespace.
 Handle create_mesh4(std::vector<Vec4>,std::vector<MeshFace>);
 void draw_mesh4(Handle destination,Handle mesh,Vec4 scale,const std::array<double,6>& radians,Vec4 translation,double distance);
+// Flat Lambert light in projected 3D, after 4D near-W clipping.
+void draw_mesh4_lit(Handle destination,Handle mesh,Vec4 scale,const std::array<double,6>& radians,
+                    Vec4 translation,double distance,Vec3 direction,double ambient);
+
 void close_mesh4(Handle mesh);
 struct Mesh4Stats {std::size_t vertices,faces,storage_bytes;};
 Mesh4Stats mesh4_stats(Handle mesh);

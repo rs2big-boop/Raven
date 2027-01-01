@@ -333,3 +333,5 @@ fn graphics_ui_tabs_dispatch(tabs,event) {
     if selected<0 {return false;}
     return graphics_ui_tabs_select(tabs,selected);
 }
+
+fn graphics_mesh4_draw_lit(canvas,mesh,scale,angles,translation,distance,light,ambient) { gfx_mesh4_draw_lit(canvas,mesh,scale,angles,translation,distance,light,ambient); }
