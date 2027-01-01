@@ -15,14 +15,23 @@ inline constexpr std::size_t max_nodes=8192;
 inline constexpr int max_dimension=4096;
 
 enum class Direction : std::uint16_t { Leaf, Row, Column, Grid };
+enum class Alignment : std::uint16_t { Stretch, Start, Center, End };
 inline constexpr int max_grid_columns=128;
 struct Spec {
     Direction direction=Direction::Leaf;
-    std::uint16_t columns=0; // occupies the old direction word, preserving node size
+    // 9 bits for columns (max128 + invalid sentinel), 3 per axis.
+    // These share the existing word and retain the 24-byte Spec.
+    std::uint16_t columns:9=0;
+    std::uint16_t align_x:3=0,align_y:3=0;
     int min_width=0,min_height=0;
     int weight=0,padding=0,gap=0;
-    constexpr Spec(Direction d=Direction::Leaf,int mw=0,int mh=0,int w=0,int p=0,int g=0,int cols=0)
-        :direction(d),columns(cols>=0&&cols<=max_grid_columns?static_cast<std::uint16_t>(cols):std::uint16_t{0xffff}),
+    static constexpr std::uint16_t alignment_bits(Alignment a){
+        const auto value=static_cast<std::uint16_t>(a);return value<=3?value:7;
+    }
+    constexpr Spec(Direction d=Direction::Leaf,int mw=0,int mh=0,int w=0,int p=0,int g=0,int cols=0,
+                   Alignment ax=Alignment::Stretch,Alignment ay=Alignment::Stretch)
+        :direction(d),columns(cols>=0&&cols<=max_grid_columns?static_cast<std::uint16_t>(cols):std::uint16_t{511}),
+         align_x(alignment_bits(ax)),align_y(alignment_bits(ay)),
          min_width(mw),min_height(mh),weight(w),padding(p),gap(g){}
     bool operator==(const Spec&) const = default;
 };
@@ -47,6 +56,9 @@ struct Stats {
 TreeHandle create(Spec root);
 NodeId add(TreeHandle, NodeId parent, Spec);
 void set(TreeHandle, NodeId, Spec);
+// Row children honor vertical alignment, columns horizontal, grids both.
+// Main-axis allocation is still controlled by intrinsic size and weight.
+bool set_alignment(TreeHandle,NodeId,Alignment x,Alignment y);
 // Move a child before another sibling, or append with no_node. IDs and
 // all widget state stay stable; direct virtual-list slots cannot be moved.
 bool reorder(TreeHandle,NodeId child,NodeId before);

@@ -18,6 +18,7 @@ void validate(Spec s){
         throw std::runtime_error("Invalid UI direction.");
     if(s.direction==Direction::Grid?(s.columns<1||s.columns>max_grid_columns):s.columns!=0)
         throw std::runtime_error("UI grid columns require 1..128, and 0 for other directions.");
+    if(s.align_x>3||s.align_y>3)throw std::runtime_error("Invalid UI alignment.");
     for(int value:{s.min_width,s.min_height,s.weight,s.padding,s.gap})
         if(value<0||value>max_dimension)throw std::runtime_error("UI dimensions and weights require 0..4096.");
 }
@@ -77,7 +78,8 @@ struct ImageState {
     std::uint64_t revision=0;
     UiImageRegion region{};
 };
-constexpr std::uint16_t grid_count_mask=0x1fff,grid_uniform_x=0x4000,grid_uniform_y=0x8000;
+constexpr std::uint16_t grid_count_mask=0x1fff,grid_aligned=0x2000,grid_uniform_x=0x4000,grid_uniform_y=0x8000;
+struct AlignedGridIndex {NodeId parent;std::uint16_t offset;};
 struct HitGroup {NodeId parent;std::uint16_t offset,count=0;};
 static_assert(sizeof(HitGroup)==8);
 static_assert(max_nodes<=std::numeric_limits<std::uint16_t>::max());
@@ -100,6 +102,13 @@ Rect unite(Rect a,Rect b){
         std::max(a.y+a.height,b.y+b.height)-y};
 }
 struct GridTrack {int start,size;};
+inline bool aligned(const Spec& s){return s.align_x||s.align_y;}
+inline GridTrack align_track(GridTrack track,int intrinsic,std::uint16_t mode){
+    if(!mode)return track;
+    const int size=std::min(track.size,intrinsic),spare=track.size-size;
+    const int offset=mode==2?spare/2:mode==3?spare:0;
+    return {track.start+offset,size};
+}
 inline void arrange_grid_tracks(GridTrack* tracks,int count,int origin,int extent,int requested_gap){
     if(!count)return;
     const int gap=count>1?std::min(requested_gap,extent/(count-1)):0;
@@ -135,6 +144,11 @@ struct Tree {
     // retain their existing intrusive links and fixed-size Node record.
     std::vector<HitGroup> hit_groups;
     std::vector<NodeId> hit_order;
+    // Only wide grids with non-stretch children need independent cell
+    // track endpoints. Ordinary grids keep their compact original index.
+    std::vector<AlignedGridIndex> aligned_grids;
+    std::vector<int> aligned_track_ends;
+    std::size_t aligned_count=0;
     mutable bool hit_cached=false;
     mutable int hit_x=0,hit_y=0;
     mutable NodeId hit_result=no_node;
@@ -166,7 +180,7 @@ struct Tree {
     int width=-1,height=-1;
     std::uint64_t passes=0,hits=0,paint_passes=0,paint_hits=0;
 
-    explicit Tree(Spec root){validate(root);nodes.push_back(Node{root});}
+    explicit Tree(Spec root){validate(root);nodes.push_back(Node{root});aligned_count=aligned(root)?1:0;}
     Rect visible_bounds(NodeId id) const {return visible.empty()?nodes[id].bounds:visible[id];}
     auto scroll_at(NodeId id){
         return std::lower_bound(scroll_states.begin(),scroll_states.end(),id,[](const ScrollState& s,NodeId key){return s.id<key;});
@@ -288,7 +302,7 @@ struct Tree {
         auto& p=nodes[parent];
         if(p.last!=no_node)nodes[p.last].next=child;
         else p.first=child;
-        p.last=child;++p.children;dirty=true;
+        p.last=child;++p.children;dirty=true;if(aligned(s))++aligned_count;
         return child;
     }
     bool reorder(NodeId id,NodeId before){
@@ -345,7 +359,16 @@ struct Tree {
             throw std::runtime_error("Only panels can be container widgets.");
         if(s.direction==Direction::Leaf&&node.children)
             throw std::runtime_error("A node with children cannot become a leaf.");
-        if(node.spec!=s){node.spec=s;dirty=true;}
+        if(node.spec!=s){
+            if(aligned(node.spec)&&!aligned(s))--aligned_count;
+            if(!aligned(node.spec)&&aligned(s))++aligned_count;
+            node.spec=s;dirty=true;
+        }
+    }
+    bool set_alignment(NodeId id,Alignment x,Alignment y){
+        auto s=get(id).spec;const auto old=s;
+        s.align_x=Spec::alignment_bits(x);s.align_y=Spec::alignment_bits(y);
+        set(id,s);return s!=old;
     }
     bool set_shown(NodeId id,bool shown){
         auto& n=get(id);
@@ -396,10 +419,12 @@ struct Tree {
         std::array<GridTrack,max_grid_columns> columns{};
         std::array<GridTrack,max_nodes> rows;
         int count=0,col=0,row=0;
+        bool has_alignment=false;
         const int configured=n.spec.columns;
         for(auto child=n.first;child!=no_node;child=nodes[child].next){
             const auto& c=nodes[child];
             if constexpr(WithHidden)if(c.own_hidden())continue;
+            if(aligned_count&&aligned(c.spec))has_alignment=true;
             if(col==0)rows[row].size=0;
             columns[col].size=std::max(columns[col].size,c.measured_width);
             rows[row].size=std::max(rows[row].size,c.measured_height);
@@ -414,7 +439,7 @@ struct Tree {
                 for(int i=1;i<n;++i)if(tracks[i].size!=tracks[0].size)return false;
                 return n>0;
             };
-            const auto flags=static_cast<std::uint16_t>(count|
+            const auto flags=static_cast<std::uint16_t>(count|(has_alignment?grid_aligned:0)|
                 (uniform(columns.data(),used)?grid_uniform_x:0)|(uniform(rows.data(),row_count)?grid_uniform_y:0));
             hit_groups.push_back({id,static_cast<std::uint16_t>(hit_order.size()),flags});
         }
@@ -422,6 +447,11 @@ struct Tree {
         const int px=std::min(n.spec.padding,b.width/2),py=std::min(n.spec.padding,b.height/2);
         arrange_grid_tracks(columns.data(),used,b.x+px,b.width-2*px,n.spec.gap);
         arrange_grid_tracks(rows.data(),row_count,b.y+py,b.height-2*py,n.spec.gap);
+        if(indexed&&has_alignment){
+            aligned_grids.push_back({id,static_cast<std::uint16_t>(aligned_track_ends.size())});
+            for(int i=0;i<used;++i)aligned_track_ends.push_back(columns[i].start+columns[i].size);
+            for(int i=0;i<row_count;++i)aligned_track_ends.push_back(rows[i].start+rows[i].size);
+        }
         col=0;row=0;
         for(auto child=n.first;child!=no_node;child=nodes[child].next){
             auto& c=nodes[child];
@@ -433,8 +463,9 @@ struct Tree {
                     continue;
                 }
             }
-            const auto x=columns[col],y=rows[row];
+            auto x=columns[col],y=rows[row];
             if(++col==configured){col=0;++row;}
+            if(has_alignment){x=align_track(x,c.measured_width,c.spec.align_x);y=align_track(y,c.measured_height,c.spec.align_y);}
             c.bounds={x.start,y.start,x.size,y.size};
             if(indexed)hit_order.push_back(child);
             if constexpr(WithScroll)visible[child]=intersection(visible[id],c.bounds);
@@ -444,11 +475,18 @@ struct Tree {
     template<bool WithScroll,bool TrackReveal,bool WithHidden> bool layout_impl(int w,int h){
         drag=scroll_drag=no_node; // geometry changes invalidate the old pointer capture
         // Bottom-up measurement. Parent IDs always precede their children.
-        std::size_t group_count=0,index_count=0,scroll_index=scroll_states.size();
+        std::size_t group_count=0,index_count=0,scroll_index=scroll_states.size(),aligned_groups=0,aligned_ends=0;
         for(std::size_t i=nodes.size();i-->0;){
             auto& n=nodes[i];const bool row=n.spec.direction==Direction::Row;
             if(n.children>=hit_index_threshold){++group_count;index_count+=n.children;}
-            if(n.spec.direction==Direction::Grid){measure_grid<WithHidden>(n);continue;}
+            if(n.spec.direction==Direction::Grid){
+                if(aligned_count&&n.children>=hit_index_threshold){
+                    for(auto child=n.first;child!=no_node;child=nodes[child].next)if(aligned(nodes[child].spec)){
+                        ++aligned_groups;aligned_ends+=2u*n.children;break;
+                    }
+                }
+                measure_grid<WithHidden>(n);continue;
+            }
             int along=0,across=0;
             unsigned child_count=WithHidden?0:n.children;
             for(auto child=n.first;child!=no_node;child=nodes[child].next){
@@ -476,6 +514,12 @@ struct Tree {
             hit_groups.reserve(std::min(max_nodes/hit_index_threshold,std::max(group_count,hit_groups.capacity()*2)));
         if(index_count>hit_order.capacity())
             hit_order.reserve(std::min(max_nodes,std::max(index_count,hit_order.capacity()*2)));
+        if(aligned_groups>aligned_grids.capacity())aligned_grids.reserve(aligned_groups);
+        if(aligned_ends>aligned_track_ends.capacity())aligned_track_ends.reserve(aligned_ends);
+        if(!aligned_groups){
+            if(aligned_grids.capacity())std::vector<AlignedGridIndex>().swap(aligned_grids);
+            if(aligned_track_ends.capacity())std::vector<int>().swap(aligned_track_ends);
+        }else{aligned_grids.clear();aligned_track_ends.clear();}
         if constexpr(WithScroll)visible.resize(nodes.size());
         hit_groups.clear();hit_order.clear();hit_cached=false;
         nodes[0].bounds={0,0,w,h};
@@ -527,9 +571,10 @@ struct Tree {
                         // Inactive tail slots share the end position: preserve
                         // sorted end coordinates for wide sibling hit search.
                         const int y=b.y+py+std::min(logical,v->count)*stride-scrolling->offset;
-                        c.bounds={b.x+px,y,active?cross:0,active?v->row_height:0};
+                        const auto x=active&&aligned_count?align_track({b.x+px,cross},c.measured_width,c.spec.align_x):GridTrack{b.x+px,cross};
+                        c.bounds={x.start,y,active?x.size:0,active?v->row_height:0};
                         visible[child]=active?intersection(clipping,c.bounds):Rect{};
-                        if constexpr(TrackReveal)c.set_reveal_blocked(n.reveal_blocked()||!active||!cross||!ch);
+                        if constexpr(TrackReveal)c.set_reveal_blocked(n.reveal_blocked()||!active||!c.bounds.width||!ch);
                     }
                     continue;
                 }
@@ -592,7 +637,11 @@ struct Tree {
                     const auto next=prefix*extra/weights;
                     extent+=static_cast<int>(next-distributed);distributed=next;
                 }
-                c.bounds=row?Rect{cursor,b.y+py,extent,cross}:Rect{b.x+px,cursor,cross,extent};
+                if(aligned_count){
+                    const auto track=row?align_track({b.y+py,cross},c.measured_height,c.spec.align_y):
+                                         align_track({b.x+px,cross},c.measured_width,c.spec.align_x);
+                    c.bounds=row?Rect{cursor,track.start,extent,track.size}:Rect{track.start,cursor,track.size,extent};
+                }else c.bounds=row?Rect{cursor,b.y+py,extent,cross}:Rect{b.x+px,cursor,cross,extent};
                 if(indexed)hit_order.push_back(child);
                 if constexpr(WithScroll)visible[child]=intersection(clipping,c.bounds);
                 if constexpr(TrackReveal){
@@ -831,6 +880,16 @@ struct Tree {
                         [](const HitGroup& g,NodeId id){return g.parent<id;});
                     const int count=group->count&grid_count_mask,cols=parent.spec.columns;
                     const int rows=(count+cols-1)/cols,used=std::min(count,cols);
+                    if(group->count&grid_aligned){
+                        const auto tracks=std::lower_bound(aligned_grids.begin(),aligned_grids.end(),current,
+                            [](const AlignedGridIndex& entry,NodeId key){return entry.parent<key;});
+                        const auto xs=aligned_track_ends.begin()+tracks->offset,ys=xs+used;
+                        const auto col=std::upper_bound(xs,ys,x)-xs;
+                        const auto row=std::upper_bound(ys,ys+rows,y)-ys;
+                        const auto index=row*cols+col;
+                        if(col<used&&row<rows&&index<count&&contains(bounds(hit_order[group->offset+index]),x,y))
+                            child=hit_order[group->offset+index];
+                    }else{
                     // For uniform tracks, start(i)=floor(i*(extent+gap)/n)
                     // relative to padded origin. Invert that integer floor
                     // exactly, including zero-size cells and rounding.
@@ -856,6 +915,7 @@ struct Tree {
                             if(x<rect.x+rect.width)b=mid;else a=mid+1;}
                         if(a<std::min(count,start+cols)&&contains(bounds(hit_order[group->offset+a]),x,y))
                             child=hit_order[group->offset+a];
+                    }
                     }
                 }else{
                     for(auto id=parent.first;id!=no_node;id=nodes[id].next)
@@ -1825,6 +1885,7 @@ NodeId add(TreeHandle h,NodeId parent,Spec s){
     ++r.total_nodes;return id;
 }
 void set(TreeHandle h,NodeId id,Spec s){auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).set(id,s);}
+bool set_alignment(TreeHandle h,NodeId id,Alignment x,Alignment y){auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_alignment(id,x,y);}
 bool reorder(TreeHandle h,NodeId id,NodeId before){auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).reorder(id,before);}
 bool tab_order(TreeHandle h,std::span<const NodeId> order){auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_tab_order(order);}
 bool shown(TreeHandle h,NodeId id){
@@ -1904,7 +1965,8 @@ Stats stats(TreeHandle h){
     return {t.nodes.size(),t.nodes.capacity()*sizeof(Node),t.passes,t.hits,
         t.widgets.size(),t.widgets.capacity()*sizeof(Widget),t.paint.capacity()*sizeof(UiPaint),
         label_bytes,t.paint_passes,t.paint_hits,t.partial_paints,t.paint_pixels,t.last_paint_pixels,
-        t.hit_groups.capacity()*sizeof(HitGroup)+t.hit_order.capacity()*sizeof(NodeId),
+        t.hit_groups.capacity()*sizeof(HitGroup)+t.hit_order.capacity()*sizeof(NodeId)+
+        t.aligned_grids.capacity()*sizeof(AlignedGridIndex)+t.aligned_track_ends.capacity()*sizeof(int),
         t.scroll_states.capacity()*sizeof(ScrollState)+t.virtual_states.capacity()*sizeof(VirtualRows)+t.visible.capacity()*sizeof(Rect)+t.paint_clips.capacity()*sizeof(UiDamage),
         t.placeholders.capacity()*sizeof(Placeholder),placeholder_bytes,
         t.images.size(),t.images.capacity()*sizeof(ImageState),t.image_paint.capacity()*sizeof(UiImagePaint),

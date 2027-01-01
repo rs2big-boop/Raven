@@ -4668,3 +4668,47 @@ TEST(GraphicsTest, CustomTabOrderWrapsSkipsDisabledAndHiddenAndRevealsScrollTarg
     EXPECT_EQ(u::dispatch(tree,{0,0,0,0,false},1,false).focus,a);
     u::virtual_rows(tree,0,100,20);EXPECT_THROW(u::reorder(tree,a,c),std::runtime_error);
 }
+
+TEST(GraphicsTest, LayoutAlignmentPreservesCompactNodesAndWideGridHitTrackGeometry) {
+    namespace u=gfx::ui;using A=u::Alignment;using D=u::Direction;
+    static_assert(sizeof(u::Spec)==24);
+    auto t=u::create({D::Row,0,0,0,5,3});
+    auto a=u::add(t,0,{D::Leaf,20,10,1,0,0,0,A::Stretch,A::Center});
+    auto b=u::add(t,0,{D::Leaf,20,15,1,0,0,0,A::Stretch,A::End});
+    u::layout(t,100,60);auto x=u::rect(t,a),y=u::rect(t,b);
+    EXPECT_EQ(x.y,25);EXPECT_EQ(x.height,10);EXPECT_EQ(y.y,40);EXPECT_EQ(y.height,15);
+    EXPECT_EQ(u::hit(t,x.x+1,x.y-1),0u);EXPECT_EQ(u::hit(t,x.x+1,x.y),a);
+    EXPECT_TRUE(u::set_alignment(t,a,A::Stretch,A::Start));u::layout(t,100,60);EXPECT_EQ(u::rect(t,a).y,5);
+    EXPECT_THROW(u::set_alignment(t,a,A::Stretch,static_cast<A>(7)),std::runtime_error);
+    EXPECT_EQ(u::rect(t,a).y,5);u::close(t);
+    t=u::create({D::Grid,0,0,0,3,2,7});
+    std::vector<u::NodeId> ids;std::mt19937 rng(7);
+    for(int i=0;i<63;++i)ids.push_back(u::add(t,0,{D::Leaf,1+int(rng()%18),1+int(rng()%12),0,0,0}));
+    u::layout(t,220,170);const auto baseline=u::stats(t).hit_index_capacity_bytes;
+    for(int iteration=0;iteration<15;++iteration){
+        for(auto id:ids)u::set_alignment(t,id,static_cast<A>(rng()%4),static_cast<A>(rng()%4));
+        const int w=10+rng()%220,h=10+rng()%170;u::layout(t,w,h);
+        std::vector<u::Rect> bounds;for(auto id:ids)bounds.push_back(u::rect(t,id));
+        for(int yy=0;yy<h;++yy)for(int xx=0;xx<w;++xx){
+            u::NodeId expected=0;
+            for(std::size_t i=0;i<bounds.size();++i){const auto r=bounds[i];if(xx>=r.x&&yy>=r.y&&xx<r.x+r.width&&yy<r.y+r.height){expected=ids[i];break;}}
+            ASSERT_EQ(u::hit(t,xx,yy),expected)<<iteration<<":"<<xx<<","<<yy;
+        }
+    }
+    EXPECT_GT(u::stats(t).hit_index_capacity_bytes,baseline);
+    for(auto id:ids)u::set_alignment(t,id,A::Stretch,A::Stretch);
+    u::layout(t,220,170);EXPECT_EQ(u::stats(t).hit_index_capacity_bytes,baseline);
+    u::close(t);
+}
+TEST(GraphicsTest, CrossAlignmentSurvivesScrollingVirtualRowsAndOrderedReveal) {
+    namespace u=gfx::ui;using A=u::Alignment;using D=u::Direction;
+    auto t=u::create({D::Column,0,0,0,2,1});u::scrollable(t,0,true);
+    auto a=u::add(t,0,{D::Leaf,12,10,0,0,0,0,A::End,A::Stretch});
+    auto b=u::add(t,0,{D::Leaf,20,30,0,0,0,0,A::Center,A::Stretch});
+    u::widget(t,a,{u::WidgetKind::Button,"a",true,false});u::widget(t,b,{u::WidgetKind::Button,"b",true,false});
+    u::layout(t,80,20);EXPECT_EQ(u::rect(t,a).x,66);EXPECT_EQ(u::rect(t,a).width,12);
+    u::focus_reveal(t,true);EXPECT_TRUE(u::set_focus(t,b,true));auto v=u::visible_rect(t,b);
+    EXPECT_EQ(v.width,20);EXPECT_GT(v.height,0);
+    u::virtual_rows(t,0,100,20);u::layout(t,80,22);EXPECT_EQ(u::rect(t,a).width,12);
+    u::close(t);
+}

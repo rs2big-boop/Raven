@@ -867,3 +867,21 @@ Duplicates or invalid IDs are rejected before mutation. Pointer navigation
 and radio-group arrow navigation retain their own semantics.
 `gfx_ui_stats(tree).tab_order_capacity_bytes` reports extra retained storage
 (0 for ordinary trees). See `examples/graphics/ui_reorder_preview.rvn`.
+
+### Child alignment inside row, column and grid layouts
+
+The optional final two fields of a layout spec are horizontal and vertical
+alignment: `"stretch"` (the default), `"start"`, `"center"`, or `"end"`.
+Rows honor vertical alignment; columns honor horizontal alignment; grids
+honor both axes inside each allocated cell. The main-axis extent of row
+and column children still follows minimum size and stretch weight. A
+non-stretched child uses its measured size, capped by the allocated area.
+
+For example, `["leaf",80,30,1,0,0,"stretch","center"]` centers a
+30-pixel-tall child in a row. A grid spec has its column count before the
+optional x/y fields. `gfx_ui_set_alignment(tree,node,x,y)` updates only
+alignment and makes the layout dirty when changed. There is no per-node
+memory increase: specs remain 24 bytes and retained nodes 64 bytes. Wide
+grids with aligned children store sparse cell-track endpoints for binary
+hit search instead of assuming every widget fills its cell; clearing
+alignment releases that extra storage. See `examples/graphics/ui_child_alignment_preview.rvn`.

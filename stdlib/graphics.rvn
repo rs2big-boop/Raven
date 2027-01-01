@@ -288,3 +288,5 @@ fn graphics_ui_grid_add(tree,parent,columns,min_width=0,min_height=0,weight=0,pa
 
 fn graphics_ui_reorder(tree,node,before=-1){return gfx_ui_reorder(tree,node,before);}
 fn graphics_ui_tab_order(tree,order){return gfx_ui_tab_order(tree,order);}
+
+fn graphics_ui_set_alignment(tree,node,x,y){return gfx_ui_set_alignment(tree,node,x,y);}

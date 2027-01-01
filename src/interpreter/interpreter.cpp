@@ -714,10 +714,19 @@ void Interpreter::register_builtins() {
     const auto ui_node=[gfx_int](const Value& v){
         return static_cast<graphics::ui::NodeId>(gfx_int(v,"UI node",0,graphics::ui::max_nodes-1));
     };
-    const auto ui_spec=[gfx_int](const Value& v){
+    const auto ui_align=[](const Value& v){
+        using A=graphics::ui::Alignment;
+        if(v.is_string()){
+            const auto& value=v.as_string();
+            if(value=="stretch")return A::Stretch;if(value=="start")return A::Start;
+            if(value=="center")return A::Center;if(value=="end")return A::End;
+        }
+        throw std::runtime_error("UI alignment expects stretch, start, center or end.");
+    };
+    const auto ui_spec=[gfx_int,ui_align](const Value& v){
         using graphics::ui::Direction;
-        if(!v.is_array()||(v.as_array()->size()!=6&&v.as_array()->size()!=7))
-            throw std::runtime_error("UI spec expects [direction,min_width,min_height,weight,padding,gap] or grid with columns.");
+        if(!v.is_array()||!v.as_array()||v.as_array()->size()<6||v.as_array()->size()>9)
+            throw std::runtime_error("UI spec expects base fields, grid columns if applicable, and optional x/y alignment.");
         const auto& a=*v.as_array();
         if(!a[0].is_string())throw std::runtime_error("UI direction expects leaf, row or column.");
         const auto& direction=a[0].as_string();
@@ -727,11 +736,14 @@ void Interpreter::register_builtins() {
         else if(direction=="column")mode=Direction::Column;
         else if(direction=="grid")mode=Direction::Grid;
         else throw std::runtime_error("UI direction expects leaf, row, column or grid.");
-        if((mode==Direction::Grid)!=(a.size()==7))
-            throw std::runtime_error("Only UI grid specs require a seventh columns field.");
+        const std::size_t base=mode==Direction::Grid?7:6;
+        if(a.size()!=base&&a.size()!=base+2)
+            throw std::runtime_error("UI spec requires grid columns only for grids and both optional alignment fields.");
         const int columns=mode==Direction::Grid?gfx_int(a[6],"grid columns",1,graphics::ui::max_grid_columns):0;
+        using A=graphics::ui::Alignment;
+        const auto ax=a.size()>base?ui_align(a[base]):A::Stretch,ay=a.size()>base?ui_align(a[base+1]):A::Stretch;
         return graphics::ui::Spec{mode,gfx_int(a[1],"min width",0,4096),gfx_int(a[2],"min height",0,4096),
-            gfx_int(a[3],"weight",0,4096),gfx_int(a[4],"padding",0,4096),gfx_int(a[5],"gap",0,4096),columns};
+            gfx_int(a[3],"weight",0,4096),gfx_int(a[4],"padding",0,4096),gfx_int(a[5],"gap",0,4096),columns,ax,ay};
     };
     def("gfx_ui_create",1,[ui_spec](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(static_cast<double>(graphics::ui::create(ui_spec(a[0]))));
@@ -789,6 +801,9 @@ void Interpreter::register_builtins() {
     };
     def("gfx_ui_shown",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::shown(ui_handle(a[0]),ui_node(a[1])));
+    });
+    def("gfx_ui_set_alignment",4,[ui_handle,ui_node,ui_align](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(graphics::ui::set_alignment(ui_handle(a[0]),ui_node(a[1]),ui_align(a[2]),ui_align(a[3])));
     });
     def("gfx_ui_reorder",3,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
         const auto before=gfx_int(a[2],"UI reorder target",-1,graphics::ui::max_nodes-1);
