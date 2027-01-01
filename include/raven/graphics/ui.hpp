@@ -49,6 +49,11 @@ struct ScrollInfo {int offset,maximum;};
 ScrollInfo scroll_info(TreeHandle,NodeId);
 // Re-layout the current viewport immediately; returns true on a change.
 bool set_scroll(TreeHandle,NodeId,int offset);
+// Optional vertical scrollbar. Reserve a gutter only when content overflows.
+// Geometry is in viewport coordinates before ancestor clipping.
+void scrollbar(TreeHandle,NodeId,bool enabled);
+struct ScrollbarInfo {Rect track,thumb;};
+ScrollbarInfo scrollbar_info(TreeHandle,NodeId);
 NodeId hit(TreeHandle, int x, int y);
 Stats stats(TreeHandle);
 

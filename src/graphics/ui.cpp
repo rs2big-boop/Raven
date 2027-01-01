@@ -46,7 +46,7 @@ struct Widget {
 };
 constexpr std::uint32_t hit_index_threshold=16;
 struct HitGroup {NodeId parent,offset;};
-struct ScrollState {NodeId id;int offset=0,maximum=0;};
+struct ScrollState {NodeId id;int offset=0,maximum=0;bool scrollbar=false;};
 bool contains(Rect b,int x,int y){
     return x>=b.x&&y>=b.y&&x<b.x+b.width&&y<b.y+b.height;
 }
@@ -60,6 +60,7 @@ struct Tree {
     std::vector<Node> nodes;
     // No per-node clip or per-paint scissor allocation for ordinary trees.
     std::vector<ScrollState> scroll_states;
+    std::size_t bar_count=0;
     std::vector<Rect> visible;
     std::vector<UiDamage> paint_clips;
     // Only wide sibling lists need random access. Narrow and leaf nodes
@@ -76,6 +77,8 @@ struct Tree {
     font::Handle font_id=0;
     NodeId focus=no_node,hover=no_node,drag=no_node;
     int drag_x=0,drag_scroll=0; // last pointer x and scroll in the displayed frame
+    NodeId scroll_drag=no_node;
+    int scroll_grab=0,scroll_drag_y=0;
     Handle last_canvas=0;
     std::uint64_t last_revision=0;
     bool redraw=true;
@@ -104,6 +107,7 @@ struct Tree {
             if(n.spec.direction!=Direction::Column)throw std::runtime_error("Only UI columns can scroll.");
             scroll_states.insert(it,{id,0,0});
         }else{
+            if(it->scrollbar)--bar_count;
             scroll_states.erase(it);
             if(scroll_states.empty()){
                 std::vector<Rect>().swap(visible);
@@ -112,6 +116,29 @@ struct Tree {
             }
         }
         dirty=true;invalidate_all();
+    }
+    void configure_scrollbar(NodeId id,bool enabled){
+        get(id);auto* s=scroll_state(id);
+        if(!s)throw std::runtime_error("UI node is not scrollable.");
+        if(s->scrollbar==enabled)return;
+        s->scrollbar=enabled;
+        if(enabled)++bar_count;else --bar_count;
+        dirty=true;invalidate_all();
+    }
+    static int gutter(const ScrollState& s,int width,int height){
+        return s.scrollbar&&s.maximum>0&&width>1&&height>0?std::min(12,width-1):0;
+    }
+    ScrollbarInfo bar_geometry(const ScrollState& s) const {
+        const auto& n=nodes[s.id];const auto b=n.bounds;
+        const int px=std::min(n.spec.padding,b.width/2),py=std::min(n.spec.padding,b.height/2);
+        const int cw=b.width-2*px,ch=b.height-2*py,w=gutter(s,cw,ch);
+        if(!w)return {};
+        const Rect track{b.x+px+cw-w,b.y+py,w,ch};
+        const int height=std::clamp(static_cast<int>(
+            static_cast<std::int64_t>(ch)*ch/(static_cast<std::int64_t>(ch)+s.maximum)),std::min(8,ch),ch);
+        const int travel=ch-height;
+        const int top=static_cast<int>((static_cast<std::int64_t>(s.offset)*travel+s.maximum/2)/s.maximum);
+        return {track,{track.x,track.y+top,track.width,height}};
     }
     void invalidate_all(){redraw=true;full_damage=true;damage={};}
     void invalidate(NodeId id){
@@ -176,7 +203,7 @@ struct Tree {
         return scroll_states.empty()?layout_impl<false>(w,h):layout_impl<true>(w,h);
     }
     template<bool WithScroll> bool layout_impl(int w,int h){
-        drag=no_node; // geometry changes invalidate the old pointer capture
+        drag=scroll_drag=no_node; // geometry changes invalidate the old pointer capture
         // Bottom-up measurement. Parent IDs always precede their children.
         std::size_t group_count=0,index_count=0,scroll_index=scroll_states.size();
         for(std::size_t i=nodes.size();i-->0;){
@@ -227,7 +254,8 @@ struct Tree {
             const auto b=n.bounds;
             const int px=std::min(n.spec.padding,b.width/2),py=std::min(n.spec.padding,b.height/2);
             const int cw=b.width-2*px,ch=b.height-2*py;
-            const int main=row?cw:ch,cross=row?ch:cw;
+            const int main=row?cw:ch;
+            int cross=row?ch:cw;
             const int gap=n.children>1?(scrolling?n.spec.gap:std::min(n.spec.gap,main/static_cast<int>(n.children-1))):0;
             const int gaps=gap*static_cast<int>(n.children-1);
             std::int64_t wanted=0,weights=0;
@@ -240,10 +268,11 @@ struct Tree {
             if(scrolling){
                 scrolling->maximum=content-main;
                 scrolling->offset=std::clamp(scrolling->offset,0,scrolling->maximum);
+                cross-=gutter(*scrolling,cw,ch);
             }
             Rect clipping{};
             if constexpr(WithScroll)
-                clipping=scrolling?intersection(visible[id],{b.x+px,b.y+py,cw,ch}):visible[id];
+                clipping=scrolling?intersection(visible[id],{b.x+px,b.y+py,cross,ch}):visible[id];
             const bool shrink=wanted>avail;
             const int extra=shrink?0:avail-static_cast<int>(wanted);
             std::int64_t prefix=0,distributed=0;
@@ -476,19 +505,24 @@ struct Tree {
     Event dispatch(PointerInput input,int tab,bool activate){
         require_layout();
         if(tab<-1||tab>1)throw std::runtime_error("UI tab direction requires -1, 0 or 1.");
-        drag=no_node; // legacy pointer snapshot has no ordered capture
+        drag=scroll_drag=no_node; // legacy pointer snapshot has no ordered capture
         const auto old_focus=focus,old_hover=hover;
         auto target=hit(input.x,input.y);
         hover=interactive(target)?target:no_node;
         if(!interactive(focus))focus=no_node;
         NodeId activated=no_node;
         if(input.pressed){
-            target=hit(input.press_x,input.press_y);
-            focus=interactive(target)?target:no_node;
-            if(focus!=no_node&&widget_at(focus)->spec.kind==WidgetKind::Slider)
-                pointer_range(*widget_at(focus),input.press_x);
-            else place_caret(focus,input.press_x,focus==old_focus);
-            activated=focus;
+            bool moved=false;
+            if(bar_press(input.press_x,input.press_y,false,moved)){
+                if(moved){target=hit(input.x,input.y);hover=interactive(target)?target:no_node;}
+            }else{
+                target=hit(input.press_x,input.press_y);
+                focus=interactive(target)?target:no_node;
+                if(focus!=no_node&&widget_at(focus)->spec.kind==WidgetKind::Slider)
+                    pointer_range(*widget_at(focus),input.press_x);
+                else place_caret(focus,input.press_x,focus==old_focus);
+                activated=focus;
+            }
         }else{
             if(tab)focus=cycle_focus(tab);
             if(activate)activated=focus;
@@ -505,7 +539,7 @@ struct Tree {
                e.text.size()>256||(e.action==EditAction::Insert?!detail::single_line_utf8(e.text):!e.text.empty()))
                 throw std::runtime_error("Invalid UI text event.");
         }
-        if(!events.empty())drag=no_node; // keyboard edits terminate capture
+        if(!events.empty())drag=scroll_drag=no_node; // keyboard edits terminate capture
         if(!interactive(focus))return false;
         auto& w=*widget_at(focus);
         if(w.spec.kind==WidgetKind::Slider){
@@ -616,6 +650,55 @@ struct Tree {
             }
         }
     }
+    // Track press precedes the ordinary widget hit test. Ancestor clips
+    // prevent a nested bar from being clickable outside its viewport.
+    bool bar_press(int x,int y,bool ordered,bool& moved){
+        scroll_drag=no_node;
+        if(!bar_count)return false;
+        for(auto it=scroll_states.rbegin();it!=scroll_states.rend();++it){
+            if(!it->scrollbar||!contains(visible_bounds(it->id),x,y))continue;
+            const auto bar=bar_geometry(*it);
+            if(!contains(bar.track,x,y))continue;
+            if(contains(bar.thumb,x,y)){
+                if(ordered&&bar.track.height>bar.thumb.height){
+                    scroll_drag=it->id;scroll_grab=y-bar.thumb.y;scroll_drag_y=y;
+                }
+            }else{
+                const int page=y<bar.thumb.y?-bar.track.height:bar.track.height;
+                const int next=static_cast<int>(std::clamp<std::int64_t>(
+                    static_cast<std::int64_t>(it->offset)+page,0,it->maximum));
+                if(next!=it->offset){it->offset=next;dirty=true;layout(width,height);moved=true;}
+            }
+            return true;
+        }
+        return false;
+    }
+    bool bar_drag_to(int y,bool release){
+        if(scroll_drag==no_node)return false;
+        const auto id=scroll_drag;
+        auto* s=scroll_state(id);
+        if(!s||!s->scrollbar){scroll_drag=no_node;return false;}
+        const auto bar=bar_geometry(*s);
+        const int travel=bar.track.height-bar.thumb.height;
+        if(travel<=0){scroll_drag=no_node;return false;}
+        bool moved=false;
+        // A press and release at the same pixel must not quantize the
+        // existing offset to the nearest thumb position.
+        if(y!=scroll_drag_y){
+            scroll_drag_y=y;
+            const auto pixel=std::clamp<std::int64_t>(
+                static_cast<std::int64_t>(y)-scroll_grab-bar.track.y,0,travel);
+            const int next=static_cast<int>((pixel*s->maximum+travel/2)/travel);
+            if(next!=s->offset){
+                s->offset=next;dirty=true;layout(width,height);moved=true;
+                // Only a relayout caused by this captured gesture preserves
+                // capture; external layout and other input cancel it.
+                if(!release)scroll_drag=id;
+            }
+        }
+        if(release)scroll_drag=no_node;
+        return moved;
+    }
     bool wheel_scroll(int x,int y,int delta){
         // A point can be inside only one sibling path. Descendants have
         // larger IDs, so reverse scroll-state order visits the innermost
@@ -667,30 +750,34 @@ struct Tree {
                     if(w.spec.kind==WidgetKind::Slider)result.changes.push_back({w.id,w.cursor});
                 }
             }else if(e.action==UiAction::Press){
-                const auto pressed=hit(e.x,e.y);
-                focus=interactive(pressed)?pressed:no_node;
                 drag=no_node;
-                if(focus!=no_node&&widget_at(focus)->spec.kind==WidgetKind::Slider){
-                    auto& w=*widget_at(focus);
-                    if(pointer_range(w,e.x))result.changes.push_back({w.id,w.cursor});
-                    drag=focus;drag_x=e.x;
-                }else{
-                    const int scroll=place_caret(focus,e.x,focus==old_focus);
-                    if(scroll>=0){drag=focus;drag_x=e.x;drag_scroll=scroll;}
-                    observe(activate_control(focus));
+                if(!bar_press(e.x,e.y,true,moved_viewport)){
+                    const auto pressed=hit(e.x,e.y);
+                    focus=interactive(pressed)?pressed:no_node;
+                    if(focus!=no_node&&widget_at(focus)->spec.kind==WidgetKind::Slider){
+                        auto& w=*widget_at(focus);
+                        if(pointer_range(w,e.x))result.changes.push_back({w.id,w.cursor});
+                        drag=focus;drag_x=e.x;
+                    }else{
+                        const int scroll=place_caret(focus,e.x,focus==old_focus);
+                        if(scroll>=0){drag=focus;drag_x=e.x;drag_scroll=scroll;}
+                        observe(activate_control(focus));
+                    }
                 }
             }else if(e.action==UiAction::PointerMove||e.action==UiAction::PointerRelease){
-                if(auto changed=drag_to(e.x,e.action==UiAction::PointerRelease))result.changes.push_back(*changed);
+                if(scroll_drag!=no_node)moved_viewport=bar_drag_to(e.y,e.action==UiAction::PointerRelease)||moved_viewport;
+                else if(auto changed=drag_to(e.x,e.action==UiAction::PointerRelease))result.changes.push_back(*changed);
             }else if(e.action==UiAction::Wheel){
+                scroll_drag=no_node;
                 moved_viewport=wheel_scroll(e.x,e.y,e.delta)||moved_viewport;
             }else if(e.action>=UiAction::Copy&&e.action<=UiAction::Paste){
-                drag=no_node;clipboard_edit(clipboard_window,e.action);
+                drag=scroll_drag=no_node;clipboard_edit(clipboard_window,e.action);
             }else if(e.action==UiAction::PointerCancel){
-                drag=no_node;
+                drag=scroll_drag=no_node;
             }else if(e.action==UiAction::TabForward||e.action==UiAction::TabBackward){
-                drag=no_node;focus=cycle_focus(e.action==UiAction::TabForward?1:-1);
+                drag=scroll_drag=no_node;focus=cycle_focus(e.action==UiAction::TabForward?1:-1);
             }else{
-                drag=no_node;observe(activate_control(focus));
+                drag=scroll_drag=no_node;observe(activate_control(focus));
             }
             invalidate_transition(old_focus,focus);
         }
@@ -700,7 +787,7 @@ struct Tree {
             const auto old=hover,target_after=hit(x,y);
             hover=interactive(target_after)?target_after:no_node;invalidate_transition(old,hover);
         }
-        if(overflow)drag=no_node; // a lost release must not leave a stale gesture
+        if(overflow)drag=scroll_drag=no_node; // a lost release must not leave a stale gesture
         result.focus=focus;result.hover=hover;result.redraw=redraw;
         return result;
     }
@@ -766,6 +853,25 @@ struct Tree {
                 static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
                 static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled});
             if(!scroll_states.empty())paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
+        }
+        // Scrollbars use the same clipped paint commands as panels. Their
+        // reserved gutters never overlap descendant content, and only
+        // visible track/thumb rectangles consume paint storage.
+        const auto emit_bar=[&](Rect b,Rect ancestor,Color color){
+            const auto clip=intersection(b,ancestor);
+            if(!clip.width||!clip.height)return;
+            if(partial&&!intersection(clip,damage).width)return;
+            paint.push_back({b.x,b.y,b.width,b.height,color,colors.foreground,colors.accent,
+                             {},true,false,false,false});
+            paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
+        };
+        if(bar_count)for(const auto& s:scroll_states){
+            if(!s.scrollbar)continue;
+            const auto bar=bar_geometry(s);
+            if(!bar.track.width)continue;
+            const auto ancestor=visible_bounds(s.id);
+            emit_bar(bar.track,ancestor,colors.disabled);
+            emit_bar(bar.thumb,ancestor,colors.accent);
         }
         // UI registry -> graphics registry is the only lock order. The
         // renderer never calls back into the UI registry. No text copies.
@@ -841,6 +947,15 @@ bool set_scroll(TreeHandle h,NodeId id,int offset){
     offset=std::clamp(offset,0,s->maximum);
     if(offset==s->offset)return false;
     s->offset=offset;t.dirty=true;t.layout(t.width,t.height);return true;
+}
+void scrollbar(TreeHandle h,NodeId id,bool enabled){
+    auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure_scrollbar(id,enabled);
+}
+ScrollbarInfo scrollbar_info(TreeHandle h,NodeId id){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    t.require_layout();t.get(id);auto* s=t.scroll_state(id);
+    if(!s)throw std::runtime_error("UI node is not scrollable.");
+    return t.bar_geometry(*s);
 }
 NodeId hit(TreeHandle h,int x,int y){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);t.require_layout();

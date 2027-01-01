@@ -670,3 +670,31 @@ TEST(GraphicsSDL2ABI, NativeWheelIsOptInAndPreservesOrderedScrollCoordinates) {
     EXPECT_EQ(result.ui.focus,4u);
     ui::close(t);
 }
+
+TEST(GraphicsSDL2ABI, RetainedScrollbarNativeDragUsesOrderedPointerEvents) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto window=gfx::open_window("Raven scrollbar",100,60);
+    struct WindowGuard{gfx::Handle id;~WindowGuard(){gfx::close(id);}} guard{window};
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    struct TreeGuard{ui::TreeHandle id;~TreeGuard(){ui::close(id);}} tree_guard{t};
+    ui::scrollable(t,0,true);ui::scrollbar(t,0,true);
+    for(int i=0;i<5;++i){
+        auto row=ui::add(t,0,{D::Leaf,0,40,0,0,0});
+        ui::widget(t,row,{K::Button,"Row",true,false});
+    }
+    ui::layout(t,100,60);gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::ordered_drag_input(window,true);
+    SDL_Event press{};press.button.type=SDL_MOUSEBUTTONDOWN;press.button.button=SDL_BUTTON_LEFT;
+    press.button.x=94;press.button.y=3;
+    SDL_Event move{};move.motion.type=SDL_MOUSEMOTION;move.motion.state=SDL_BUTTON_LMASK;
+    move.motion.x=10;move.motion.y=100;
+    SDL_Event release{};release.button.type=SDL_MOUSEBUTTONUP;release.button.button=SDL_BUTTON_LEFT;
+    release.button.x=10;release.button.y=100;
+    ASSERT_EQ(SDL_PushEvent(&press),1);ASSERT_EQ(SDL_PushEvent(&move),1);ASSERT_EQ(SDL_PushEvent(&release),1);
+    auto r=ui::poll_window(t,window);
+    EXPECT_TRUE(r.ui.activations.empty());EXPECT_EQ(ui::scroll_info(t,0).offset,140);
+    press.button.x=10;press.button.y=5;
+    ASSERT_EQ(SDL_PushEvent(&press),1);
+    r=ui::poll_window(t,window);
+    ASSERT_EQ(r.ui.activations.size(),1u);EXPECT_EQ(r.ui.activations[0].id,4u);
+    EXPECT_TRUE(ui::render(t,window));gfx::present(window);
+}

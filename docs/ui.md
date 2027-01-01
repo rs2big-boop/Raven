@@ -563,3 +563,30 @@ Horizontal wheel input is not routed by this vertical scroll API.
 Try `raven --vm examples/graphics/ui_scroll_preview.rvn` for a clipped
 scrolling list preview, or `raven run examples/graphics/ui_scroll_window.rvn`
 for an interactive wheel-driven list.
+
+### Optional vertical scrollbars
+
+Call `gfx_ui_scrollbar(tree,column,true)` after enabling a scrollable
+column, before layout. When content overflows, a narrow gutter (up to 12
+pixels) is reserved on the right of the padded viewport; children do not
+paint or receive clicks in it. No gutter or bar is drawn when all content
+fits. The thumb is proportional to visible content, with a minimum size
+of eight pixels where space permits. Track clicks page by the viewport
+height; dragging the thumb maps to the full pixel scroll range. Clicking
+a bar does not activate controls beneath it.
+
+`gfx_ui_scrollbar_info(tree,column)` returns
+`[track_x,track_y,track_width,track_height,thumb_x,thumb_y,thumb_width,thumb_height]`
+in viewport coordinates, before ancestor clipping, or eight zeros when no
+scrollbar gutter is allocated. A clipped bar can have nonzero raw geometry.
+Scrolling or resizing recomputes this geometry. Press,
+move, and release are routed in order, with a lost release, pointer
+cancel, wheel/keyboard action or external layout invalidating capture.
+Enable `gfx_ui_input(window,true)` and `gfx_ui_drag_input(window,true)`
+for native dragging; wheel input remains separately opt-in. Legacy
+pointer snapshots support track paging but not dragging. A clipped
+nested bar only accepts presses in its visible region.
+
+Run `raven run examples/graphics/ui_scrollbar_window.rvn` for an
+interactive list, or `raven --vm examples/graphics/ui_scrollbar_preview.rvn`
+for a deterministic software-rendered preview.

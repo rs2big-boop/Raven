@@ -786,6 +786,15 @@ void Interpreter::register_builtins() {
         return Value(graphics::ui::set_scroll(ui_handle(a[0]),ui_node(a[1]),
             gfx_int(a[2],"UI scroll offset",-graphics::max_ui_geometry,graphics::max_ui_geometry)));
     });
+    def("gfx_ui_scrollbar",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::ui::scrollbar(ui_handle(a[0]),ui_node(a[1]),ui_bool(a[2]));return Value();
+    });
+    def("gfx_ui_scrollbar_info",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto s=graphics::ui::scrollbar_info(ui_handle(a[0]),ui_node(a[1]));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
+            Value(s.track.x),Value(s.track.y),Value(s.track.width),Value(s.track.height),
+            Value(s.thumb.x),Value(s.thumb.y),Value(s.thumb.width),Value(s.thumb.height)}));
+    });
     def("gfx_ui_visible_rect",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         const auto b=graphics::ui::visible_rect(ui_handle(a[0]),ui_node(a[1]));
         return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(b.x),Value(b.y),Value(b.width),Value(b.height)}));

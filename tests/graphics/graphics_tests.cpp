@@ -2678,3 +2678,158 @@ TEST(GraphicsTest, RetainedMesh4DenseViewCacheMatchesClippingAndReusesScratch) {
     gfx::close_mesh4(mesh);gfx::close(a);gfx::close(b);
     EXPECT_EQ(gfx::mesh_resources().scratch_bytes,0u);
 }
+
+TEST(GraphicsTest, RetainedUIScrollbarGeometryPageDragAndDamage) {
+    namespace ui=gfx::ui;
+    using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    EXPECT_THROW(ui::scrollbar(t,0,true),std::runtime_error);
+    ui::scrollable(t,0,true);
+    ui::scrollbar(t,0,true);
+    for(int i=0;i<5;++i){
+        const auto row=ui::add(t,0,{D::Leaf,0,40,0,0,0});
+        ui::widget(t,row,{K::Button,"Row",true,false});
+    }
+    ui::layout(t,100,60);
+    EXPECT_EQ(ui::scroll_info(t,0).maximum,140);
+    auto bar=ui::scrollbar_info(t,0);
+    EXPECT_EQ(bar.track,(ui::Rect{88,0,12,60}));
+    EXPECT_EQ(bar.thumb,(ui::Rect{88,0,12,18}));
+    EXPECT_EQ(ui::rect(t,1),(ui::Rect{0,0,88,40}));
+    EXPECT_EQ(ui::hit(t,93,10),0u);
+    auto c=gfx::canvas(100,60),reference=gfx::canvas(100,60);
+    ui::damage_repaint(t,true);
+    ASSERT_TRUE(ui::render(t,c));
+    EXPECT_EQ(gfx::get_pixel(c,93,4),ui::Theme{}.accent);
+    EXPECT_EQ(gfx::get_pixel(c,93,40),ui::Theme{}.disabled);
+    auto page=ui::dispatch_events(t,93,59,std::array{gfx::UiInputEvent{A::Press,93,59}});
+    EXPECT_TRUE(page.activations.empty());EXPECT_EQ(ui::scroll_info(t,0).offset,60);
+    const auto legacy=ui::dispatch(t,{93,0,93,0,true},0,false);
+    EXPECT_EQ(legacy.activated,ui::no_node);EXPECT_EQ(ui::scroll_info(t,0).offset,0);
+
+    ASSERT_TRUE(ui::set_scroll(t,0,37));
+    bar=ui::scrollbar_info(t,0);
+    const int grab=bar.thumb.y+3;
+    ui::dispatch_events(t,93,grab,std::array{gfx::UiInputEvent{A::Press,93,grab},
+                                           gfx::UiInputEvent{A::PointerRelease,93,grab}});
+    EXPECT_EQ(ui::scroll_info(t,0).offset,37); // no quantization on a click
+    auto drag=ui::dispatch_events(t,5,90,std::array{gfx::UiInputEvent{A::Press,93,grab},
+                                                  gfx::UiInputEvent{A::PointerMove,5,90},
+                                                  gfx::UiInputEvent{A::PointerRelease,5,90}});
+    EXPECT_TRUE(drag.activations.empty());EXPECT_EQ(ui::scroll_info(t,0).offset,140);
+    bar=ui::scrollbar_info(t,0);
+    EXPECT_EQ(bar.thumb.y,42);
+    ASSERT_TRUE(ui::render(t,c));
+    EXPECT_EQ(gfx::get_pixel(c,93,4),ui::Theme{}.disabled);
+    EXPECT_EQ(gfx::get_pixel(c,93,55),ui::Theme{}.accent);
+    // Partial damage on a visible child must preserve the bar exactly.
+    const auto partial_before=ui::stats(t).partial_paints;
+    ui::widget(t,4,{K::Button,"Changed",true,false});
+    ASSERT_TRUE(ui::render(t,c));
+    EXPECT_EQ(ui::stats(t).partial_paints,partial_before+1);
+    ASSERT_TRUE(ui::render(t,reference,true));
+    for(int y=0;y<60;++y)for(int x=0;x<100;++x)
+        ASSERT_EQ(gfx::get_pixel(c,x,y),gfx::get_pixel(reference,x,y));
+
+    ui::layout(t,100,220); // content now fits, no gutter
+    EXPECT_EQ(ui::scrollbar_info(t,0).track,ui::Rect{});
+    EXPECT_EQ(ui::rect(t,1).width,100);
+    EXPECT_EQ(ui::scroll_info(t,0).offset,0);
+    ui::layout(t,1,5);EXPECT_EQ(ui::scrollbar_info(t,0).track,ui::Rect{});
+    ui::layout(t,2,1);
+    bar=ui::scrollbar_info(t,0);
+    EXPECT_EQ(bar.track,(ui::Rect{1,0,1,1}));EXPECT_EQ(bar.thumb,bar.track);
+    ui::scrollbar(t,0,false);ui::layout(t,100,60);
+    EXPECT_EQ(ui::rect(t,1).width,100);EXPECT_EQ(ui::scrollbar_info(t,0).track,ui::Rect{});
+    ui::scrollable(t,0,false);ui::layout(t,100,60);
+    EXPECT_EQ(ui::stats(t).scroll_capacity_bytes,0u);
+    ui::close(t);gfx::close(c);gfx::close(reference);
+}
+
+TEST(GraphicsTest, RetainedUIScrollbarCaptureCancelAndNestedClipping) {
+    namespace ui=gfx::ui;
+    using D=ui::Direction;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,2,0});
+    ui::scrollable(t,0,true);ui::scrollbar(t,0,true);
+    auto inner=ui::add(t,0,{D::Column,0,40,0,1,0});
+    ui::scrollable(t,inner,true);ui::scrollbar(t,inner,true);
+    for(int i=0;i<10;++i)ui::add(t,inner,{D::Leaf,0,20,0,0,0});
+    ui::add(t,0,{D::Leaf,0,180,0,0,0});
+    ui::layout(t,100,60);
+    ASSERT_TRUE(ui::set_scroll(t,0,25));
+    auto bar=ui::scrollbar_info(t,inner);
+    ASSERT_LT(bar.track.y,0);
+    const int x=bar.track.x;
+    // A geometrically present but clipped part of the inner bar cannot page.
+    ui::dispatch_events(t,x,bar.track.y,std::array{gfx::UiInputEvent{A::Press,x,bar.track.y}});
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,0);
+    ui::set_scroll(t,0,0);
+    auto start=[&](){
+        const auto g=ui::scrollbar_info(t,inner);
+        ui::dispatch_events(t,g.thumb.x,g.thumb.y,std::array{gfx::UiInputEvent{A::Press,g.thumb.x,g.thumb.y}});
+    };
+    auto move=[&](){ui::dispatch_events(t,x,100,std::array{gfx::UiInputEvent{A::PointerMove,x,100}});};
+    start();ui::dispatch_events(t,x,0,std::array{gfx::UiInputEvent{A::PointerCancel}});move();
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,0);
+    start();ui::dispatch_events(t,x,0,{},true);move();
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,0);
+    start();ui::layout(t,101,60);move();
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,0);
+    start();ui::dispatch_events(t,x,0,std::array{gfx::UiInputEvent{A::TabForward}});move();
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,0);
+    start();ui::dispatch_events(t,x,0,std::array{gfx::UiInputEvent{A::Wheel,x,0,"",0}});move();
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,0);
+    start();move();
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,ui::scroll_info(t,inner).maximum);
+    EXPECT_EQ(ui::scroll_info(t,0).offset,0);
+    // Capture survives its own re-layout across separate native polls.
+    ui::dispatch_events(t,x,-100,std::array{gfx::UiInputEvent{A::PointerMove,x,-100}});
+    EXPECT_EQ(ui::scroll_info(t,inner).offset,0);
+    ui::dispatch_events(t,x,-100,std::array{gfx::UiInputEvent{A::PointerRelease,x,-100}});
+    move();EXPECT_EQ(ui::scroll_info(t,inner).offset,0);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, RetainedUIScrollbarBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        gfx_ui_scrollable(t,0,true);
+        gfx_ui_scrollbar(t,0,true);
+        let a=gfx_ui_add(t,0,["leaf",0,100,0,0,0]);
+        gfx_ui_layout(t,60,50);
+        println(gfx_ui_scrollbar_info(t,0));
+        let e=gfx_ui_dispatch_events(t,{"mouse_x":49,"mouse_y":48,"ui_events":[[7,49,2,""],[20,49,48,""],[21,49,48,""]]});
+        println(gfx_ui_scroll_info(t,0));
+        println(gfx_ui_rect(t,a));
+        println(len(e.activations));
+        gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[48, 0, 12, 50, 48, 0, 12, 25]\n[50, 50]\n[0, -50, 48, 100]\n0\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}
+
+TEST(GraphicsTest, RetainedUIScrollbarPaintStorageTracksVisibleBars) {
+    namespace ui=gfx::ui;using D=ui::Direction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    ui::scrollable(t,0,true);ui::scrollbar(t,0,true);
+    for(int i=0;i<512;++i){
+        const auto column=ui::add(t,0,{D::Column,0,40,0,0,0});
+        ui::scrollable(t,column,true);ui::scrollbar(t,column,true);
+        for(int j=0;j<3;++j)ui::add(t,column,{D::Leaf,0,30,0,0,0});
+    }
+    auto canvas=gfx::canvas(100,80);
+    ui::layout(t,100,80);
+    ASSERT_TRUE(ui::render(t,canvas));
+    // Only two inner bars and the outer bar are on screen. Hidden bars
+    // must not reserve one or two paint records each.
+    EXPECT_LE(ui::stats(t).paint_capacity_bytes,16*sizeof(gfx::UiPaint));
+    ASSERT_TRUE(ui::set_scroll(t,0,10017));
+    ASSERT_TRUE(ui::render(t,canvas));
+    EXPECT_LE(ui::stats(t).paint_capacity_bytes,16*sizeof(gfx::UiPaint));
+    ui::close(t);gfx::close(canvas);
+}
