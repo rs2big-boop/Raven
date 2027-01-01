@@ -391,19 +391,54 @@ struct Tree {
         }
         invalidate_all();++passes;return true;
     }
+    // Changing one scroll offset preserves all measured sizes, child
+    // order, scroll maxima and reveal feasibility. Walk only the affected
+    // subtree (intrusive child/parent links, no stack or allocation),
+    // translating raw rectangles and rebuilding clipped visibility.
+    bool translate_scroll_subtree(NodeId root,int displacement){
+        if(dirty||root==no_node||!displacement||visible.empty())return false;
+        drag=scroll_drag=no_node;hit_cached=false;
+        NodeId current=root;
+        for(;;){
+            auto& n=nodes[current];
+            if(n.first!=no_node&&(!hidden_count||!n.effective_hidden())){
+                auto clip=visible[current];
+                if(auto* state=scroll_state(current)){
+                    const auto b=n.bounds;
+                    const int px=std::min(n.spec.padding,b.width/2),py=std::min(n.spec.padding,b.height/2);
+                    const int cw=b.width-2*px,ch=b.height-2*py;
+                    clip=intersection(clip,{b.x+px,b.y+py,cw-gutter(*state,cw,ch),ch});
+                }
+                for(auto child=n.first;child!=no_node;child=nodes[child].next){
+                    auto& c=nodes[child];c.bounds.y-=displacement;
+                    visible[child]=hidden_count&&c.effective_hidden()?Rect{}:intersection(clip,c.bounds);
+                }
+                current=n.first;continue;
+            }
+            // Descendants of an effectively hidden node have the canonical
+            // zero rectangle from full layout; do not translate them.
+            while(current!=root&&nodes[current].next==no_node)current=nodes[current].parent_index();
+            if(current==root)break;
+            current=nodes[current].next;
+        }
+        hover=no_node;
+        if(focus!=no_node&&!interactive(focus))focus=no_node;
+        invalidate_all();++passes;return true;
+    }
     // Offset-only changes cannot change geometry outside the affected
     // scroll viewport(s). Preserve existing damage and old focus/hover
-    // appearance while rebuilding geometry and the hit index.
-    void relayout_scroll(Rect affected){
-        if(!damage_enabled||full_damage||dirty){
-            dirty=true;layout(width,height);return;
-        }
+    // appearance. Single-offset changes retain the measurement/hit index.
+    void relayout_scroll(Rect affected,NodeId moved=no_node,int displacement=0){
+        const auto recompute=[&]{
+            if(!translate_scroll_subtree(moved,displacement)){dirty=true;layout(width,height);}
+        };
+        if(!damage_enabled||full_damage||dirty){recompute();return;}
         const auto old_damage=damage;
         const bool old_redraw=redraw;
         const auto old_hover=hover,old_focus=focus;
         const Rect hover_rect=old_hover==no_node?Rect{}:visible_bounds(old_hover);
         const Rect focus_rect=old_focus==no_node?Rect{}:visible_bounds(old_focus);
-        dirty=true;layout(width,height);
+        recompute();
         full_damage=false;damage=unite(old_damage,affected);redraw=old_redraw;
         if(old_hover!=hover){damage=unite(damage,hover_rect);invalidate(hover);}
         if(old_focus!=focus){damage=unite(damage,focus_rect);invalidate(focus);}
@@ -1045,7 +1080,10 @@ struct Tree {
                 const int page=y<bar.thumb.y?-bar.track.height:bar.track.height;
                 const int next=static_cast<int>(std::clamp<std::int64_t>(
                     static_cast<std::int64_t>(state.offset)+page,0,state.maximum));
-                if(next!=state.offset){state.offset=next;relayout_scroll(visible_bounds(state.id));moved=true;}
+                if(next!=state.offset){
+                    const int displacement=next-state.offset;state.offset=next;
+                    relayout_scroll(visible_bounds(state.id),state.id,displacement);moved=true;
+                }
             }
             return true;
         });
@@ -1067,7 +1105,8 @@ struct Tree {
                 static_cast<std::int64_t>(y)-scroll_grab-bar.track.y,0,travel);
             const int next=static_cast<int>((pixel*s->maximum+travel/2)/travel);
             if(next!=s->offset){
-                s->offset=next;relayout_scroll(visible_bounds(id));moved=true;
+                const int displacement=next-s->offset;s->offset=next;
+                relayout_scroll(visible_bounds(id),id,displacement);moved=true;
                 // Only a relayout caused by this captured gesture preserves
                 // capture; external layout and other input cancel it.
                 if(!release)scroll_drag=id;
@@ -1082,16 +1121,19 @@ struct Tree {
         // visible viewport first. Pass any unused pixels to its ancestors.
         int remaining=delta;
         if(!remaining)return false;
-        Rect affected{};
+        Rect affected{};NodeId only=no_node;int displacement=0,changed=0;
         visit_scroll_at(x,y,[&](ScrollState& s){
-            const int next=std::clamp(s.offset+remaining,0,s.maximum);
-            if(next!=s.offset)affected=unite(affected,visible_bounds(s.id));
+            const int next=static_cast<int>(std::clamp<std::int64_t>(
+                static_cast<std::int64_t>(s.offset)+remaining,0,s.maximum));
+            if(next!=s.offset){
+                affected=unite(affected,visible_bounds(s.id));
+                only=s.id;displacement=next-s.offset;++changed;
+            }
             remaining-=next-s.offset;s.offset=next;return !remaining;
         });
-        if(remaining==delta)return false;
-        // The outermost changed viewport contains any inner viewport's
-        // old and new clipped positions.
-        relayout_scroll(affected);return true;
+        if(!changed)return false;
+        // Multiple changed nested viewports retain the general layout path.
+        relayout_scroll(affected,changed==1?only:no_node,displacement);return true;
     }
     OrderedResult dispatch_events(int x,int y,std::span<const UiInputEvent> events,bool overflow,Handle clipboard_window=0){
         require_layout();
@@ -1354,7 +1396,8 @@ bool set_scroll(TreeHandle h,NodeId id,int offset){
     if(!s)throw std::runtime_error("UI node is not scrollable.");
     offset=std::clamp(offset,0,s->maximum);
     if(offset==s->offset)return false;
-    s->offset=offset;t.relayout_scroll(t.visible_bounds(id));return true;
+    const int displacement=offset-s->offset;s->offset=offset;
+    t.relayout_scroll(t.visible_bounds(id),id,displacement);return true;
 }
 bool reveal(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).reveal(id);

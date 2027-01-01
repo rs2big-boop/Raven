@@ -152,8 +152,14 @@ Offset-only scrolling through direct scroll setters, wheel routing and
 scrollbar gestures invalidates the affected old viewport region (including
 its scrollbar) rather than the entire tree when damage repaint is enabled.
 If hover/focus changes outside that area, their old/new regions are included.
-Layout and hit geometry still recompute normally; large combined regions
-fall back to a full repaint.
+Large combined regions fall back to a full repaint.
+For a single already-laid-out scroll viewport, offset-only updates reuse
+measured sizes, child ordering and the wide hit index. The changed subtree
+rectangles and clipped visibility are translated without extra allocation;
+multiple changed nested viewports and structural changes retain the full
+layout path. Pointer capture and visible focus rules are unchanged.
+The `ui_thumbnail_browser_bench` target reports offset-only layout separately
+from scripted scroll plus software repaint; neither is visible-window FPS.
 
 ## Image views
 

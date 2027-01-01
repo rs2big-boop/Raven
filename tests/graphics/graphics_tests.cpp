@@ -3890,3 +3890,53 @@ TEST(GraphicsTest, NestedWheelDamageCoversOuterViewportWithoutFullRepaint) {
     for(int y=0;y<100;++y)for(int x=0;x<120;++x)ASSERT_EQ(gfx::get_pixel(c,x,y),gfx::get_pixel(ref,x,y));
     ui::close(t);ui::close(r);gfx::close(c);gfx::close(ref);
 }
+
+TEST(GraphicsTest, SingleScrollGeometryMatchesForcedLayoutWithNestedHiddenNodes) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    const ui::Spec root{D::Row,0,0,0,0,2};
+    struct Scene{ui::TreeHandle tree;ui::NodeId outer,inner,sibling;};
+    auto make=[&]{
+        Scene s{ui::create(root),0,0,0};
+        s.outer=ui::add(s.tree,0,{D::Column,100,0,0,2,1});ui::scrollable(s.tree,s.outer,true);ui::scrollbar(s.tree,s.outer,true);
+        s.sibling=ui::add(s.tree,0,{D::Column,0,0,1,0,1});
+        for(int i=0;i<26;++i){
+            auto n=ui::add(s.tree,s.outer,{D::Column,0,20,0,1,0});
+            auto button=ui::add(s.tree,n,{D::Leaf,0,12,0,0,0});ui::widget(s.tree,button,{K::Button,std::to_string(i),true,false});
+            if(i==2){s.inner=ui::add(s.tree,n,{D::Column,0,68,0,2,1});ui::scrollable(s.tree,s.inner,true);ui::scrollbar(s.tree,s.inner,true);
+                for(int j=0;j<19;++j){auto child=ui::add(s.tree,s.inner,{D::Leaf,0,14,0,0,0});ui::widget(s.tree,child,{K::Label,std::to_string(j),true,false});if(j%7==5)ui::set_shown(s.tree,child,false);}}
+            if(i%7==4)ui::set_shown(s.tree,n,false);
+            auto side=ui::add(s.tree,s.sibling,{D::Leaf,0,12,0,0,0});ui::widget(s.tree,side,{K::Button,"side",true,false});
+        }
+        ui::focus_reveal(s.tree,true);ui::layout(s.tree,240,180);ui::damage_repaint(s.tree,true);return s;
+    };
+    const auto a=make(),b=make();const auto ca=gfx::canvas(240,180),cb=gfx::canvas(240,180);
+    ASSERT_TRUE(ui::render(a.tree,ca));ASSERT_TRUE(ui::render(b.tree,cb));
+    std::mt19937 random(20270101);const auto count=ui::stats(a.tree).nodes;
+    for(int step=0;step<80;++step){
+        const auto na=step%3?a.outer:a.inner,nb=step%3?b.outer:b.inner;
+        const auto max=ui::scroll_info(a.tree,na).maximum;const int offset=static_cast<int>(random()%static_cast<unsigned>(max+1));
+        EXPECT_EQ(ui::set_scroll(a.tree,na,offset),ui::set_scroll(b.tree,nb,offset));
+        // Force the independent full measurement and hit-index rebuild
+        // without changing final specification, dimensions or offset.
+        auto changed=root;changed.gap=3;ui::set(b.tree,0,changed);ui::set(b.tree,0,root);ASSERT_TRUE(ui::layout(b.tree,240,180));
+        for(ui::NodeId id=0;id<count;++id){ASSERT_EQ(ui::rect(a.tree,id),ui::rect(b.tree,id))<<step<<" node "<<id;ASSERT_EQ(ui::visible_rect(a.tree,id),ui::visible_rect(b.tree,id))<<step<<" node "<<id;}
+        for(int p=0;p<60;++p){const int x=random()%240,y=random()%180;ASSERT_EQ(ui::hit(a.tree,x,y),ui::hit(b.tree,x,y));}
+        ui::render(a.tree,ca);ASSERT_TRUE(ui::render(b.tree,cb,true));
+        if(step%5==0)for(int y=0;y<180;++y)for(int x=0;x<240;++x)ASSERT_EQ(gfx::get_pixel(ca,x,y),gfx::get_pixel(cb,x,y))<<step;
+    }
+    ui::close(a.tree);ui::close(b.tree);gfx::close(ca);gfx::close(cb);
+}
+
+TEST(GraphicsTest, SingleScrollGeometryRestoresLastHiddenSubtree) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    const ui::Spec root{D::Column,0,0,0,0,0};auto t=ui::create(root);
+    ui::scrollable(t,0,true);auto pane=ui::add(t,0,{D::Column,0,40,0,0,0});
+    auto leaf=ui::add(t,pane,{D::Leaf,0,35,0,0,0});ui::widget(t,leaf,{K::Button,"first",true,false});
+    auto bottom=ui::add(t,0,{D::Leaf,0,100,0,0,0});ui::widget(t,bottom,{K::Label,"last",true,false});
+    ASSERT_TRUE(ui::set_shown(t,pane,false));ASSERT_TRUE(ui::layout(t,100,60));
+    ASSERT_TRUE(ui::set_shown(t,pane,true));ASSERT_TRUE(ui::layout(t,100,60));
+    ASSERT_TRUE(ui::set_scroll(t,0,10));const auto bounds=ui::rect(t,leaf),visible=ui::visible_rect(t,leaf);
+    EXPECT_EQ(bounds.y,-10);EXPECT_EQ(visible,(ui::Rect{0,0,100,25}));
+    auto changed=root;changed.gap=1;ui::set(t,0,changed);ui::set(t,0,root);ASSERT_TRUE(ui::layout(t,100,60));
+    EXPECT_EQ(ui::rect(t,leaf),bounds);EXPECT_EQ(ui::visible_rect(t,leaf),visible);ui::close(t);
+}

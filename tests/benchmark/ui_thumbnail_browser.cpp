@@ -69,6 +69,11 @@ int main(){
     measure("Idle cached calls",actual,1000,[&](int){check(!ui::render(actual.tree,actual.frame));});
     measure("Scripted scroll",actual,200,[&](int i){
         check(ui::set_scroll(actual.tree,actual.list,(i+1)*17));check(ui::render(actual.tree,actual.frame));});
+    // Isolate offset-only geometry from software rasterization. Render the
+    // final dirty state outside the timed loop so preview-only stays separate.
+    measure("Offset-only layout",actual,2000,[&](int i){
+        check(ui::set_scroll(actual.tree,actual.list,(i%1000+1)*17));});
+    check(ui::render(actual.tree,actual.frame));
     measure("Preview-only update",actual,200,[&](int i){
         gfx::clear(preview,{static_cast<std::uint8_t>(i),42,90});check(ui::render(actual.tree,actual.frame));});
     const auto s=ui::stats(actual.tree);const auto resources=gfx::canvas_resources();
