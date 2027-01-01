@@ -144,6 +144,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("ui_text_preview", "raven-ui-text.ppm", 480, 180, "Raven U!\ntrue\nfalse\ntrue"),
         ("ui_ordered_preview", "raven-ui-ordered.ppm", 480, 240, "First field\nSecond field\n3\ntrue\nfalse\ntrue"),
         ("ui_grapheme_preview", "raven-ui-grapheme.ppm", 480, 230, "AB\nAB\ntrue\nfalse\ntrue"),
+        ("ui_selection_preview", "raven-selection.ppm", 480, 180, "[0, 14]\ntrue\nfalse\ntrue\nRaven desktop [13, 13]"),
         ("ui_pointer_caret_preview", "raven-pointer-caret.ppm", 480, 180, "abcXdef 4\ntrue\nfalse\ntrue"),
     )
     if text_env is not None:

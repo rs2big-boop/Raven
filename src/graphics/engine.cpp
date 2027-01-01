@@ -1,5 +1,6 @@
 #include "raven/graphics/engine.hpp"
 #include "raven/graphics/utf8.hpp"
+#include "raven/graphics/grapheme.hpp"
 #include "raven/graphics/input_state.hpp"
 #include "raven/graphics/sdl2_events.hpp"
 #include "font5x7.hpp"
@@ -598,10 +599,13 @@ Input poll(Handle id) {
         if(result.ui_events.size()>=max_ui_events){result.ui_overflow=true;return;}
         result.ui_events.push_back({action,x,y,std::string(text)});
     };
-    auto append_edit=[&](EditAction action,std::string_view text={}){
+    auto append_edit=[&](EditAction action,std::string_view text={},bool extend=false){
         const auto ordered=action==EditAction::Left?UiAction::VisualLeft:
                            action==EditAction::Right?UiAction::VisualRight:static_cast<UiAction>(action);
-        append_ui(ordered,0,0,text);
+        const auto selected=action==EditAction::Left?UiAction::SelectVisualLeft:
+                            action==EditAction::Right?UiAction::SelectVisualRight:
+                            action==EditAction::Home?UiAction::SelectHome:UiAction::SelectEnd;
+        append_ui(extend?selected:ordered,0,0,text);
         if(result.text_events.size()>=max_text_events){result.text_overflow=true;return;}
         result.text_events.push_back({action,std::string(text)});
     };
@@ -620,13 +624,17 @@ Input poll(Handle id) {
             else if(event.scancode()==40||event.scancode()==44||event.scancode()==88)append_ui(UiAction::Activate);
         }
         if(!c.text_enabled)return;
+        const auto mods=event.key_mod();const bool shift=(mods&3u)!=0;
+        if(event.scancode()==4&&(mods&0x0cc0u)&&!(mods&0x0300u)){
+            append_ui(UiAction::SelectAll);return;
+        }
         switch(event.scancode()){
             case 42:append_edit(EditAction::Backspace);break;
             case 76:append_edit(EditAction::Delete);break;
-            case 80:append_edit(EditAction::Left);break;
-            case 79:append_edit(EditAction::Right);break;
-            case 74:append_edit(EditAction::Home);break;
-            case 77:append_edit(EditAction::End);break;
+            case 80:append_edit(EditAction::Left,{},shift);break;
+            case 79:append_edit(EditAction::Right,{},shift);break;
+            case 74:append_edit(EditAction::Home,{},shift);break;
+            case 77:append_edit(EditAction::End,{},shift);break;
             default:break;
         }
     };
@@ -777,8 +785,13 @@ void paint_ui(Handle id,int width,int height,Color background,int scale,std::spa
     for(const auto& p:widgets){
         if(p.x<0||p.y<0||p.width<0||p.height<0||p.x>width||p.y>height||
            p.width>width-p.x||p.height>height-p.y||p.text.size()>256||
+           p.selection_begin>p.selection_end||p.selection_end>p.text.size()||
            p.text_scroll<0||p.text_scroll>1048576||(p.font&&!detail::single_line_utf8(p.text)))
             throw std::runtime_error("Invalid UI paint command.");
+        if(p.font&&p.selection_begin<p.selection_end&&
+           (grapheme::at_or_after(p.text,p.selection_begin)!=p.selection_begin||
+            grapheme::at_or_after(p.text,p.selection_end)!=p.selection_end))
+            throw std::runtime_error("UI selection must align with grapheme boundaries.");
         if(p.font&&p.font!=last_font){font::validate(p.font);last_font=p.font;}
     }
     std::fill(c.pixels.begin(),c.pixels.end(),background);c.reset_depth();
@@ -803,6 +816,31 @@ void paint_ui(Handle id,int width,int height,Color background,int scale,std::spa
         if(p.font&&p.font!=measured_font){measured_font=p.font;measured_line_height=font::measure(p.font,"").line_height;}
         const int line_height=p.font?measured_line_height:8*scale;
         const int ty=p.y+std::max(0,(p.height-line_height)/2);
+        if(p.selection_begin<p.selection_end){
+            // Tint the accent dark for light text, light for dark text. This
+            // keeps the same glyph color without a second clipped glyph pass.
+            const bool light_text=(299*p.foreground.r+587*p.foreground.g+114*p.foreground.b)>=128000;
+            const auto tint=[&](int accent){return static_cast<std::uint8_t>(light_text?accent*3/8:(accent*3+255*5)/8);};
+            const Color color{tint(p.accent.r),tint(p.accent.g),tint(p.accent.b)};
+            auto highlight=[&](int a,int b){
+                const int left=std::max(text_x,text_x+a-p.text_scroll);
+                const int right=std::min(p.x+p.width-1,text_x+b-p.text_scroll);
+                const int height=std::min(line_height,p.y+p.height-1-ty);
+                if(right>left&&height>0)fill_rect(c,left,ty,right-left,height,color);
+            };
+            if(p.font){
+                std::array<font::SelectionSpan,256> spans;
+                const auto n=font::selection_spans(p.font,p.text,p.selection_begin,p.selection_end,spans);
+                for(std::size_t i=0;i<n;++i)highlight(spans[i].begin,spans[i].end);
+            }else{
+                int a=0,b=0;
+                for(std::size_t pos=0;pos<p.selection_end;pos+=detail::utf8_width(p.text,pos)){
+                    if(pos<p.selection_begin)++a;
+                    ++b;
+                }
+                highlight(a*6*scale,b*6*scale);
+            }
+        }
         if(p.font)font_text_clipped(c,p.font,text_x-p.text_scroll,ty,p.text,p.foreground,
                                   text_x,p.y,p.x+p.width,p.y+p.height);
         else text_clipped(c,text_x,ty,p.text,scale,p.foreground,p.x,p.y,p.x+p.width,p.y+p.height);

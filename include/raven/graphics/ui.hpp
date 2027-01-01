@@ -60,6 +60,8 @@ struct Event {NodeId activated=no_node,focus=no_node,hover=no_node;bool checked=
 void widget(TreeHandle,NodeId,WidgetSpec);
 bool checked(TreeHandle,NodeId);
 std::string value(TreeHandle,NodeId);
+struct Selection {std::size_t begin,end;};
+Selection selection(TreeHandle,NodeId);
 font::CaretPosition caret(TreeHandle,NodeId); // content-relative visual x
 // Applies an ordered batch to the currently focused enabled text field.
 // Text and logical caret follow Unicode 17 default extended grapheme boundaries.

@@ -800,6 +800,11 @@ void Interpreter::register_builtins() {
         return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
             Value(static_cast<double>(p.byte)),Value(static_cast<double>(p.x)),Value(p.trailing)}));
     });
+    def("gfx_ui_selection",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto p=graphics::ui::selection(ui_handle(a[0]),ui_node(a[1]));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
+            Value(static_cast<double>(p.begin)),Value(static_cast<double>(p.end))}));
+    });
     def("gfx_ui_edit",2,[ui_handle,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
         if(!a[1].is_array()||a[1].as_array()->size()>graphics::max_text_events)
             throw std::runtime_error("UI edit requires a bounded array of text events.");
@@ -810,7 +815,7 @@ void Interpreter::register_builtins() {
                 throw std::runtime_error("UI text event requires [action,text].");
             const auto& e=*entry.as_array();
             if(e[1].as_string().size()>256)throw std::runtime_error("UI text event exceeds 256 bytes.");
-            events.push_back({static_cast<graphics::EditAction>(gfx_int(e[0],"edit action",0,8)),e[1].as_string()});
+            events.push_back({static_cast<graphics::EditAction>(gfx_int(e[0],"edit action",0,15)),e[1].as_string()});
         }
         return Value(graphics::ui::edit(ui_handle(a[0]),events));
     });
@@ -874,7 +879,7 @@ void Interpreter::register_builtins() {
                 throw std::runtime_error("Ordered UI event requires [action,x,y,text].");
             const auto& e=*entry.as_array();
             if(e[3].as_string().size()>256)throw std::runtime_error("UI event text exceeds 256 bytes.");
-            events.push_back({static_cast<graphics::UiAction>(gfx_int(e[0],"UI action",0,12)),
+            events.push_back({static_cast<graphics::UiAction>(gfx_int(e[0],"UI action",0,19)),
                 gfx_coord(e[1]),gfx_coord(e[2]),e[3].as_string()});
         }
         auto result=graphics::ui::dispatch_events(ui_handle(a[0]),gfx_coord(field("mouse_x")),gfx_coord(field("mouse_y")),events);

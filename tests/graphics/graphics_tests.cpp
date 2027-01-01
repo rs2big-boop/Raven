@@ -1544,3 +1544,101 @@ TEST(GraphicsTest, PointerCaretBuiltinsMatchInterpreterAndVM) {
     std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"abcXdef 4\n");EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, TextSelectionReplacementGraphemesAndPaintCache) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::EditAction;
+    const auto t=ui::create({D::Row,0,0,0,0,0});
+    const auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    const std::string text="A\xd7\xa9\xd6\xb8" "B";
+    ui::widget(t,id,{K::TextField,text,true,false});
+    ui::layout(t,100,36);ui::dispatch(t,{},1,false);ui::pointer_caret(t,true);
+    auto edits=[&](std::initializer_list<gfx::TextEdit> e){return ui::edit(t,e);};
+    EXPECT_TRUE(edits({{A::SelectLeft,""},{A::SelectLeft,""}}));
+    EXPECT_EQ(ui::selection(t,id).begin,1u);EXPECT_EQ(ui::selection(t,id).end,6u);
+    auto frame=gfx::canvas(100,36);EXPECT_TRUE(ui::render(t,frame));EXPECT_FALSE(ui::render(t,frame));
+    const auto theme=ui::Theme{};
+    const gfx::Color highlight{static_cast<std::uint8_t>(theme.accent.r*3/8),
+                               static_cast<std::uint8_t>(theme.accent.g*3/8),
+                               static_cast<std::uint8_t>(theme.accent.b*3/8)};
+    EXPECT_EQ(gfx::get_pixel(frame,31,23),highlight); // inter-glyph space
+    EXPECT_TRUE(edits({{A::SelectRight,""}}));EXPECT_EQ(ui::selection(t,id).begin,5u);
+    EXPECT_TRUE(edits({{A::Insert,"!"}}));EXPECT_EQ(ui::value(t,id),text.substr(0,5)+"!");
+    EXPECT_EQ(ui::selection(t,id).begin,6u);EXPECT_EQ(ui::selection(t,id).end,6u);
+    EXPECT_TRUE(ui::render(t,frame));EXPECT_FALSE(ui::render(t,frame));
+    edits({{A::SelectHome,""},{A::Right,""}});EXPECT_EQ(ui::caret(t,id).byte,6u);
+    edits({{A::SelectHome,""},{A::Left,""}});EXPECT_EQ(ui::caret(t,id).byte,0u);
+    edits({{A::SelectEnd,""},{A::Backspace,""}});EXPECT_EQ(ui::value(t,id),"");
+    ui::widget(t,id,{K::TextField,std::string(256,'a'),true,false});
+    edits({{A::SelectHome,""},{A::Insert,std::string(256,'b')}});
+    EXPECT_EQ(ui::value(t,id),std::string(256,'b'));
+    edits({{A::SelectLeft,""}});
+    EXPECT_FALSE(edits({{A::Insert,"too long"}}));
+    EXPECT_EQ(ui::selection(t,id).begin,255u);EXPECT_EQ(ui::selection(t,id).end,256u);
+    EXPECT_THROW(edits({{A::SelectAll,""},{A::Left,"invalid"}}),std::runtime_error);
+    EXPECT_EQ(ui::selection(t,id).begin,255u);
+    edits({{A::Delete,""}});EXPECT_EQ(ui::value(t,id).size(),255u);
+    edits({{A::SelectAll,""}});ui::dispatch(t,{20,10,20,10,true},0,false);
+    EXPECT_EQ(ui::selection(t,id).begin,ui::selection(t,id).end);
+    ui::close(t);gfx::close(frame);
+}
+
+TEST(GraphicsTest, OptionalBidiSelectionSpansAndLigature) {
+    const auto* path=std::getenv("RAVEN_TEST_FONT");
+    const auto* enabled=std::getenv("RAVEN_TEST_SHAPING");
+    if(!path||!*path||!enabled||std::string(enabled)!="1")GTEST_SKIP();
+    ASSERT_TRUE(gfx::font::shaping_available());
+    const auto f=gfx::font::load_shaped(path,24);
+    const std::string text="A \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d B";
+    std::array<gfx::font::SelectionSpan,256> spans{};
+    // First LTR prefix plus first logical Hebrew letter are disjoint visually.
+    auto n=gfx::font::selection_spans(f,text,0,4,spans);
+    ASSERT_EQ(n,2u);EXPECT_EQ(spans[0].begin,0);
+    EXPECT_EQ(spans[0].end,gfx::font::visual_caret(f,text,2,true).x);
+    EXPECT_EQ(spans[1].end,gfx::font::visual_caret(f,text,2,false).x);
+    EXPECT_LT(spans[0].end,spans[1].begin);
+    n=gfx::font::selection_spans(f,text,0,text.size(),spans);
+    ASSERT_EQ(n,1u);EXPECT_EQ(spans[0].begin,0);
+    EXPECT_EQ(spans[0].end,gfx::font::measure(f,text).width);
+    EXPECT_THROW(gfx::font::selection_spans(f,text,3,4,spans),std::runtime_error);
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,id,{K::TextField,text.substr(2,8),true,false});
+    ui::layout(t,180,40);ui::set_font(t,f);ui::dispatch(t,{},1,false);
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::SelectVisualRight}});
+    EXPECT_EQ(ui::selection(t,id).begin,6u);EXPECT_EQ(ui::selection(t,id).end,8u);
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::VisualLeft}});
+    EXPECT_EQ(ui::caret(t,id).byte,8u);
+    EXPECT_EQ(ui::selection(t,id).begin,8u);
+    ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{A::SelectVisualRight},gfx::UiInputEvent{A::Insert,0,0,"X"}});
+    EXPECT_EQ(ui::value(t,id),text.substr(2,6)+"X");
+    ui::close(t);gfx::font::close(f);
+    const auto ligand=gfx::font::load_shaped("tests/graphics/data/VisualCaretFixture.ttf",20);
+    ASSERT_EQ(gfx::font::selection_spans(ligand,"fi",0,1,spans),1u);
+    EXPECT_EQ(spans[0].begin,0);EXPECT_EQ(spans[0].end,4);
+    ASSERT_EQ(gfx::font::selection_spans(ligand,"fi",1,2,spans),1u);
+    EXPECT_EQ(spans[0].begin,4);EXPECT_EQ(spans[0].end,14);
+    gfx::font::close(ligand);
+}
+
+TEST(GraphicsTest, SelectionBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let t=gfx_ui_create(["row",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,a,["text","abcdef",true,false]);
+        gfx_ui_layout(t,100,30);
+        gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""],[15,0,0,""],[15,0,0,""]]});
+        println(gfx_ui_selection(t,a));
+        gfx_ui_edit(t,[[0,"X"]]);
+        println(gfx_ui_value(t,a),gfx_ui_selection(t,a));
+        gfx_ui_edit(t,[[15,""],[2,""]]);
+        println(gfx_ui_value(t,a)=="");
+        gfx_ui_close(t);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[4, 6]\nabcdX [5, 5]\ntrue\n");EXPECT_EQ(bytecode.str(),ast.str());
+}

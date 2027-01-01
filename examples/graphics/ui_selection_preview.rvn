@@ -1,0 +1,18 @@
+// Select text, paint the range, then replace it.
+let t=gfx_ui_create(["column",0,0,0,16,10]);
+let title=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+let a=gfx_ui_add(t,0,["leaf",0,50,0,0,0]);
+let status=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);
+gfx_ui_widget(t,title,["label","Raven UI / Text selection",true,false]);
+gfx_ui_widget(t,a,["text","Raven graphics",true,false]);
+gfx_ui_widget(t,status,["label","Shift + Home, then type to replace",true,false]);
+gfx_ui_layout(t,480,180);
+gfx_ui_dispatch_events(t,{"mouse_x":470,"mouse_y":160,"ui_events":[[8,0,0,""],[17,0,0,""]]});
+println(gfx_ui_selection(t,a));
+let canvas=gfx_canvas(480,180);
+println(gfx_ui_render(t,canvas,false));
+println(gfx_ui_render(t,canvas,false));
+println(gfx_save_ppm(canvas,"raven-selection.ppm"));
+gfx_ui_edit(t,[[0,"Raven desktop"]]);
+println(gfx_ui_value(t,a),gfx_ui_selection(t,a));
+gfx_close(canvas);gfx_ui_close(t);

@@ -214,3 +214,36 @@ TEST(GraphicsSDL2ABI, OrderedPointerCaretThenTextUsesClickedPosition) {
     ui::dispatch_events(t,input.mouse_x,input.mouse_y,input.ui_events);
     EXPECT_EQ(ui::value(t,id),"abcXdef");EXPECT_EQ(ui::caret(t,id).byte,4u);
 }
+
+static_assert(KMOD_CTRL==0x00c0 && KMOD_GUI==0x0c00 && KMOD_ALT==0x0300);
+TEST(GraphicsSDL2ABI, OrderedShiftSelectionAndSelectAllReplaceInSamePoll) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    const auto window=gfx::open_window("Raven selection",100,36);
+    struct WindowGuard {gfx::Handle handle;~WindowGuard(){gfx::close(handle);}} guard{window};
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle handle;~TreeGuard(){ui::close(handle);}} tree_guard{t};
+    auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,id,{K::TextField,"abcdef",true,false});ui::layout(t,100,36);
+    ui::dispatch(t,{},1,false);
+    gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::text_input(window,true);
+    auto key=[&](SDL_Scancode scancode,Uint16 mods){
+        SDL_Event event{};event.key.type=SDL_KEYDOWN;event.key.keysym.scancode=scancode;
+        event.key.keysym.mod=mods;event.key.repeat=1;return SDL_PushEvent(&event);
+    };
+    auto text=[&](const char* s){
+        SDL_Event event{};event.text.type=SDL_TEXTINPUT;std::memcpy(event.text.text,s,std::strlen(s)+1);
+        return SDL_PushEvent(&event);
+    };
+    ASSERT_EQ(key(SDL_SCANCODE_LEFT,KMOD_SHIFT),1);ASSERT_EQ(key(SDL_SCANCODE_LEFT,KMOD_SHIFT),1);
+    ASSERT_EQ(text("X"),1);
+    auto input=gfx::poll(window);ASSERT_EQ(input.ui_events.size(),3u);
+    EXPECT_EQ(input.ui_events[0].action,A::SelectVisualLeft);
+    ASSERT_EQ(input.text_events.size(),3u);EXPECT_EQ(input.text_events[0].action,gfx::EditAction::Left);
+    ui::dispatch_events(t,input.mouse_x,input.mouse_y,input.ui_events);
+    EXPECT_EQ(ui::value(t,id),"abcdX");
+    ASSERT_EQ(key(SDL_SCANCODE_A,KMOD_CTRL),1);ASSERT_EQ(text("Y"),1);
+    input=gfx::poll(window);ASSERT_EQ(input.ui_events.size(),2u);
+    EXPECT_EQ(input.ui_events[0].action,A::SelectAll);
+    ui::dispatch_events(t,input.mouse_x,input.mouse_y,input.ui_events);
+    EXPECT_EQ(ui::value(t,id),"Y");
+}

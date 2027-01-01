@@ -11,6 +11,7 @@ namespace raven::graphics::font {
 
 using Handle=std::uint32_t;
 struct Metrics {int width,line_height,ascender;};
+struct SelectionSpan {int begin,end;};
 struct CaretPosition {std::size_t byte;int x;bool trailing;};
 struct Stats {
     std::size_t glyphs,mask_bytes,file_bytes;
@@ -34,6 +35,8 @@ int caret(Handle,std::string_view,std::size_t logical_byte);
 CaretPosition visual_caret(Handle,std::string_view,std::size_t logical_byte,bool trailing=false);
 CaretPosition move_visual(Handle,std::string_view,std::size_t logical_byte,bool trailing,int direction);
 CaretPosition hit_visual(Handle,std::string_view,int x);
+// Bounded text-field range, grapheme-aligned; returns sorted disjoint visual spans.
+std::size_t selection_spans(Handle,std::string_view,std::size_t begin,std::size_t end,std::span<SelectionSpan>);
 // Synchronous non-owning callback, valid only during layout. Avoids a heap
 // allocation per label. Visitor must not re-enter the font registry.
 Metrics layout(Handle,std::string_view,const void*,GlyphVisitor);

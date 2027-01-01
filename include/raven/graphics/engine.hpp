@@ -19,12 +19,12 @@ struct Color {
     bool operator==(const Color&) const = default;
 };
 
-enum class EditAction { Insert, Backspace, Delete, Left, Right, Home, End, VisualLeft, VisualRight };
+enum class EditAction { Insert, Backspace, Delete, Left, Right, Home, End, VisualLeft, VisualRight, SelectLeft, SelectRight, SelectVisualLeft, SelectVisualRight, SelectHome, SelectEnd, SelectAll };
 struct TextEdit { EditAction action; std::string text; };
 inline constexpr std::size_t max_text_events=128;
 // IDs 0..6 align with logical EditAction, 7..10 focus/activation, 11..12 physical arrows.
 enum class UiAction { Insert=0, Backspace, Delete, Left, Right, Home, End,
-                      Press, TabForward, TabBackward, Activate, VisualLeft, VisualRight };
+                      Press, TabForward, TabBackward, Activate, VisualLeft, VisualRight, SelectLeft, SelectRight, SelectVisualLeft, SelectVisualRight, SelectHome, SelectEnd, SelectAll };
 struct UiInputEvent { UiAction action; int x=0,y=0; std::string text{}; };
 inline constexpr std::size_t max_ui_events=256;
 struct Input {
@@ -92,6 +92,7 @@ struct UiPaint {
     int caret=-1; // fixed-cell column or font pixel offset; -1 for no caret
     font::Handle font=0;
     int text_scroll=0;
+    std::uint16_t selection_begin=0,selection_end=0; // relative to text
 };
 void validate_ui_canvas(Handle,int width,int height);
 void paint_ui(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>);

@@ -4,6 +4,7 @@
 #include "raven/graphics/grapheme.hpp"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <stdexcept>
 
@@ -380,6 +381,52 @@ CaretPosition hit_visual(Handle h,std::string_view text,int x){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).hit(text,x);
 #else
     (void)h;(void)text;(void)x;unavailable();
+#endif
+}
+std::size_t selection_spans(Handle h,std::string_view text,std::size_t begin,std::size_t end,std::span<SelectionSpan> out){
+#ifdef RAVEN_FREETYPE_HEADERS
+    if(text.size()>256||begin>end||end>text.size()||!detail::single_line_utf8(text)||
+       grapheme::at_or_after(text,begin)!=begin||grapheme::at_or_after(text,end)!=end)
+        throw std::runtime_error("Font selection requires a bounded grapheme range.");
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& f=r.get(h);
+    if(begin==end)return 0;
+    if(!f.shaper){
+        if(out.empty())throw std::runtime_error("Insufficient selection span storage.");
+        const int a=f.layout(text.substr(0,begin),nullptr,nullptr).width;
+        const int b=f.layout(text.substr(0,end),nullptr,nullptr).width;
+        out[0]={std::min(a,b),std::max(a,b)};return a!=b?1:0;
+    }
+    const auto& shaped=f.shaped_layout(text);
+    const auto boundaries=grapheme::boundaries(text);
+    // Map both affinities once. At mixed-direction boundaries the
+    // next grapheme's leading stop is not the previous one's trailing.
+    struct Stops {int leading=-1,trailing=-1;};
+    std::array<Stops,257> stops{};
+    for(const auto& p:shaped.stops){
+        auto& slot=stops[p.byte];(p.trailing?slot.trailing:slot.leading)=p.x;
+    }
+    auto x=[&](std::size_t byte,bool trailing){
+        const auto& p=stops[byte];
+        const int match=trailing?p.trailing:p.leading,alt=trailing?p.leading:p.trailing;
+        return match>=0?match:(alt>=0?alt:shaped.visual_caret(byte,trailing).x);
+    };
+    std::size_t n=0;
+    for(auto it=std::lower_bound(boundaries.begin(),boundaries.end(),begin);*it<end;++it){
+        const int a=x(*it,false),b=x(*(it+1),true);
+        if(a==b)continue;
+        if(n==out.size())throw std::runtime_error("Insufficient selection span storage.");
+        out[n++]={std::min(a,b),std::max(a,b)};
+    }
+    if(!n)return 0;
+    std::sort(out.begin(),out.begin()+n,[](auto a,auto b){return a.begin<b.begin;});
+    std::size_t merged=0;
+    for(std::size_t i=0;i<n;++i){
+        if(merged&&out[i].begin<=out[merged-1].end)out[merged-1].end=std::max(out[merged-1].end,out[i].end);
+        else out[merged++]=out[i];
+    }
+    return merged;
+#else
+    (void)h;(void)text;(void)begin;(void)end;(void)out;unavailable();
 #endif
 }
 Stats stats(Handle h){
