@@ -5,6 +5,7 @@ All notable changes to the Raven programming language are documented in this fil
 ## [Unreleased]
 
 ### Added
+- Single-line retained text fields with bounded ordered SDL2 UTF-8 edit events, codepoint-safe caret and headless editing.
 - Retained UI panel, label, button and checkbox controls, focus/event routing, theme colors and cached single-lock clipped painting.
 - Retained native GUI layout trees, weighted row/column containers, cached geometry and hit testing for Raven Graphics applications.
 - Bounded batch model-to-world scale, rotation and translation for 3D and 4D vertex arrays.

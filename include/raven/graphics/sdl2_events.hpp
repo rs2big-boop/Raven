@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
+#include <string_view>
 
 namespace raven::graphics::detail {
 
@@ -25,12 +26,17 @@ struct alignas(8) Sdl2Event {
     std::uint32_t window_id() const { return read<std::uint32_t>(8); }
     int scancode() const { return read<std::int32_t>(16); }
     bool key_repeat() const { return bytes[13]!=0; }
+    std::string_view text() const {
+        const auto* p=reinterpret_cast<const char*>(bytes.data()+12);
+        const auto* end=static_cast<const char*>(std::memchr(p,0,32));
+        return end?std::string_view(p,static_cast<std::size_t>(end-p)):std::string_view{};
+    }
     unsigned button() const { return bytes[16]; }
     int button_x() const { return read<std::int32_t>(20); }
     int button_y() const { return read<std::int32_t>(24); }
 };
 static_assert(sizeof(Sdl2Event)==56);
-inline constexpr std::uint32_t sdl_keydown=0x300, sdl_keyup=0x301;
+inline constexpr std::uint32_t sdl_keydown=0x300, sdl_keyup=0x301, sdl_textinput=0x303;
 inline constexpr std::uint32_t sdl_buttondown=0x401, sdl_buttonup=0x402;
 inline constexpr int sdl_getevent=2;
 

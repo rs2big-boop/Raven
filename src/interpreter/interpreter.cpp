@@ -776,12 +776,30 @@ void Interpreter::register_builtins() {
         else if(name=="label")kind=WidgetKind::Label;
         else if(name=="button")kind=WidgetKind::Button;
         else if(name=="checkbox")kind=WidgetKind::CheckBox;
+        else if(name=="text")kind=WidgetKind::TextField;
         else throw std::runtime_error("Invalid UI widget type.");
         graphics::ui::widget(ui_handle(a[0]),ui_node(a[1]),{kind,spec[1].as_string(),ui_bool(spec[2]),ui_bool(spec[3])});
         return Value();
     });
     def("gfx_ui_checked",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::checked(ui_handle(a[0]),ui_node(a[1])));
+    });
+    def("gfx_ui_value",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::value(ui_handle(a[0]),ui_node(a[1])));
+    });
+    def("gfx_ui_edit",2,[ui_handle,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[1].is_array()||a[1].as_array()->size()>graphics::max_text_events)
+            throw std::runtime_error("UI edit requires a bounded array of text events.");
+        std::vector<graphics::TextEdit> events;
+        events.reserve(a[1].as_array()->size());
+        for(const auto& entry:*a[1].as_array()){
+            if(!entry.is_array()||entry.as_array()->size()!=2||!(*entry.as_array())[1].is_string())
+                throw std::runtime_error("UI text event requires [action,text].");
+            const auto& e=*entry.as_array();
+            if(e[1].as_string().size()>256)throw std::runtime_error("UI text event exceeds 256 bytes.");
+            events.push_back({static_cast<graphics::EditAction>(gfx_int(e[0],"edit action",0,6)),e[1].as_string()});
+        }
+        return Value(graphics::ui::edit(ui_handle(a[0]),events));
     });
     def("gfx_ui_theme",2,[ui_handle,gfx_color,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
         if(!a[1].is_array()||a[1].as_array()->size()!=9)
@@ -855,6 +873,9 @@ void Interpreter::register_builtins() {
     def("gfx_present", 1, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::present(gfx_handle(a[0])); return Value();
     });
+    def("gfx_text_input",2,[gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::text_input(gfx_handle(a[0]),ui_bool(a[1]));return Value();
+    });
     def("gfx_poll", 1, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
         const auto input=graphics::poll(gfx_handle(a[0]));
         auto result=std::make_shared<std::unordered_map<std::string,Value>>();
@@ -868,6 +889,15 @@ void Interpreter::register_builtins() {
         (*result)["left_press_y"]=Value(static_cast<double>(input.left_press_y));
         (*result)["left_release_x"]=Value(static_cast<double>(input.left_release_x));
         (*result)["left_release_y"]=Value(static_cast<double>(input.left_release_y));
+        auto events=std::make_shared<std::vector<Value>>();
+        events->reserve(input.text_events.size());
+        for(const auto& event:input.text_events){
+            auto entry=std::make_shared<std::vector<Value>>();
+            entry->emplace_back(static_cast<double>(event.action));
+            entry->emplace_back(event.text);events->emplace_back(entry);
+        }
+        (*result)["text_events"]=Value(events);
+        (*result)["text_overflow"]=Value(input.text_overflow);
         return Value(result);
     });
     def("gfx_key", 2, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {

@@ -42,7 +42,7 @@ Rect rect(TreeHandle, NodeId);
 NodeId hit(TreeHandle, int x, int y);
 Stats stats(TreeHandle);
 
-enum class WidgetKind { Panel, Label, Button, CheckBox };
+enum class WidgetKind { Panel, Label, Button, CheckBox, TextField };
 struct WidgetSpec {
     WidgetKind kind=WidgetKind::Label;
     std::string label;
@@ -59,6 +59,10 @@ struct PointerInput {int x=0,y=0,press_x=0,press_y=0;bool pressed=false;};
 struct Event {NodeId activated=no_node,focus=no_node,hover=no_node;bool checked=false,redraw=false;};
 void widget(TreeHandle,NodeId,WidgetSpec);
 bool checked(TreeHandle,NodeId);
+std::string value(TreeHandle,NodeId);
+// Applies an ordered batch to the currently focused enabled text field.
+// Text and caret are limited to UTF-8 codepoint boundaries, not graphemes.
+bool edit(TreeHandle,std::span<const TextEdit>);
 void theme(TreeHandle,Theme);
 // Tab direction -1/0/+1; keyboard activation is coalesced with pointer press.
 Event dispatch(TreeHandle,PointerInput,int tab_direction,bool activate);

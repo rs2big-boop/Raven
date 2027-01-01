@@ -18,6 +18,9 @@ struct Color {
     bool operator==(const Color&) const = default;
 };
 
+enum class EditAction { Insert, Backspace, Delete, Left, Right, Home, End };
+struct TextEdit { EditAction action; std::string text; };
+inline constexpr std::size_t max_text_events=128;
 struct Input {
     bool quit = false;
     int mouse_x = 0, mouse_y = 0;
@@ -27,6 +30,8 @@ struct Input {
     // is inferred only from the state snapshot, use the sampled position.
     int left_press_x = 0, left_press_y = 0;
     int left_release_x = 0, left_release_y = 0;
+    std::vector<TextEdit> text_events;
+    bool text_overflow=false;
 };
 
 struct Vec2 { double x, y; };
@@ -60,6 +65,7 @@ void rectangle(Handle, int x, int y, int width, int height, Color);
 void line(Handle, int x0, int y0, int x1, int y1, Color);
 void present(Handle);
 Input poll(Handle);
+void text_input(Handle,bool enabled);
 bool key_down(Handle, const std::string& name);
 bool key_pressed(Handle, const std::string& name);
 bool key_released(Handle, const std::string& name);
@@ -73,6 +79,7 @@ struct UiPaint {
     Color background,foreground,accent;
     std::string_view text;
     bool fill,focus,checkbox,checked;
+    int caret=-1; // visible fixed-cell column, -1 for no caret
 };
 void validate_ui_canvas(Handle,int width,int height);
 void paint_ui(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>);

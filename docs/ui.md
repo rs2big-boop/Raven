@@ -64,7 +64,7 @@ measurements, not full window rendering or a comparison against Qt.
 
 Attach reusable widgets to layout nodes with
 `gfx_ui_widget(tree,node,[kind,label,enabled,checked])`. Supported kinds
-are `panel`, `label`, `button` and `checkbox`. Only panels can occupy
+are `panel`, `label`, `button`, `checkbox` and `text`. Only panels can occupy
 container nodes; other widgets use leaves. Labels are UTF-8 strings up to
 256 bytes (the current bitmap font renders unsupported characters as a
 fallback). Checked state applies only to checkboxes; use
@@ -106,6 +106,49 @@ demo. Tab/Shift+Tab changes focus, Space/Enter activates, or click a button.
 Set `RAVEN_UI_SMOKE=1` for a three-frame dummy-driver smoke. Build
 `ui_widgets_bench` for 256 controls in a 1024×768 software framebuffer;
 its two measurements are full repaint and cached no-paint calls, not FPS
-of a visible desktop application. Text edits, accessibility, custom fonts,
+of a visible desktop application. Accessibility, custom fonts,
 multi-window composition and comprehensive native signals remain future
 work.
+
+## Single-line text fields
+
+Create a leaf widget with `gfx_ui_widget(tree,node,["text","Initial",true,false])`.
+The value is limited to 256 bytes of valid single-line UTF-8; malformed
+sequences, control characters and line breaks are rejected. The insertion
+caret moves on Unicode codepoint boundaries, not grapheme clusters.
+Read the field with `gfx_ui_value(tree,node)`. Changing its initial value
+through widget configuration resets the caret to the end.
+
+For a window, call `gfx_text_input(window,enabled)` on the main thread
+when text focus changes. It starts/stops SDL2 text input; headless canvases
+do not provide OS input. `gfx_poll(window)` now also returns
+`text_events` (ordered pairs `[action,text]`) and `text_overflow` (true
+if more than 128 edit events arrived in that poll). Actions:
+
+| ID | Action |
+| --- | --- |
+| 0 | Insert valid UTF-8 text |
+| 1 | Backspace |
+| 2 | Delete |
+| 3 | Move left |
+| 4 | Move right |
+| 5 | Home |
+| 6 | End |
+
+Non-insert events require an empty string. SDL committed text and repeated
+editing keys retain their order within one poll. Excess events are dropped
+and flagged; invalid SDL text is ignored. Call `gfx_ui_dispatch` first to
+set focus, then `gfx_ui_edit(tree,input.text_events)` to apply edits only
+to the enabled focused text field. The edit API rejects invalid batches
+before applying any event and returns whether value or caret changed.
+Insertions beyond 256 bytes are ignored as a whole. It also accepts synthetic
+batches in headless applications. The caret scrolls horizontally into the
+visible viewport and invalidates cached paint when it changes.
+
+Mouse/Tab focus and text edits are coalesced per poll, not an ordered focus
+transition stream; input uses the focus selected by dispatch. Text fields
+do not emit button activation on click/Enter. Click-to-position, selection,
+clipboard, grapheme segmentation, IME preedit, bidirectional text and font
+shaping remain future work. Non-ASCII codepoints are preserved in values,
+but the current ASCII bitmap renderer draws fallback glyphs instead.
+See `examples/graphics/ui_text.rvn` and `ui_text_preview.rvn`.

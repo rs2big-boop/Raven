@@ -1,4 +1,5 @@
 #include "raven/graphics/engine.hpp"
+#include "raven/graphics/utf8.hpp"
 #include "raven/graphics/input_state.hpp"
 #include "raven/graphics/sdl2_events.hpp"
 #include "font5x7.hpp"
@@ -73,6 +74,8 @@ public:
     int (*render_copy)(SDL_Renderer*, SDL_Texture*, const void*, const void*) = nullptr;
     void (*render_present)(SDL_Renderer*) = nullptr;
     void (*pump_events)() = nullptr;
+    void (*start_text_input)() = nullptr;
+    void (*stop_text_input)() = nullptr;
     int (*has_event)(Uint32) = nullptr;
     int (*peep_events)(detail::Sdl2Event*,int,int,Uint32,Uint32) = nullptr;
     void (*flush_events)(Uint32, Uint32) = nullptr;
@@ -105,6 +108,7 @@ public:
             bind(destroy_texture, "SDL_DestroyTexture") && bind(update_texture, "SDL_UpdateTexture") &&
             bind(render_clear, "SDL_RenderClear") && bind(render_copy, "SDL_RenderCopy") &&
             bind(render_present, "SDL_RenderPresent") && bind(pump_events, "SDL_PumpEvents") &&
+            bind(start_text_input, "SDL_StartTextInput") && bind(stop_text_input, "SDL_StopTextInput") &&
             bind(has_event, "SDL_HasEvent") && bind(peep_events, "SDL_PeepEvents") &&
             bind(flush_events, "SDL_FlushEvents") &&
             bind(keyboard, "SDL_GetKeyboardState") && bind(scancode_from_name, "SDL_GetScancodeFromName") &&
@@ -234,7 +238,7 @@ struct Canvas {
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     SDL_Texture* texture = nullptr;
-    bool quit = false;
+    bool quit = false, text_enabled=false;
     detail::InputTracker input;
     Canvas(int w, int h) : width(w), height(h),
         pixels(static_cast<std::size_t>(w) * h, Color{0,0,0,255}) {}
@@ -296,6 +300,7 @@ public:
         if (c.texture) sdl.destroy_texture(c.texture);
         if (c.renderer) sdl.destroy_renderer(c.renderer);
         if (c.window) {
+            if(c.text_enabled)sdl.stop_text_input();
             sdl.destroy_window(c.window);
             window_exists = false;
         }
@@ -478,6 +483,7 @@ Handle open_window(const std::string& title,int w,int h) {
         c.window=e.sdl.create_window(title.c_str(),SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,w,h,SDL_WINDOW_SHOWN);
         if (!c.window) throw e.sdl.failure("SDL2 window creation failed");
         e.window_exists=true;
+        e.sdl.stop_text_input();
         c.renderer=e.sdl.create_renderer(c.window,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);
         if (!c.renderer) c.renderer=e.sdl.create_renderer(c.window,-1,SDL_RENDERER_SOFTWARE);
         if (!c.renderer) throw e.sdl.failure("SDL2 renderer creation failed");
@@ -540,6 +546,14 @@ void present(Handle id) {
         throw e.sdl.failure("SDL2 frame presentation failed");
     e.sdl.render_present(c.renderer);
 }
+void text_input(Handle id,bool enabled){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(!c.window)throw std::runtime_error("Text input requires a window.");
+    if(c.text_enabled==enabled)return;
+    if(enabled)e.sdl.start_text_input();else e.sdl.stop_text_input();
+    c.text_enabled=enabled;
+    e.sdl.flush_events(detail::sdl_textinput,detail::sdl_textinput);
+}
 Input poll(Handle id) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id); Input result;
     if(!c.window)return result;
@@ -567,8 +581,31 @@ Input poll(Handle id) {
             if(received<static_cast<int>(batch.size()))break;
         }
     };
-    drain(detail::sdl_keydown,detail::sdl_keyup,[&](const auto& event){
+    auto append_edit=[&](EditAction action,std::string_view text={}){
+        if(result.text_events.size()>=max_text_events){result.text_overflow=true;return;}
+        result.text_events.push_back({action,std::string(text)});
+    };
+    // Drain these event types together to retain key/text ordering, including
+    // repeated editing keys. IME preedit events are deliberately ignored.
+    drain(detail::sdl_keydown,detail::sdl_textinput,[&](const auto& event){
+        if(event.type()==detail::sdl_textinput){
+            const auto value=event.text();
+            if(c.text_enabled&&!value.empty()&&detail::single_line_utf8(value))
+                append_edit(EditAction::Insert,value);
+            return;
+        }
+        if(event.type()!=detail::sdl_keydown&&event.type()!=detail::sdl_keyup)return;
         c.input.key_event(event.scancode(),event.type()==detail::sdl_keydown,event.key_repeat());
+        if(!c.text_enabled||event.type()!=detail::sdl_keydown)return;
+        switch(event.scancode()){
+            case 42:append_edit(EditAction::Backspace);break;
+            case 76:append_edit(EditAction::Delete);break;
+            case 80:append_edit(EditAction::Left);break;
+            case 79:append_edit(EditAction::Right);break;
+            case 74:append_edit(EditAction::Home);break;
+            case 77:append_edit(EditAction::End);break;
+            default:break;
+        }
     });
     drain(detail::sdl_buttondown,detail::sdl_buttonup,[&](const auto& event){
         const bool down=event.type()==detail::sdl_buttondown;
@@ -705,6 +742,11 @@ void paint_ui(Handle id,int width,int height,Color background,int scale,std::spa
         }
         const int ty=p.y+std::max(0,(p.height-8*scale)/2);
         text_clipped(c,text_x,ty,p.text,scale,p.foreground,p.x,p.y,p.x+p.width,p.y+p.height);
+        if(p.caret>=0&&p.caret<=256){
+            const int cx=text_x+p.caret*6*scale;
+            if(cx<p.x+p.width-1&&ty<p.y+p.height-1)
+                fill_rect(c,cx,ty,1,std::min(7*scale,p.y+p.height-1-ty),p.accent);
+        }
     }
 }
 bool save_ppm(Handle id,const std::string& path) {

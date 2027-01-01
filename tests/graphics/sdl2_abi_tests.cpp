@@ -75,3 +75,47 @@ TEST(GraphicsSDL2ABI, ActualHeaderEventsPreserveEdgesAndClickCoordinates) {
     EXPECT_FALSE(gfx::key_pressed(window,"A"));
     EXPECT_FALSE(gfx::key_released(window,"A"));
 }
+
+static_assert(offsetof(SDL_TextInputEvent,text)==12);
+static_assert(SDL_TEXTINPUT==sdlabi::sdl_textinput);
+static_assert(sizeof(SDL_TextInputEvent::text)==32);
+static_assert(SDL_SCANCODE_BACKSPACE==42 && SDL_SCANCODE_DELETE==76 &&
+              SDL_SCANCODE_LEFT==80 && SDL_SCANCODE_RIGHT==79 &&
+              SDL_SCANCODE_HOME==74 && SDL_SCANCODE_END==77);
+
+TEST(GraphicsSDL2ABI, OrderedBoundedTextInputAndEditing) {
+    const auto window=gfx::open_window("Raven text input",32,24);
+    struct WindowGuard {gfx::Handle handle; ~WindowGuard(){gfx::close(handle);}} guard{window};
+    gfx::poll(window);gfx::text_input(window,true);
+    auto text=[&](const char* s){
+        SDL_Event e{};e.text.type=SDL_TEXTINPUT;
+        std::memcpy(e.text.text,s,std::strlen(s)+1);
+        return SDL_PushEvent(&e);
+    };
+    auto key=[&](SDL_Scancode scancode){
+        SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=scancode;e.key.repeat=1;
+        return SDL_PushEvent(&e);
+    };
+    ASSERT_EQ(text("A\xc3\xa9"),1);
+    ASSERT_EQ(key(SDL_SCANCODE_LEFT),1);
+    ASSERT_EQ(text("\xf0\x9f\x99\x82"),1);
+    ASSERT_EQ(key(SDL_SCANCODE_BACKSPACE),1);
+    ASSERT_EQ(text("\xc0\x80"),1); // malformed, ignored
+    const auto input=gfx::poll(window);
+    ASSERT_EQ(input.text_events.size(),4u);
+    EXPECT_EQ(input.text_events[0].action,gfx::EditAction::Insert);
+    EXPECT_EQ(input.text_events[0].text,"A\xc3\xa9");
+    EXPECT_EQ(input.text_events[1].action,gfx::EditAction::Left);
+    EXPECT_EQ(input.text_events[2].text,"\xf0\x9f\x99\x82");
+    EXPECT_EQ(input.text_events[3].action,gfx::EditAction::Backspace);
+    EXPECT_FALSE(input.text_overflow);
+    for(std::size_t i=0;i<gfx::max_text_events+5;++i)ASSERT_EQ(text("x"),1);
+    const auto full=gfx::poll(window);EXPECT_EQ(full.text_events.size(),gfx::max_text_events);
+    EXPECT_TRUE(full.text_overflow);
+    EXPECT_TRUE(gfx::poll(window).text_events.empty());
+    gfx::text_input(window,false);
+    // SDL itself may drop disabled TEXTINPUT events, but edit keys still
+    // work for games without generating text-edit entries.
+    ASSERT_EQ(key(SDL_SCANCODE_LEFT),1);
+    EXPECT_TRUE(gfx::poll(window).text_events.empty());
+}

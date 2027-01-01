@@ -1,4 +1,5 @@
 #include "raven/graphics/ui.hpp"
+#include "raven/graphics/utf8.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -28,6 +29,7 @@ struct Node {
 struct Widget {
     NodeId id;
     WidgetSpec spec;
+    std::uint16_t cursor=0;
 };
 struct Tree {
     std::vector<Node> nodes;
@@ -147,7 +149,7 @@ struct Tree {
     bool interactive(const Widget& w) const {
         const auto b=nodes[w.id].bounds;
         return w.spec.enabled&&b.width>0&&b.height>0&&
-            (w.spec.kind==WidgetKind::Button||w.spec.kind==WidgetKind::CheckBox);
+            (w.spec.kind==WidgetKind::Button||w.spec.kind==WidgetKind::CheckBox||w.spec.kind==WidgetKind::TextField);
     }
     bool interactive(NodeId id){
         auto it=widget_at(id);
@@ -157,15 +159,18 @@ struct Tree {
         auto& n=get(id);
         if(spec.label.size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
         if(spec.kind!=WidgetKind::Panel&&spec.kind!=WidgetKind::Label&&
-           spec.kind!=WidgetKind::Button&&spec.kind!=WidgetKind::CheckBox)
+           spec.kind!=WidgetKind::Button&&spec.kind!=WidgetKind::CheckBox&&spec.kind!=WidgetKind::TextField)
             throw std::runtime_error("Invalid UI widget type.");
         if(spec.kind!=WidgetKind::Panel&&n.spec.direction!=Direction::Leaf)
             throw std::runtime_error("Only panels can be container widgets.");
         if(spec.kind!=WidgetKind::CheckBox&&spec.checked)
             throw std::runtime_error("Only checkboxes have checked state.");
+        if(spec.kind==WidgetKind::TextField&&!detail::single_line_utf8(spec.label))
+            throw std::runtime_error("UI text field requires valid single-line UTF-8.");
+        const auto end=static_cast<std::uint16_t>(spec.label.size());
         auto it=widget_at(id);
-        if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec)});redraw=true;}
-        else if(it->spec!=spec){it->spec=std::move(spec);redraw=true;}
+        if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec),end});redraw=true;}
+        else if(it->spec!=spec){if(it->spec.label!=spec.label||it->spec.kind!=spec.kind)it->cursor=end;it->spec=std::move(spec);redraw=true;}
         if(focus==id&&!interactive(id)){focus=no_node;redraw=true;}
         if(hover==id&&!interactive(id)){hover=no_node;redraw=true;}
     }
@@ -201,9 +206,44 @@ struct Tree {
         if(activated!=no_node){
             auto& spec=widget_at(activated)->spec;
             if(spec.kind==WidgetKind::CheckBox){spec.checked=!spec.checked;checked=spec.checked;redraw=true;}
+            if(spec.kind==WidgetKind::TextField)activated=no_node;
         }
         if(old_focus!=focus||old_hover!=hover)redraw=true;
         return {activated,focus,hover,checked,redraw};
+    }
+    bool edit(std::span<const TextEdit> events){
+        require_layout();
+        if(events.size()>max_text_events)throw std::runtime_error("Too many UI text events.");
+        for(const auto& e:events){
+            if(e.action<EditAction::Insert||e.action>EditAction::End||
+               e.text.size()>256||(e.action==EditAction::Insert?!detail::single_line_utf8(e.text):!e.text.empty()))
+                throw std::runtime_error("Invalid UI text event.");
+        }
+        if(!interactive(focus))return false;
+        auto& w=*widget_at(focus);
+        if(w.spec.kind!=WidgetKind::TextField)return false;
+        auto& s=w.spec.label;std::size_t cursor=w.cursor;bool changed=false;
+        for(const auto& e:events){
+            auto previous=cursor;
+            switch(e.action){
+                case EditAction::Insert:
+                    if(!e.text.empty()&&e.text.size()<=256-s.size()){
+                        s.insert(cursor,e.text);cursor+=e.text.size();changed=true;
+                    }break;
+                case EditAction::Backspace:
+                    if(cursor){cursor=detail::previous_utf8(s,cursor);s.erase(cursor,previous-cursor);changed=true;}break;
+                case EditAction::Delete:
+                    if(cursor<s.size()){s.erase(cursor,detail::utf8_width(s,cursor));changed=true;}break;
+                case EditAction::Left:cursor=detail::previous_utf8(s,cursor);break;
+                case EditAction::Right:cursor+=detail::utf8_width(s,cursor);break;
+                case EditAction::Home:cursor=0;break;
+                case EditAction::End:cursor=s.size();break;
+            }
+            changed=changed||cursor!=previous;
+        }
+        w.cursor=static_cast<std::uint16_t>(cursor);
+        if(changed)redraw=true;
+        return changed;
     }
     bool render(Handle canvas,bool force){
         require_layout();
@@ -212,15 +252,24 @@ struct Tree {
         for(const auto& w:widgets){
             const auto b=nodes[w.id].bounds;
             const auto& s=w.spec;
-            const bool control=s.kind==WidgetKind::Button||s.kind==WidgetKind::CheckBox;
+            const bool field=s.kind==WidgetKind::TextField;
+            const bool control=s.kind==WidgetKind::Button||s.kind==WidgetKind::CheckBox||field;
             Color background=s.kind==WidgetKind::Panel?colors.panel:colors.button;
             if(control){
                 if(!s.enabled)background=colors.disabled;
                 else if(w.id==hover)background=colors.hover;
                 else if(w.id==focus)background=colors.focus;
             }
-            paint.push_back({b.x,b.y,b.width,b.height,background,colors.foreground,colors.accent,s.label,
-                s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked});
+            std::string_view visible=s.label;int caret=-1;
+            if(field&&w.id==focus){
+                const int cell=6*colors.scale;
+                const int max_col=std::max(0,(b.width-10)/cell);
+                int column=0;for(std::size_t p=0;p<w.cursor;p+=detail::utf8_width(visible,p))++column;
+                while(column>max_col){visible.remove_prefix(detail::utf8_width(visible,0));--column;}
+                caret=column;
+            }
+            paint.push_back({b.x,b.y,b.width,b.height,background,colors.foreground,colors.accent,visible,
+                s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret});
         }
         // UI registry -> graphics registry is the only lock order. The
         // renderer never calls back into the UI registry. No text copies.
@@ -289,6 +338,16 @@ bool checked(TreeHandle h,NodeId id){
     if(it==t.widgets.end()||it->id!=id||it->spec.kind!=WidgetKind::CheckBox)
         throw std::runtime_error("UI checked state requires a checkbox.");
     return it->spec.checked;
+}
+std::string value(TreeHandle h,NodeId id){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    auto it=t.widget_at(id);
+    if(it==t.widgets.end()||it->id!=id||it->spec.kind!=WidgetKind::TextField)
+        throw std::runtime_error("UI value requires a text field.");
+    return it->spec.label;
+}
+bool edit(TreeHandle h,std::span<const TextEdit> events){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).edit(events);
 }
 void theme(TreeHandle h,Theme value){
     if(value.scale<1||value.scale>4)throw std::runtime_error("UI theme text scale requires 1..4.");

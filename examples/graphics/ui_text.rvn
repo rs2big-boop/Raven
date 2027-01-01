@@ -1,0 +1,33 @@
+// Single-line text editor. SDL starts text input only for the focused field.
+let W=480;let H=180;
+let window=gfx_open("Raven Text Entry",W,H);
+let t=gfx_ui_create(["column",0,0,0,16,10]);
+let title=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);
+let field=gfx_ui_add(t,0,["leaf",0,48,0,0,0]);
+let button=gfx_ui_add(t,0,["leaf",0,32,0,0,0]);
+gfx_ui_widget(t,title,["label","RAVEN UI / TEXT ENTRY",true,false]);
+gfx_ui_widget(t,field,["text","Raven",true,false]);
+gfx_ui_widget(t,button,["button","Print value",true,false]);
+gfx_ui_layout(t,W,H);
+gfx_ui_dispatch(t,{"mouse_x":0,"mouse_y":0,"left_press_x":0,"left_press_y":0,"mouse_pressed":0},1,false);
+gfx_text_input(window,true);
+let running=true;let frames=0;
+while(running){
+    let input=gfx_poll(window);
+    if(input.quit||gfx_key(window,"Escape")){running=false;continue;}
+    let tab=0;
+    if(gfx_key_pressed(window,"Tab")){
+        tab=1;
+        if(gfx_key(window,"Left Shift")||gfx_key(window,"Right Shift")){tab=-1;}
+    }
+    let e=gfx_ui_dispatch(t,input,tab,gfx_key_pressed(window,"Return"));
+    gfx_text_input(window,e.focus==field);
+    if(e.focus==field){gfx_ui_edit(t,input.text_events);}
+    if(e.activated==button){println(gfx_ui_value(t,field));}
+    if(gfx_ui_render(t,window,false)){gfx_present(window);}
+    frames=frames+1;
+    if(get_env("RAVEN_UI_SMOKE")=="1"&&frames>=3){running=false;}
+    sleep(1);
+}
+println(gfx_ui_value(t,field));
+gfx_ui_close(t);gfx_close(window);

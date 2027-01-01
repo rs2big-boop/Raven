@@ -968,3 +968,60 @@ TEST(GraphicsTest, RetainedWidgetBuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"true\nfalse\n2 2 true true\ntrue\nfalse\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, RetainedTextFieldUTF8BoundariesAndCache) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::EditAction;
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    auto field=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    auto button=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,field,{K::TextField,"A\xc3\xa9",true,false});
+    ui::widget(t,button,{K::Button,"OK",true,false});
+    ui::layout(t,100,25);auto frame=gfx::canvas(100,25);
+    EXPECT_FALSE(ui::edit(t,std::array{gfx::TextEdit{A::Insert,"x"}}));
+    auto event=ui::dispatch(t,{0,0,0,0,false},1,true);
+    EXPECT_EQ(event.focus,field);EXPECT_EQ(event.activated,ui::no_node);
+    EXPECT_TRUE(ui::render(t,frame));EXPECT_FALSE(ui::render(t,frame));
+    EXPECT_TRUE(ui::edit(t,std::array{gfx::TextEdit{A::Left,""},gfx::TextEdit{A::Insert,"\xf0\x9f\x99\x82"}}));
+    EXPECT_EQ(ui::value(t,field),"A\xf0\x9f\x99\x82\xc3\xa9");
+    EXPECT_TRUE(ui::render(t,frame));EXPECT_FALSE(ui::render(t,frame));
+    EXPECT_TRUE(ui::edit(t,std::array{gfx::TextEdit{A::Backspace,""},gfx::TextEdit{A::Delete,""}}));
+    EXPECT_EQ(ui::value(t,field),"A");
+    EXPECT_THROW(ui::edit(t,std::array{gfx::TextEdit{A::Insert,"B"},gfx::TextEdit{A::Insert,"\xed\xa0\x80"}}),std::runtime_error);
+    EXPECT_EQ(ui::value(t,field),"A");
+    EXPECT_THROW(ui::widget(t,field,{K::TextField,"\n",true,false}),std::runtime_error);
+    ui::widget(t,field,{K::TextField,std::string(255,'a'),true,false});
+    EXPECT_FALSE(ui::edit(t,std::array{gfx::TextEdit{A::Insert,"\xc3\xa9"}}));
+    EXPECT_TRUE(ui::edit(t,std::array{gfx::TextEdit{A::Insert,"b"}}));
+    EXPECT_EQ(ui::value(t,field).size(),256u);
+    EXPECT_TRUE(ui::render(t,frame));EXPECT_FALSE(ui::render(t,frame));
+    event=ui::dispatch(t,{0,0,0,0,false},1,false);EXPECT_EQ(event.focus,button);
+    EXPECT_FALSE(ui::edit(t,std::array{gfx::TextEdit{A::Backspace,""}}));
+    EXPECT_THROW(ui::value(t,button),std::runtime_error);
+    gfx::close(frame);ui::close(t);
+}
+
+TEST(GraphicsTest, TextFieldBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let t=gfx_ui_create(["row",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,a,["text","abc",true,false]);
+        gfx_ui_layout(t,80,30);
+        let input={"mouse_x":0,"mouse_y":0,"left_press_x":0,"left_press_y":0,"mouse_pressed":0};
+        let e=gfx_ui_dispatch(t,input,1,false);
+        println(e.focus,e.activated);
+        println(gfx_ui_edit(t,[[3,""],[0,"X"],[2,""]]));
+        println(gfx_ui_value(t,a));
+        let frame=gfx_canvas(80,30);
+        println(gfx_ui_render(t,frame,false));
+        println(gfx_ui_render(t,frame,false));
+        println(len(gfx_poll(frame).text_events));
+        gfx_close(frame);gfx_ui_close(t);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"1 -1\ntrue\nabX\ntrue\nfalse\n0\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}
