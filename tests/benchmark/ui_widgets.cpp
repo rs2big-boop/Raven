@@ -8,11 +8,13 @@ namespace gfx=raven::graphics;
 using Clock=std::chrono::steady_clock;
 int main(int argc,char** argv){
     auto tree=ui::create({ui::Direction::Column,0,0,0,4,2});
+    ui::NodeId changed=ui::no_node;
     for(int y=0;y<16;++y){
         auto row=ui::add(tree,0,{ui::Direction::Row,0,0,1,0,2});
         for(int x=0;x<16;++x){
             auto node=ui::add(tree,row,{ui::Direction::Leaf,0,0,1,0,0});
             ui::widget(tree,node,{ui::WidgetKind::Button,"OK",true,false});
+            if(x==7&&y==7)changed=node;
         }
     }
     gfx::font::Handle font=0;
@@ -42,6 +44,24 @@ int main(int argc,char** argv){
              <<" label_bytes="<<s.label_bytes<<" median_100_full_frames_ms="<<full[3]
              <<" median_100000_cached_frames_ms="<<cached[3]<<" paint_passes="<<s.paint_passes
              <<" paint_hits="<<s.paint_hits<<"\n";
+    std::vector<double> full_edit,partial_edit;
+    for(int sample=0;sample<8;++sample){
+        for(int route=0;route<2;++route){
+            const bool partial=(sample+route)%2!=0;
+            ui::damage_repaint(tree,partial);ui::widget(tree,changed,{ui::WidgetKind::Button,"OK",true,false});ui::render(tree,canvas,true);
+            const auto start=Clock::now();
+            for(int n=0;n<100;++n){
+                ui::widget(tree,changed,{ui::WidgetKind::Button,n%2?"OK":"GO",true,false});
+                if(!ui::render(tree,canvas,false))return 4;
+            }
+            const auto ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            if(sample)(partial?partial_edit:full_edit).push_back(ms);
+            if(partial&&ui::stats(tree).last_paint_pixels>=1024u*768)return 5;
+        }
+    }
+    std::sort(full_edit.begin(),full_edit.end());std::sort(partial_edit.begin(),partial_edit.end());
+    std::cout<<"median_100_one_widget_full_ms="<<full_edit[3]<<" median_100_one_widget_damage_ms="<<partial_edit[3]
+             <<" speedup="<<full_edit[3]/partial_edit[3]<<"\n";
     if(font){
         const auto f=gfx::font::stats(font);
         std::cout<<"font_glyphs="<<f.glyphs<<" font_mask_bytes="<<f.mask_bytes<<" font_file_bytes="<<f.file_bytes

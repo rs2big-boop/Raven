@@ -55,11 +55,29 @@ struct Tree {
     int drag_x=0,drag_scroll=0; // last pointer x and scroll in the displayed frame
     Handle last_canvas=0;
     bool redraw=true;
-    bool dirty=true,pointer_caret_enabled=false;
+    bool dirty=true,pointer_caret_enabled=false,damage_enabled=false,full_damage=true;
+    Rect damage{};
+    std::uint64_t partial_paints=0,paint_pixels=0,last_paint_pixels=0;
     int width=-1,height=-1;
     std::uint64_t passes=0,hits=0,paint_passes=0,paint_hits=0;
 
     explicit Tree(Spec root){validate(root);nodes.push_back(Node{root});}
+    void invalidate_all(){redraw=true;full_damage=true;damage={};}
+    void invalidate(NodeId id){
+        if(id==no_node)return;
+        redraw=true;
+        if(!damage_enabled||full_damage)return;
+        if(dirty||id>=nodes.size()){invalidate_all();return;}
+        const auto b=nodes[id].bounds;
+        if(!b.width||!b.height)return;
+        if(!damage.width||!damage.height){damage=b;return;}
+        const int x=std::min(b.x,damage.x),y=std::min(b.y,damage.y);
+        damage={x,y,std::max(b.x+b.width,damage.x+damage.width)-x,
+                    std::max(b.y+b.height,damage.y+damage.height)-y};
+    }
+    void invalidate_transition(NodeId old,NodeId current){
+        if(old!=current){invalidate(old);invalidate(current);}
+    }
     Node& get(NodeId id){
         if(id>=nodes.size())throw std::runtime_error("Invalid UI node.");
         return nodes[id];
@@ -152,7 +170,7 @@ struct Tree {
                 cursor+=extent+gap;
             }
         }
-        width=w;height=h;dirty=false;redraw=true;++passes;return true;
+        width=w;height=h;dirty=false;invalidate_all();++passes;return true;
     }
     NodeId hit(int x,int y) const {
         require_layout();
@@ -186,14 +204,14 @@ struct Tree {
         const auto end=static_cast<std::uint16_t>(spec.label.size());
         const bool ascii=spec.kind!=WidgetKind::TextField||ascii_only(spec.label);
         auto it=widget_at(id);
-        if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec),end,ascii});redraw=true;}
+        if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec),end,ascii});invalidate(id);}
         else if(it->spec!=spec){
             if(drag==id)drag=no_node;
             if(it->spec.label!=spec.label||it->spec.kind!=spec.kind){it->cursor=end;it->ascii=ascii;it->trailing=false;it->anchor=no_anchor;}
-            it->spec=std::move(spec);redraw=true;
+            it->spec=std::move(spec);invalidate(id);
         }
-        if(focus==id&&!interactive(id)){focus=no_node;redraw=true;}
-        if(hover==id&&!interactive(id)){hover=no_node;redraw=true;}
+        if(focus==id&&!interactive(id)){focus=no_node;invalidate(id);}
+        if(hover==id&&!interactive(id)){hover=no_node;invalidate(id);}
     }
     NodeId cycle_focus(int direction){
         if(widgets.empty())return no_node;
@@ -259,8 +277,8 @@ struct Tree {
         const bool moved=w.cursor!=chosen.byte||w.trailing!=chosen.trailing;
         if(extend){
             if(moved&&w.anchor==no_anchor){w.anchor=w.cursor;w.anchor_trailing=w.trailing;}
-        }else if(w.anchor!=no_anchor){w.anchor=no_anchor;redraw=true;}
-        if(moved){w.cursor=static_cast<std::uint16_t>(chosen.byte);w.trailing=chosen.trailing;redraw=true;}
+        }else if(w.anchor!=no_anchor){w.anchor=no_anchor;invalidate(id);}
+        if(moved){w.cursor=static_cast<std::uint16_t>(chosen.byte);w.trailing=chosen.trailing;invalidate(id);}
         return display_scroll;
     }
     void drag_to(int x,bool release){
@@ -284,7 +302,7 @@ struct Tree {
         auto& spec=widget_at(id)->spec;
         if(spec.kind==WidgetKind::TextField)return {no_node,false};
         if(spec.kind==WidgetKind::CheckBox){
-            spec.checked=!spec.checked;redraw=true;
+            spec.checked=!spec.checked;invalidate(id);
             return {id,spec.checked};
         }
         return {id,false};
@@ -308,7 +326,7 @@ struct Tree {
             if(activate)activated=focus;
         }
         const auto activation=activate_control(activated);
-        if(old_focus!=focus||old_hover!=hover)redraw=true;
+        invalidate_transition(old_focus,focus);invalidate_transition(old_hover,hover);
         return {activation.id,focus,hover,activation.checked,redraw};
     }
     bool edit(std::span<const TextEdit> events){
@@ -391,7 +409,7 @@ struct Tree {
             changed=changed||cursor!=previous||w.trailing!=previous_trailing||w.anchor!=previous_anchor;
         }
         w.cursor=static_cast<std::uint16_t>(cursor);
-        if(changed)redraw=true;
+        if(changed)invalidate(focus);
         return changed;
     }
     void clipboard_edit(Handle window,UiAction action){
@@ -433,8 +451,8 @@ struct Tree {
         // Text edits and key activation do not scan the layout tree.
         const auto old_hover=hover,target=hit(x,y);
         hover=interactive(target)?target:no_node;
-        if(old_hover!=hover)redraw=true;
-        if(focus!=no_node&&!interactive(focus)){focus=no_node;redraw=true;}
+        invalidate_transition(old_hover,hover);
+        if(focus!=no_node&&!interactive(focus)){invalidate(focus);focus=no_node;}
         for(const auto& e:events){
             const auto old_focus=focus;
             if(e.action<=UiAction::End||(e.action>=UiAction::VisualLeft&&e.action<=UiAction::SelectAll)){
@@ -460,7 +478,7 @@ struct Tree {
             }else{
                 drag=no_node;observe(activate_control(focus));
             }
-            if(old_focus!=focus)redraw=true;
+            invalidate_transition(old_focus,focus);
         }
         if(overflow)drag=no_node; // a lost release must not leave a stale gesture
         result.focus=focus;result.hover=hover;result.redraw=redraw;
@@ -470,9 +488,14 @@ struct Tree {
         require_layout();
         if(font_id)font::validate(font_id);
         if(!force&&!redraw&&last_canvas==canvas){graphics::validate_ui_canvas(canvas,width,height);++paint_hits;return false;}
-        paint.clear();paint.reserve(widgets.size());
+        const auto area=[](Rect b){return static_cast<std::uint64_t>(b.width)*b.height;};
+        const bool partial=damage_enabled&&!force&&!full_damage&&last_canvas==canvas&&area(damage)>0&&
+            area(damage)<=area({0,0,width,height})/2;
+        paint.clear();if(!partial)paint.reserve(widgets.size());
         for(const auto& w:widgets){
             const auto b=nodes[w.id].bounds;
+            if(partial&&(b.x>=damage.x+damage.width||b.y>=damage.y+damage.height||
+                         b.x+b.width<=damage.x||b.y+b.height<=damage.y))continue;
             const auto& s=w.spec;
             const bool field=s.kind==WidgetKind::TextField;
             const bool control=s.kind==WidgetKind::Button||s.kind==WidgetKind::CheckBox||field;
@@ -515,8 +538,11 @@ struct Tree {
         }
         // UI registry -> graphics registry is the only lock order. The
         // renderer never calls back into the UI registry. No text copies.
-        graphics::paint_ui(canvas,width,height,colors.background,colors.scale,paint);
-        last_canvas=canvas;redraw=false;++paint_passes;return true;
+        graphics::paint_ui(canvas,width,height,colors.background,colors.scale,paint,
+            partial?std::optional<UiDamage>{{damage.x,damage.y,damage.width,damage.height}}:std::nullopt);
+        last_paint_pixels=partial?area(damage):area({0,0,width,height});
+        paint_pixels+=last_paint_pixels;if(partial)++partial_paints;
+        last_canvas=canvas;redraw=false;full_damage=false;damage={};++paint_passes;return true;
     }
 };
 class Registry {
@@ -569,7 +595,7 @@ Stats stats(TreeHandle h){
     for(const auto& w:t.widgets)label_bytes+=w.spec.label.size();
     return {t.nodes.size(),t.nodes.capacity()*sizeof(Node),t.passes,t.hits,
         t.widgets.size(),t.widgets.capacity()*sizeof(Widget),t.paint.capacity()*sizeof(UiPaint),
-        label_bytes,t.paint_passes,t.paint_hits};
+        label_bytes,t.paint_passes,t.paint_hits,t.partial_paints,t.paint_pixels,t.last_paint_pixels};
 }
 void widget(TreeHandle h,NodeId id,WidgetSpec s){
     auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure(id,std::move(s));
@@ -611,7 +637,11 @@ bool edit(TreeHandle h,std::span<const TextEdit> events){
 void set_font(TreeHandle h,font::Handle value){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     if(value)font::validate(value);
-    if(t.font_id!=value){t.drag=no_node;t.font_id=value;for(auto& w:t.widgets){w.trailing=false;w.anchor_trailing=false;}t.redraw=true;}
+    if(t.font_id!=value){t.drag=no_node;t.font_id=value;for(auto& w:t.widgets){w.trailing=false;w.anchor_trailing=false;}t.invalidate_all();}
+}
+void damage_repaint(TreeHandle h,bool enabled){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    if(t.damage_enabled!=enabled){t.damage_enabled=enabled;t.invalidate_all();}
 }
 void pointer_caret(TreeHandle h,bool enabled){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);t.pointer_caret_enabled=enabled;if(!enabled)t.drag=no_node;
@@ -619,7 +649,7 @@ void pointer_caret(TreeHandle h,bool enabled){
 void theme(TreeHandle h,Theme value){
     if(value.scale<1||value.scale>4)throw std::runtime_error("UI theme text scale requires 1..4.");
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
-    if(t.colors!=value){t.drag=no_node;t.colors=value;t.redraw=true;}
+    if(t.colors!=value){t.drag=no_node;t.colors=value;t.invalidate_all();}
 }
 Event dispatch(TreeHandle h,PointerInput input,int tab,bool activate){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).dispatch(input,tab,activate);

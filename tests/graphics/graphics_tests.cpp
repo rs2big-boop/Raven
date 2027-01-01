@@ -1744,3 +1744,99 @@ TEST(GraphicsTest, PointerDragBuiltinsMatchInterpreterAndVM) {
     std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[1, 4]\naXf [2, 2]\n[0, 1]\n");EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, RetainedDamageMatchesFullPainterAndTracksArea) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    ui::widget(t,0,{K::Panel,"panel",true,false});
+    auto row=ui::add(t,0,{D::Row,0,32,0,0,0});ui::widget(t,row,{K::Panel,"",true,false});
+    auto a=ui::add(t,row,{D::Leaf,0,0,1,0,0}),b=ui::add(t,row,{D::Leaf,0,0,1,0,0});
+    auto c=ui::add(t,0,{D::Leaf,0,32,0,0,0});
+    auto d=ui::add(t,0,{D::Leaf,0,32,0,0,0});
+    ui::widget(t,a,{K::TextField,"abcdef",true,false});ui::widget(t,b,{K::CheckBox,"check",true,false});
+    ui::widget(t,c,{K::Label,"caption",true,false});ui::widget(t,d,{K::Button,"button",true,false});
+    ui::layout(t,160,96);ui::damage_repaint(t,true);ui::pointer_caret(t,true);
+    auto partial=gfx::canvas(160,96),full=gfx::canvas(160,96);
+    auto compare=[&]{
+        EXPECT_TRUE(ui::render(t,partial));
+        const auto measured=ui::stats(t);
+        EXPECT_TRUE(ui::render(t,full,true));
+        for(int y=0;y<96;++y)for(int x=0;x<160;++x)
+            EXPECT_EQ(gfx::get_pixel(partial,x,y),gfx::get_pixel(full,x,y))<<"x="<<x<<" y="<<y;
+        // Restore ownership of the incremental target; switching canvases
+        // correctly demands a full repaint before the next change.
+        ui::render(t,partial,true);
+        return measured;
+    };
+    ui::render(t,partial);
+    ui::widget(t,c,{K::Label,"new caption",true,false});
+    auto measured=compare();EXPECT_EQ(measured.last_paint_pixels,160u*32);EXPECT_EQ(measured.partial_paints,1u);
+    ui::dispatch_events(t,20,10,std::array{gfx::UiInputEvent{A::Press,20,10},gfx::UiInputEvent{A::SelectEnd}});
+    measured=compare();EXPECT_EQ(measured.last_paint_pixels,80u*32);EXPECT_EQ(measured.partial_paints,2u);
+    ui::dispatch_events(t,20,10,std::array{gfx::UiInputEvent{A::Insert,0,0,"Z"}});
+    measured=compare();EXPECT_EQ(measured.last_paint_pixels,80u*32);
+    ui::dispatch_events(t,100,10,std::array{gfx::UiInputEvent{A::Press,100,10}});
+    measured=compare();EXPECT_EQ(measured.last_paint_pixels,160u*32);EXPECT_TRUE(ui::checked(t,b));
+    ui::widget(t,b,{K::CheckBox,"disabled",false,true});compare();
+    ui::widget(t,d,{K::Label,"label",true,false});compare();
+    auto theme=ui::Theme{};theme.scale=1;ui::theme(t,theme);
+    measured=compare();EXPECT_EQ(measured.last_paint_pixels,160u*96);
+    EXPECT_FALSE(ui::render(t,partial));
+    // Explicit force restores a canvas an application has modified.
+    gfx::pixel(partial,0,0,{1,2,3});ui::render(t,partial,true);
+    EXPECT_EQ(gfx::get_pixel(partial,0,0),gfx::get_pixel(full,0,0));
+    ui::damage_repaint(t,false);ui::widget(t,c,{K::Label,"full fallback",true,false});
+    measured=compare();EXPECT_EQ(measured.last_paint_pixels,160u*96);
+    ui::close(t);gfx::close(partial);gfx::close(full);
+}
+
+TEST(GraphicsTest, OptionalShapedDamageMatchesFullClippedSelection) {
+    const auto* path=std::getenv("RAVEN_TEST_FONT");
+    const auto* enabled=std::getenv("RAVEN_TEST_SHAPING");
+    if(!path||!*path||!enabled||std::string(enabled)!="1")GTEST_SKIP();
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto font=gfx::font::load_shaped(path,24);
+    auto t=ui::create({D::Column,0,0,0,0,0});ui::widget(t,0,{K::Panel,"intersecting label",true,false});
+    auto a=ui::add(t,0,{D::Leaf,0,40,0,0,0}),b=ui::add(t,0,{D::Leaf,0,40,0,0,0}),c=ui::add(t,0,{D::Leaf,0,40,0,0,0});
+    ui::widget(t,a,{K::TextField,"A \xd7\xa9\xd6\xb8\xd7\x9c\xd7\x95\xd7\x9d 123 long text",true,false});
+    ui::widget(t,b,{K::Label,"\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d",true,false});ui::widget(t,c,{K::Button,"Game",true,false});
+    ui::layout(t,100,120);ui::set_font(t,font);ui::damage_repaint(t,true);ui::dispatch(t,{},1,false);
+    auto partial=gfx::canvas(100,120),full=gfx::canvas(100,120);ui::render(t,partial);
+    using E=gfx::EditAction;
+    for(int i=0;i<8;++i){
+        ui::edit(t,std::array{gfx::TextEdit{i%2?E::SelectHome:E::SelectEnd,""}});
+        // When already at an endpoint, a no-op may legitimately cache-hit.
+        if(ui::render(t,partial)){
+            EXPECT_EQ(ui::stats(t).last_paint_pixels,4000u);
+            ui::render(t,full,true);
+            for(int y=0;y<120;++y)for(int x=0;x<100;++x)
+                ASSERT_EQ(gfx::get_pixel(partial,x,y),gfx::get_pixel(full,x,y));
+            ui::render(t,partial,true);
+        }
+    }
+    ui::close(t);gfx::close(partial);gfx::close(full);gfx::font::close(font);
+}
+
+TEST(GraphicsTest, DamageBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        let a=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);
+        let b=gfx_ui_add(t,0,["leaf",0,80,0,0,0]);
+        gfx_ui_widget(t,a,["label","old",true,false]);
+        gfx_ui_widget(t,b,["label","stay",true,false]);
+        gfx_ui_layout(t,100,100);
+        gfx_ui_damage(t,true);
+        let c=gfx_canvas(100,100);
+        gfx_ui_render(t,c,false);
+        gfx_ui_widget(t,a,["label","new",true,false]);
+        gfx_ui_render(t,c,false);
+        let stats=gfx_ui_stats(t);
+        println(stats.partial_paints,stats.last_paint_pixels,stats.paint_pixels);
+        gfx_close(c);gfx_ui_close(t);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream vm_out;VM vm(vm_out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"1 2000 12000\n");EXPECT_EQ(vm_out.str(),ast.str());
+}

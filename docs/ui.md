@@ -427,3 +427,29 @@ based on their deadline; no fixed polling interval is required.
 The optional SDL wait symbol must be available for idle waiting. The
 SDL dummy-driver idle benchmark compares the old 1ms polling loop
 with bounded waiting; it does not measure physical display latency.
+
+### Opt-in damage repaint
+
+For a retained form that owns its canvas, call
+`gfx_ui_damage(tree,true)`. The default remains the old full repaint.
+The tree collects a bounded union of affected widget rectangles
+(including previous and current hover/focus, text and selection edits,
+and checkbox/configuration changes). When damage covers at most half
+the viewport, only that rectangle is cleared (color and allocated depth)
+and intersecting widgets are painted in their original order. Each
+fill, border, checkbox, text glyph, selection and caret is clipped to
+that rectangle, including overlapping parent panels. Layout changes,
+theme/font changes, new canvas, high coverage and forced renders use
+a full repaint. No additional per-widget records or per-pixel buffers.
+
+The opt-in assumes the retained tree owns the pixels; if an application
+draws to the same canvas outside the UI renderer, use
+`gfx_ui_render(tree,canvas,true)` to restore its complete appearance.
+A new canvas or a changed layout is automatically repainted fully.
+The SDL present path still transfers the complete canvas; damage
+repaint reduces software painting, not texture upload. Stats expose
+`partial_paints`, cumulative `paint_pixels` and
+`last_paint_pixels` (cleared area, not glyph/overdraw counts).
+The `ui_widgets_bench` Release target compares 100 updates to one
+of 256 controls with full vs damage repaint, excluding presentation.
+See `examples/graphics/ui_damage_preview.rvn`.

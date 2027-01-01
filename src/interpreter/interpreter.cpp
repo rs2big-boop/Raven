@@ -764,7 +764,10 @@ void Interpreter::register_builtins() {
         (*m)["paint_capacity_bytes"]=Value(static_cast<double>(s.paint_capacity_bytes));
         (*m)["label_bytes"]=Value(static_cast<double>(s.label_bytes));
         (*m)["paint_passes"]=Value(static_cast<double>(s.paint_passes));
-        (*m)["paint_hits"]=Value(static_cast<double>(s.paint_hits));return Value(m);
+        (*m)["paint_hits"]=Value(static_cast<double>(s.paint_hits));
+        (*m)["partial_paints"]=Value(static_cast<double>(s.partial_paints));
+        (*m)["paint_pixels"]=Value(static_cast<double>(s.paint_pixels));
+        (*m)["last_paint_pixels"]=Value(static_cast<double>(s.last_paint_pixels));return Value(m);
     });
     const auto ui_bool=[](const Value& v) {
         if(!v.is_bool())throw std::runtime_error("UI flag expects a boolean.");
@@ -913,6 +916,9 @@ void Interpreter::register_builtins() {
     def("gfx_ui_wait",3,[ui_handle,gfx_handle,gfx_int,window_ui_value,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
         gfx_require_window_permission(interp,"gfx_ui_wait");
         return window_ui_value(graphics::ui::wait_window(ui_handle(a[0]),gfx_handle(a[1]),gfx_int(a[2],"UI wait timeout",0,1000)));
+    });
+    def("gfx_ui_damage",2,[ui_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::ui::damage_repaint(ui_handle(a[0]),ui_bool(a[1]));return Value();
     });
     def("gfx_ui_render",3,[ui_handle,gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::render(ui_handle(a[0]),gfx_handle(a[1]),ui_bool(a[2])));

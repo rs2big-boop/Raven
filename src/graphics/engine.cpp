@@ -885,10 +885,15 @@ void validate_ui_canvas(Handle id,int width,int height){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
 }
-void paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets){
+void paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
     if(scale<1||scale>4)throw std::runtime_error("UI text scale must be 1..4.");
+    const auto region=damage.value_or(UiDamage{0,0,width,height});
+    if(region.x<0||region.y<0||region.x>width||region.y>height||
+       region.width<0||region.height<0||region.width>width-region.x||region.height>height-region.y)
+        throw std::runtime_error("Invalid UI damage rectangle.");
+    const int rx=region.x+region.width,ry=region.y+region.height;
     // Validate all input before modifying the destination.
     font::Handle last_font=0;
     for(const auto& p:widgets){
@@ -903,23 +908,36 @@ void paint_ui(Handle id,int width,int height,Color background,int scale,std::spa
             throw std::runtime_error("UI selection must align with grapheme boundaries.");
         if(p.font&&p.font!=last_font){font::validate(p.font);last_font=p.font;}
     }
-    std::fill(c.pixels.begin(),c.pixels.end(),background);c.reset_depth();
+    if(!region.width||!region.height)return;
+    if(!damage){std::fill(c.pixels.begin(),c.pixels.end(),background);c.reset_depth();}
+    else for(int y=region.y;y<ry;++y){
+        const auto offset=static_cast<std::size_t>(y)*width+region.x;
+        std::fill_n(c.pixels.begin()+offset,region.width,background);
+        if(!c.depth.empty())std::fill_n(c.depth.begin()+offset,region.width,0.f);
+    }
+    auto clipped_rect=[&](int x,int y,int w,int h,Color color){
+        const int x0=std::max(x,region.x),y0=std::max(y,region.y);
+        const int x1=std::min(x+w,rx),y1=std::min(y+h,ry);
+        if(x0<x1&&y0<y1)fill_rect(c,x0,y0,x1-x0,y1-y0,color);
+    };
     font::Handle measured_font=0;int measured_line_height=0;
     for(const auto& p:widgets){
-        if(!p.width||!p.height)continue;
-        if(p.fill)fill_rect(c,p.x,p.y,p.width,p.height,p.background);
+        const int cx0=std::max(p.x,region.x),cy0=std::max(p.y,region.y);
+        const int cx1=std::min(p.x+p.width,rx),cy1=std::min(p.y+p.height,ry);
+        if(cx0>=cx1||cy0>=cy1)continue;
+        if(p.fill)clipped_rect(p.x,p.y,p.width,p.height,p.background);
         if(p.focus){
-            fill_rect(c,p.x,p.y,p.width,1,p.accent);
-            fill_rect(c,p.x,p.y+p.height-1,p.width,1,p.accent);
-            fill_rect(c,p.x,p.y,1,p.height,p.accent);
-            fill_rect(c,p.x+p.width-1,p.y,1,p.height,p.accent);
+            clipped_rect(p.x,p.y,p.width,1,p.accent);
+            clipped_rect(p.x,p.y+p.height-1,p.width,1,p.accent);
+            clipped_rect(p.x,p.y,1,p.height,p.accent);
+            clipped_rect(p.x+p.width-1,p.y,1,p.height,p.accent);
         }
         int text_x=p.x+std::min(8,p.width);
         if(p.checkbox&&p.width>=14&&p.height>=14){
             const int side=std::min({14,p.width-4,p.height-4});
             const int bx=p.x+4,by=p.y+(p.height-side)/2;
-            fill_rect(c,bx,by,side,side,p.accent);
-            if(!p.checked&&side>2)fill_rect(c,bx+1,by+1,side-2,side-2,p.background);
+            clipped_rect(bx,by,side,side,p.accent);
+            if(!p.checked&&side>2)clipped_rect(bx+1,by+1,side-2,side-2,p.background);
             text_x=bx+side+4;
         }
         if(p.font&&p.font!=measured_font){measured_font=p.font;measured_line_height=font::measure(p.font,"").line_height;}
@@ -935,7 +953,7 @@ void paint_ui(Handle id,int width,int height,Color background,int scale,std::spa
                 const int left=std::max(text_x,text_x+a-p.text_scroll);
                 const int right=std::min(p.x+p.width-1,text_x+b-p.text_scroll);
                 const int height=std::min(line_height,p.y+p.height-1-ty);
-                if(right>left&&height>0)fill_rect(c,left,ty,right-left,height,color);
+                if(right>left&&height>0)clipped_rect(left,ty,right-left,height,color);
             };
             if(p.font){
                 std::array<font::SelectionSpan,256> spans;
@@ -951,12 +969,12 @@ void paint_ui(Handle id,int width,int height,Color background,int scale,std::spa
             }
         }
         if(p.font)font_text_clipped(c,p.font,text_x-p.text_scroll,ty,p.text,p.foreground,
-                                  text_x,p.y,p.x+p.width,p.y+p.height);
-        else text_clipped(c,text_x,ty,p.text,scale,p.foreground,p.x,p.y,p.x+p.width,p.y+p.height);
+                                  std::max(text_x,cx0),cy0,cx1,cy1);
+        else text_clipped(c,text_x,ty,p.text,scale,p.foreground,cx0,cy0,cx1,cy1);
         if(p.caret>=0&&p.caret<=(p.font?4096:256)){
             const int cx=text_x+(p.font?p.caret:p.caret*6*scale);
             if(cx<p.x+p.width-1&&ty<p.y+p.height-1)
-                fill_rect(c,cx,ty,1,std::min(p.font?line_height:7*scale,p.y+p.height-1-ty),p.accent);
+                clipped_rect(cx,ty,1,std::min(p.font?line_height:7*scale,p.y+p.height-1-ty),p.accent);
         }
     }
 }

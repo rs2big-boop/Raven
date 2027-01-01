@@ -29,6 +29,7 @@ struct Stats {
     std::uint64_t layout_passes,cache_hits;
     std::size_t widgets,widget_capacity_bytes,paint_capacity_bytes,label_bytes;
     std::uint64_t paint_passes,paint_hits;
+    std::uint64_t partial_paints,paint_pixels,last_paint_pixels;
 };
 
 // Retained layout tree. Node IDs are stable until the tree is closed; root is 0.
@@ -68,6 +69,7 @@ font::CaretPosition caret(TreeHandle,NodeId); // content-relative visual x
 bool edit(TreeHandle,std::span<const TextEdit>);
 void theme(TreeHandle,Theme);
 void set_font(TreeHandle,font::Handle); // 0 restores the bitmap font
+void damage_repaint(TreeHandle,bool enabled); // retained UI owns canvas until forced render
 void pointer_caret(TreeHandle,bool enabled); // opt-in text field click-to-position
 // Tab direction -1/0/+1; keyboard activation is coalesced with pointer press.
 Event dispatch(TreeHandle,PointerInput,int tab_direction,bool activate);

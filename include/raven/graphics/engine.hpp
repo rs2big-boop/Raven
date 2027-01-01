@@ -104,7 +104,9 @@ struct UiPaint {
     std::uint16_t selection_begin=0,selection_end=0; // relative to text
 };
 void validate_ui_canvas(Handle,int width,int height);
-void paint_ui(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>);
+struct UiDamage {int x,y,width,height;};
+void paint_ui(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>,
+              std::optional<UiDamage> damage=std::nullopt);
 
 
 bool save_ppm(Handle, const std::string& path);

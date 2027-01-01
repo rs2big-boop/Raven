@@ -12,6 +12,7 @@ gfx_ui_widget(t,b,["text","עברית (Raven 123)",true,false]);
 gfx_ui_widget(t,button,["button","אישור / Apply",true,false]);
 gfx_ui_layout(t,W,H);
 gfx_ui_pointer_caret(t,true);
+gfx_ui_damage(t,true);
 let path=get_env("RAVEN_TEST_FONT");
 let font=0;
 if(path!=""&&gfx_font_shaping_available()){

@@ -12,6 +12,7 @@ gfx_ui_widget(t,b,["text","Second",true,false]);
 gfx_ui_widget(t,button,["button","Print values",true,false]);
 gfx_ui_layout(t,W,H);
 gfx_ui_pointer_caret(t,true);
+gfx_ui_damage(t,true);
 let font=0;
 let path=get_env("RAVEN_TEST_FONT");
 if(path!=""&&gfx_font_available()){
