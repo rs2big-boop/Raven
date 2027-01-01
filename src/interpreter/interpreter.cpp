@@ -848,6 +848,35 @@ void Interpreter::register_builtins() {
         return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
             Value(p.x),Value(p.y),Value(p.z),Value(p.w)}));
     });
+    def("gfx_transform3", 4, [gfx_vec3,gfx_value3](Interpreter&,const std::vector<Value>& a) -> Value {
+        if(!a[0].is_array()||a[0].as_array()->size()>graphics::max_mesh_vertices)
+            throw std::runtime_error("3D transform expects at most 65536 vertices.");
+        std::vector<graphics::Vec3> points;
+        points.reserve(a[0].as_array()->size());
+        for(const auto& point:*a[0].as_array())points.push_back(gfx_vec3(point));
+        const auto transformed=graphics::transform3(points,gfx_vec3(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]));
+        auto output=std::make_shared<std::vector<Value>>();
+        output->reserve(transformed.size());
+        for(auto point:transformed)output->push_back(gfx_value3(point));
+        return Value(output);
+    });
+    def("gfx_transform4", 4, [gfx_vec4,gfx_number](Interpreter&,const std::vector<Value>& a) -> Value {
+        if(!a[0].is_array()||a[0].as_array()->size()>graphics::max_mesh_vertices)
+            throw std::runtime_error("4D transform expects at most 65536 vertices.");
+        if(!a[2].is_array()||a[2].as_array()->size()!=6)
+            throw std::runtime_error("4D transform expects six rotation angles.");
+        std::array<double,6> angles{};
+        for(std::size_t i=0;i<angles.size();++i)angles[i]=gfx_number((*a[2].as_array())[i]);
+        std::vector<graphics::Vec4> points;
+        points.reserve(a[0].as_array()->size());
+        for(const auto& point:*a[0].as_array())points.push_back(gfx_vec4(point));
+        const auto transformed=graphics::transform4(points,gfx_vec4(a[1]),angles,gfx_vec4(a[3]));
+        auto output=std::make_shared<std::vector<Value>>();
+        output->reserve(transformed.size());
+        for(auto p:transformed)output->push_back(Value(std::make_shared<std::vector<Value>>(
+            std::initializer_list<Value>{Value(p.x),Value(p.y),Value(p.z),Value(p.w)})));
+        return Value(output);
+    });
     def("gfx_project4", 2, [gfx_vec4,gfx_number,gfx_value3](Interpreter&, const std::vector<Value>& a) -> Value {
         auto point=graphics::project4(gfx_vec4(a[0]),gfx_number(a[1]));
         return point ? gfx_value3(*point) : Value();

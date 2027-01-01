@@ -113,6 +113,23 @@ supports solid and textured opaque triangles, flat directional lighting,
 and wireframes. Additional mesh formats, shaders, transparency and GPU
 acceleration remain future milestones.
 
+### Batch model transforms
+
+`gfx_transform3(vertices,scale,angles,translation)` converts local vertices
+to world coordinates, with three-number scale/translation vectors and
+[X,Y,Z] rotation angles in radians. Scale first, rotate X then Y then Z,
+and finally translate. `gfx_transform4(vertices,scale,angles,translation)`
+uses four-number vectors and six angles in [XY,XZ,XW,YZ,YW,ZW] plane order.
+Each rotates the lower-index axis toward the higher-index axis for positive
+angles. Rotation sine/cosine values are computed once per batch.
+
+The functions return a new array, leaving the original mesh unchanged.
+Up to 65,536 vertices are accepted; all coordinates, scale factors, angles,
+translations and final coordinates must be finite and within ±1e9. Zero
+and negative scale factors are valid. Normals should be recomputed from the
+transformed faces for flat lighting. The textured OBJ demo and filled
+tesseract demo use these APIs.
+
 ### Measuring CPU rendering
 
 Build the optional Release benchmark with `cmake --build build --target graphics_raster`

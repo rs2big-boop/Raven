@@ -28,11 +28,8 @@ gfx_triangle3(frame,[-6,-1.1,-4],[6,-1.1,-4],[6,-1.1,5],32,48,67);
 gfx_triangle3(frame,[-6,-1.1,-4],[6,-1.1,5],[-6,-1.1,5],32,48,67);
 let instances=[[-1.4,1,-0.25,0.16],[1.43,0.75,0.55,-0.38]];
 for(let p in instances){
-    let vertices=[];
-    for(let v in model.vertices){
-        let v2=gfx_rotate3([v[0]*p[1],v[1]*p[1],v[2]*p[1]],1,p[3]);
-        push(vertices,[v2[0]+p[0],v2[1]-1.1+p[1],v2[2]+p[2]]);
-    }
+    let vertices=gfx_transform3(model.vertices,[p[1],p[1],p[1]],[0,p[3],0],
+        [p[0],-1.1+p[1],p[2]]);
     let faces=[];
     for(let f in model.uv_faces){
         let tint=gfx_light3(vertices[f[0]],vertices[f[1]],vertices[f[2]],[-3,4,-5],0.32,255,255,255);

@@ -728,3 +728,62 @@ TEST(GraphicsTest, ButtonHitTestsPressPositionNotFinalPointer) {
     std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
     EXPECT_EQ(ast.str(),"true\nfalse\nfalse\n");
 }
+
+TEST(GraphicsTest, BatchModelTransformsMatchOrderedScalarRotations) {
+    const std::array<gfx::Vec3,3> input3{{{1,2,3},{-2,0,4},{0,0,0}}};
+    const gfx::Vec3 scale3{2,-.5,1.2},angles3{.25,-.7,.4},translation3{4,-2,1};
+    const auto output3=gfx::transform3(input3,scale3,angles3,translation3);
+    ASSERT_EQ(output3.size(),input3.size());
+    for(std::size_t i=0;i<input3.size();++i){
+        const auto p=input3[i];
+        const auto ref=gfx::rotate3(gfx::rotate3(gfx::rotate3(
+            {p.x*scale3.x,p.y*scale3.y,p.z*scale3.z},0,angles3.x),1,angles3.y),2,angles3.z);
+        EXPECT_NEAR(output3[i].x,ref.x+translation3.x,1e-12);
+        EXPECT_NEAR(output3[i].y,ref.y+translation3.y,1e-12);
+        EXPECT_NEAR(output3[i].z,ref.z+translation3.z,1e-12);
+    }
+    const std::array<gfx::Vec4,2> input4{{{1,2,3,4},{-2,1,0,2}}};
+    const gfx::Vec4 scale4{-2,.5,1.2,0},translation4{4,-2,1,.25};
+    const std::array<double,6> angles4{.1,-.4,.8,.35,-.3,.7};
+    const std::array<std::array<int,2>,6> planes{{{0,1},{0,2},{0,3},{1,2},{1,3},{2,3}}};
+    const auto output4=gfx::transform4(input4,scale4,angles4,translation4);
+    ASSERT_EQ(output4.size(),input4.size());
+    for(std::size_t i=0;i<input4.size();++i){
+        auto p=input4[i];
+        p={p.x*scale4.x,p.y*scale4.y,p.z*scale4.z,p.w*scale4.w};
+        for(std::size_t j=0;j<planes.size();++j)p=gfx::rotate4(p,planes[j][0],planes[j][1],angles4[j]);
+        EXPECT_NEAR(output4[i].x,p.x+translation4.x,1e-12);
+        EXPECT_NEAR(output4[i].y,p.y+translation4.y,1e-12);
+        EXPECT_NEAR(output4[i].z,p.z+translation4.z,1e-12);
+        EXPECT_NEAR(output4[i].w,p.w+translation4.w,1e-12);
+    }
+    EXPECT_EQ(input3[0].x,1);EXPECT_EQ(input4[0].w,4);
+    EXPECT_TRUE(gfx::transform3({}, {1,1,1},{0,0,0},{0,0,0}).empty());
+    EXPECT_TRUE(gfx::transform4({}, {1,1,1,1},{},{0,0,0,0}).empty());
+    EXPECT_THROW(gfx::transform3(input3,{NAN,1,1},{0,0,0},{0,0,0}),std::runtime_error);
+    EXPECT_THROW(gfx::transform3(input3,{1e9,1,1},{0,0,0},{0,0,0}),std::runtime_error);
+    EXPECT_THROW(gfx::transform4(input4,{1,1,1,1},{0,0,0,0,0,NAN},{0,0,0,0}),std::runtime_error);
+    EXPECT_THROW(gfx::transform4(input4,{1,1,1,1e9},{},{0,0,0,0}),std::runtime_error);
+    const std::vector<gfx::Vec3> too_many(gfx::max_mesh_vertices+1);
+    EXPECT_THROW(gfx::transform3(too_many,{1,1,1},{0,0,0},{0,0,0}),std::runtime_error);
+}
+
+TEST(GraphicsTest, BatchTransformBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"(
+        let points=[[1,2,3],[-2,0,4]];
+        println(gfx_transform3(points,[2,-1,0],[0,0,0],[4,5,6]));
+        println(points);
+        let result=gfx_transform4([[1,0,0,0]],[1,1,1,1],
+            [0,0,1.5707963267948966,0,0,0],[1,2,3,4]);
+        println(abs(result[0][0]-1)<0.00001 && abs(result[0][3]-5)<0.00001);
+        println(gfx_transform4([[1,2,3,4]],[2,-1,0,3],[0,0,0,0,0,0],[4,5,6,7]));
+        println(gfx_transform3([],[1,1,1],[0,0,0],[0,0,0]));
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream bytecode;VM vm(bytecode);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[[6, 3, 6], [0, 5, 6]]\n[[1, 2, 3], [-2, 0, 4]]\ntrue\n[[6, 3, 6, 19]]\n[]\n");
+    EXPECT_EQ(bytecode.str(),ast.str());
+}

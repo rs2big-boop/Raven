@@ -67,3 +67,10 @@ fn graphics_load_obj(path, rgb) { return gfx_load_obj(path,rgb[0],rgb[1],rgb[2])
 fn graphics_mesh_tex3(handle, texture, vertices, uvs, uv_faces) {
     gfx_mesh_tex3(handle,texture,vertices,uvs,uv_faces);
 }
+
+fn graphics_transform3(vertices, scale, angles, translation) {
+    return gfx_transform3(vertices,scale,angles,translation);
+}
+fn graphics_transform4(vertices, scale, angles, translation) {
+    return gfx_transform4(vertices,scale,angles,translation);
+}

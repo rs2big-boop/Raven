@@ -830,6 +830,59 @@ Vec4 rotate4(Vec4 p,int axis_a,int axis_b,double radians) {
     v[axis_a]=x*c-y*s;v[axis_b]=x*s+y*c;
     return {v[0],v[1],v[2],v[3]};
 }
+namespace {
+struct PlaneRotation {
+    std::size_t a,b;
+    double cosine,sine;
+    bool enabled;
+    void apply(std::array<double,4>& v) const {
+        if(!enabled)return;
+        const double x=v[a],y=v[b];
+        v[a]=x*cosine-y*sine;
+        v[b]=x*sine+y*cosine;
+    }
+};
+PlaneRotation plane_rotation(std::size_t a,std::size_t b,double radians) {
+    if(!valid_component(radians))throw std::runtime_error("Transform angle must be finite and within +/-1e9.");
+    return {a,b,std::cos(radians),std::sin(radians),radians!=0};
+}
+}
+std::vector<Vec3> transform3(std::span<const Vec3> vertices,Vec3 scales,Vec3 radians,Vec3 translation) {
+    if(vertices.size()>max_mesh_vertices)throw std::runtime_error("Transform exceeds vertex capacity.");
+    validate(scales);validate(translation);validate(radians);
+    const std::array<PlaneRotation,3> rotations{
+        plane_rotation(1,2,radians.x),plane_rotation(2,0,radians.y),plane_rotation(0,1,radians.z)};
+    std::vector<Vec3> output;
+    output.reserve(vertices.size());
+    for(auto point:vertices){
+        validate(point);
+        std::array<double,4> v{point.x*scales.x,point.y*scales.y,point.z*scales.z,0};
+        for(const auto& rotation:rotations)rotation.apply(v);
+        const Vec3 transformed{v[0]+translation.x,v[1]+translation.y,v[2]+translation.z};
+        validate(transformed);
+        output.push_back(transformed);
+    }
+    return output;
+}
+std::vector<Vec4> transform4(std::span<const Vec4> vertices,Vec4 scales,
+                            const std::array<double,6>& radians,Vec4 translation) {
+    if(vertices.size()>max_mesh_vertices)throw std::runtime_error("Transform exceeds vertex capacity.");
+    validate(scales);validate(translation);
+    const std::array<PlaneRotation,6> rotations{
+        plane_rotation(0,1,radians[0]),plane_rotation(0,2,radians[1]),plane_rotation(0,3,radians[2]),
+        plane_rotation(1,2,radians[3]),plane_rotation(1,3,radians[4]),plane_rotation(2,3,radians[5])};
+    std::vector<Vec4> output;
+    output.reserve(vertices.size());
+    for(auto point:vertices){
+        validate(point);
+        std::array<double,4> v{point.x*scales.x,point.y*scales.y,point.z*scales.z,point.w*scales.w};
+        for(const auto& rotation:rotations)rotation.apply(v);
+        const Vec4 transformed{v[0]+translation.x,v[1]+translation.y,v[2]+translation.z,v[3]+translation.w};
+        validate(transformed);
+        output.push_back(transformed);
+    }
+    return output;
+}
 std::optional<Vec3> project4(Vec4 p,double distance) {
     validate(p);
     if(p.w>distance-near4(distance))return std::nullopt;

@@ -7,6 +7,7 @@
 #include <span>
 #include <array>
 #include <cstddef>
+#include <vector>
 
 namespace raven::graphics {
 
@@ -88,6 +89,12 @@ void textured_triangle3(Handle destination, Handle texture, Vec3 a, Vec3 b, Vec3
 Color light3(Vec3 a, Vec3 b, Vec3 c, Vec3 direction, double ambient, Color base);
 Vec3 rotate3(Vec3, int axis, double radians);
 Vec4 rotate4(Vec4, int axis_a, int axis_b, double radians);
+// Batch model-to-world transforms: scale, rotate in the documented order,
+// then translate. Input arrays are not modified; invalid output is rejected.
+// 3D: X/Y/Z rotations; 4D: XY/XZ/XW/YZ/YW/ZW planes.
+std::vector<Vec3> transform3(std::span<const Vec3>, Vec3 scale, Vec3 radians, Vec3 translation);
+std::vector<Vec4> transform4(std::span<const Vec4>, Vec4 scale,
+                             const std::array<double,6>& radians, Vec4 translation);
 std::optional<Vec3> project4(Vec4, double distance);
 void line4(Handle, Vec4, Vec4, double distance, Color);
 // Clip the original 4D face before projecting to the 3D depth buffer.
