@@ -133,6 +133,16 @@ work.
 ## Single-line text fields
 
 Create a leaf widget with `gfx_ui_widget(tree,node,["text","Initial",true,false])`.
+
+Use `gfx_ui_placeholder(tree,node,"Search projects")` to show a muted hint
+when the actual value is empty (including while focused). The hint is not
+part of the value, selection, clipboard text or caret geometry; typing
+replaces its visible appearance and removing the actual value shows it
+again. Passing an empty string removes the hint. The function returns true
+only when the hint changes and accepts valid single-line UTF-8 up to 256
+bytes. A hint is removed when the widget changes from a text field to a
+different kind. A hidden hint update does not redraw or relayout the UI.
+`gfx_ui_stats` separately reports sparse placeholder capacity and text bytes.
 The value is limited to 256 bytes of valid single-line UTF-8; malformed
 sequences, control characters and line breaks are rejected. The insertion
 caret moves on Unicode 17 extended grapheme-cluster boundaries (logical order).

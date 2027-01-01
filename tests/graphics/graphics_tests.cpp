@@ -3354,3 +3354,87 @@ TEST(GraphicsTest, TextAlignmentOptionalWidgetFieldMatchesAstVm) {
     EXPECT_EQ(ast.str(),"true false\n[230, 242, 251] [14, 21, 34]\ntrue\n[230, 242, 251] [14, 21, 34]\n");
     EXPECT_EQ(vmout.str(),ast.str());
 }
+
+TEST(GraphicsTest, TextFieldPlaceholderDoesNotChangeInputAndInvalidatesPrecisely) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;using A=gfx::UiAction;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    auto n=ui::add(t,0,{D::Leaf,0,30,0,0,0});
+    ui::widget(t,n,{K::TextField,"",true,false});
+    ui::layout(t,100,90);ui::damage_repaint(t,true);
+    auto c=gfx::canvas(100,90),ref=gfx::canvas(100,90);
+    ASSERT_TRUE(ui::render(t,c));
+    const auto initial=ui::stats(t);
+    EXPECT_EQ(initial.placeholder_capacity_bytes,0u);
+    EXPECT_TRUE(ui::placeholder(t,n,"X"));
+    EXPECT_FALSE(ui::placeholder(t,n,"X"));
+    ASSERT_TRUE(ui::render(t,c));
+    const ui::Theme theme{};
+    const auto fade=[](gfx::Color fg,gfx::Color bg){
+        return gfx::Color{static_cast<std::uint8_t>((3*fg.r+2*bg.r)/5),
+                          static_cast<std::uint8_t>((3*fg.g+2*bg.g)/5),
+                          static_cast<std::uint8_t>((3*fg.b+2*bg.b)/5)};
+    };
+    EXPECT_EQ(gfx::get_pixel(c,8,7),fade(theme.foreground,theme.button));
+    EXPECT_EQ(ui::value(t,n),"");
+    EXPECT_EQ(ui::selection(t,n).begin,0u);EXPECT_EQ(ui::selection(t,n).end,0u);
+    const auto hint_stats=ui::stats(t);
+    EXPECT_EQ(hint_stats.layout_passes,initial.layout_passes);
+    EXPECT_EQ(hint_stats.last_paint_pixels,3000u);
+    EXPECT_EQ(hint_stats.placeholder_bytes,1u);EXPECT_GT(hint_stats.placeholder_capacity_bytes,0u);
+    EXPECT_EQ(hint_stats.widget_capacity_bytes,initial.widget_capacity_bytes);
+    EXPECT_EQ(hint_stats.paint_capacity_bytes,initial.paint_capacity_bytes);
+    ui::dispatch_events(t,0,89,std::array{gfx::UiInputEvent{A::TabForward}});
+    ASSERT_TRUE(ui::render(t,c));
+    EXPECT_EQ(gfx::get_pixel(c,8,7),theme.accent);
+    EXPECT_EQ(gfx::get_pixel(c,16,7),fade(theme.foreground,theme.focus));
+    EXPECT_EQ(ui::caret(t,n).byte,0u);
+    ui::dispatch_events(t,0,89,std::array{gfx::UiInputEvent{A::Insert,0,0,"A"}});
+    ASSERT_TRUE(ui::render(t,c));EXPECT_EQ(ui::value(t,n),"A");
+    EXPECT_TRUE(ui::placeholder(t,n,"New"));
+    EXPECT_FALSE(ui::render(t,c)); // hidden hint changes do not redraw
+    ui::dispatch_events(t,0,89,std::array{gfx::UiInputEvent{A::SelectAll},gfx::UiInputEvent{A::Backspace}});
+    EXPECT_EQ(ui::value(t,n),"");ASSERT_TRUE(ui::render(t,c));
+    ASSERT_TRUE(ui::render(t,ref,true));
+    for(int y=0;y<90;++y)for(int x=0;x<100;++x)
+        ASSERT_EQ(gfx::get_pixel(c,x,y),gfx::get_pixel(ref,x,y));
+    EXPECT_THROW(ui::placeholder(t,n,"line\nfeed"),std::runtime_error);
+    EXPECT_THROW(ui::placeholder(t,n,std::string(257,'x')),std::runtime_error);
+    EXPECT_FALSE(ui::render(t,ref));
+    EXPECT_TRUE(ui::placeholder(t,n,""));
+    EXPECT_EQ(ui::stats(t).placeholder_capacity_bytes,0u);
+    EXPECT_EQ(ui::stats(t).placeholder_bytes,0u);
+    EXPECT_TRUE(ui::placeholder(t,n,"Another"));
+    ui::widget(t,n,{K::Button,"Apply",true,false});
+    EXPECT_EQ(ui::stats(t).placeholder_bytes,0u);
+    EXPECT_EQ(ui::stats(t).placeholder_capacity_bytes,0u);
+    EXPECT_THROW(ui::placeholder(t,n,"No"),std::runtime_error);
+    ui::close(t);gfx::close(c);gfx::close(ref);
+}
+
+TEST(GraphicsTest, PlaceholderBuiltinsMatchAstAndVm) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);
+        let n=gfx_ui_add(t,0,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,n,["text","",true,false]);
+        gfx_ui_layout(t,100,30);
+        println(gfx_ui_placeholder(t,n,"Search"),gfx_ui_placeholder(t,n,"Search"));
+        println(len(gfx_ui_value(t,n)),gfx_ui_stats(t).placeholder_bytes);
+        let c=gfx_canvas(100,30);
+        println(gfx_ui_render(t,c,false),gfx_ui_render(t,c,false));
+        gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""],[0,0,0,"Raven"]]});
+        println(gfx_ui_value(t,n));
+        println(gfx_ui_render(t,c,false));
+        println(gfx_ui_placeholder(t,n,"New"),gfx_ui_render(t,c,false));
+        gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[19,0,0,""],[1,0,0,""]]});
+        println(len(gfx_ui_value(t,n)),gfx_ui_render(t,c,false));
+        println(gfx_ui_placeholder(t,n,""),gfx_ui_stats(t).placeholder_capacity_bytes);
+        gfx_close(c);gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto stmts=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(stmts);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));
+    std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true false\n0 6\ntrue false\nRaven\ntrue\ntrue false\n0 true\ntrue 0\n");
+    EXPECT_EQ(vmout.str(),ast.str());
+}

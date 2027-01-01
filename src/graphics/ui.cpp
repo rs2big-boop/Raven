@@ -55,6 +55,7 @@ struct Widget {
     }
 };
 constexpr std::uint32_t hit_index_threshold=16;
+struct Placeholder {NodeId id;std::string text;};
 struct HitGroup {NodeId parent,offset;};
 struct ScrollState {NodeId id;int offset=0,maximum=0;bool scrollbar=false;};
 bool contains(Rect b,int x,int y){
@@ -82,6 +83,8 @@ struct Tree {
     mutable NodeId hit_result=no_node;
     // Widget state is separate: pure layout nodes retain their 64-byte record.
     std::vector<Widget> widgets;
+    // Sparse optional strings: normal widgets keep their existing record.
+    std::vector<Placeholder> placeholders;
     std::vector<UiPaint> paint;
     Theme colors;
     font::Handle font_id=0;
@@ -462,6 +465,35 @@ struct Tree {
         auto it=widget_at(id);
         return it!=widgets.end()&&it->id==id&&interactive(*it);
     }
+    auto placeholder_at(NodeId id){
+        return std::lower_bound(placeholders.begin(),placeholders.end(),id,
+            [](const Placeholder& hint,NodeId key){return hint.id<key;});
+    }
+    void erase_placeholder(NodeId id){
+        if(placeholders.empty())return;
+        auto it=placeholder_at(id);
+        if(it==placeholders.end()||it->id!=id)return;
+        placeholders.erase(it);
+        if(placeholders.empty())std::vector<Placeholder>().swap(placeholders);
+    }
+    bool configure_placeholder(NodeId id,std::string text){
+        get(id);
+        const auto w=widget_at(id);
+        if(w==widgets.end()||w->id!=id||w->spec.kind!=WidgetKind::TextField)
+            throw std::runtime_error("UI placeholder requires a text field.");
+        if(text.size()>256||!detail::single_line_utf8(text))
+            throw std::runtime_error("UI placeholder requires single-line UTF-8 up to 256 bytes.");
+        auto it=placeholder_at(id);
+        const bool existing=it!=placeholders.end()&&it->id==id;
+        if(existing&&it->text==text)return false;
+        if(text.empty()){
+            if(!existing)return false;
+            erase_placeholder(id);
+        }else if(existing)it->text=std::move(text);
+        else placeholders.insert(it,{id,std::move(text)});
+        if(w->spec.label.empty())invalidate(id);
+        return true;
+    }
     void configure(NodeId id,WidgetSpec spec) {
         auto& n=get(id);
         if(spec.label.size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
@@ -483,6 +515,8 @@ struct Tree {
         if(it==widgets.end()||it->id!=id){widgets.insert(it,Widget{id,std::move(spec),end,ascii});invalidate(id);}
         else if(it->spec!=spec){
             if(drag==id)drag=no_node;
+            if(it->spec.kind==WidgetKind::TextField&&spec.kind!=WidgetKind::TextField)
+                erase_placeholder(id);
             if(it->spec.kind!=spec.kind||(spec.kind==WidgetKind::TextField&&it->spec.label!=spec.label)){
                 it->cursor=end;it->ascii=ascii;it->trailing=false;it->anchor=no_anchor;
             }
@@ -995,7 +1029,18 @@ struct Tree {
                     selection.end=std::max(selection.end,prefix)-prefix;
                 }
             }
-            paint.push_back(UiPaint{b.x,b.y,b.width,b.height,background,colors.foreground,colors.accent,visible,
+            Color foreground=colors.foreground;
+            if(field&&s.label.empty()&&!placeholders.empty()){
+                const auto hint=placeholder_at(w.id);
+                if(hint!=placeholders.end()&&hint->id==w.id){
+                    // The caret and selection above were computed from the
+                    // actual empty value; only the paint text is replaced.
+                    visible=hint->text;
+                    const auto muted=[](int fg,int bg){return static_cast<std::uint8_t>((3*fg+2*bg)/5);};
+                    foreground={muted(foreground.r,background.r),muted(foreground.g,background.g),muted(foreground.b,background.b)};
+                }
+            }
+            paint.push_back(UiPaint{b.x,b.y,b.width,b.height,background,foreground,colors.accent,visible,
                 s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret,selected,scroll,
                 static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
                 static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,s.text_align});
@@ -1115,14 +1160,20 @@ Stats stats(TreeHandle h){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     std::size_t label_bytes=0;
     for(const auto& w:t.widgets)label_bytes+=w.spec.label.size();
+    std::size_t placeholder_bytes=0;
+    for(const auto& hint:t.placeholders)placeholder_bytes+=hint.text.size();
     return {t.nodes.size(),t.nodes.capacity()*sizeof(Node),t.passes,t.hits,
         t.widgets.size(),t.widgets.capacity()*sizeof(Widget),t.paint.capacity()*sizeof(UiPaint),
         label_bytes,t.paint_passes,t.paint_hits,t.partial_paints,t.paint_pixels,t.last_paint_pixels,
         t.hit_groups.capacity()*sizeof(HitGroup)+t.hit_order.capacity()*sizeof(NodeId),
-        t.scroll_states.capacity()*sizeof(ScrollState)+t.visible.capacity()*sizeof(Rect)+t.paint_clips.capacity()*sizeof(UiDamage)};
+        t.scroll_states.capacity()*sizeof(ScrollState)+t.visible.capacity()*sizeof(Rect)+t.paint_clips.capacity()*sizeof(UiDamage),
+        t.placeholders.capacity()*sizeof(Placeholder),placeholder_bytes};
 }
 void widget(TreeHandle h,NodeId id,WidgetSpec s){
     auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure(id,std::move(s));
+}
+bool placeholder(TreeHandle h,NodeId id,std::string text){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).configure_placeholder(id,std::move(text));
 }
 bool checked(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);

@@ -31,6 +31,7 @@ struct Stats {
     std::uint64_t paint_passes,paint_hits;
     std::uint64_t partial_paints,paint_pixels,last_paint_pixels;
     std::size_t hit_index_capacity_bytes,scroll_capacity_bytes;
+    std::size_t placeholder_capacity_bytes,placeholder_bytes;
 };
 
 // Retained layout tree. Node IDs are stable until the tree is closed; root is 0.
@@ -77,6 +78,8 @@ struct Theme {
 struct PointerInput {int x=0,y=0,press_x=0,press_y=0;bool pressed=false;};
 struct Event {NodeId activated=no_node,focus=no_node,hover=no_node;bool checked=false,redraw=false;};
 void widget(TreeHandle,NodeId,WidgetSpec);
+// Optional empty-field hint; not part of the editable value. Empty clears it.
+bool placeholder(TreeHandle,NodeId,std::string);
 bool checked(TreeHandle,NodeId);
 std::string value(TreeHandle,NodeId);
 int number(TreeHandle,NodeId);

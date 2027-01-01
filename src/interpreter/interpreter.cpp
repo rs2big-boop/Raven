@@ -769,7 +769,9 @@ void Interpreter::register_builtins() {
         (*m)["paint_pixels"]=Value(static_cast<double>(s.paint_pixels));
         (*m)["last_paint_pixels"]=Value(static_cast<double>(s.last_paint_pixels));
         (*m)["hit_index_capacity_bytes"]=Value(static_cast<double>(s.hit_index_capacity_bytes));
-        (*m)["scroll_capacity_bytes"]=Value(static_cast<double>(s.scroll_capacity_bytes));return Value(m);
+        (*m)["scroll_capacity_bytes"]=Value(static_cast<double>(s.scroll_capacity_bytes));
+        (*m)["placeholder_capacity_bytes"]=Value(static_cast<double>(s.placeholder_capacity_bytes));
+        (*m)["placeholder_bytes"]=Value(static_cast<double>(s.placeholder_bytes));return Value(m);
     });
     const auto ui_bool=[](const Value& v) {
         if(!v.is_bool())throw std::runtime_error("UI flag expects a boolean.");
@@ -830,6 +832,10 @@ void Interpreter::register_builtins() {
         }
         graphics::ui::widget(ui_handle(a[0]),ui_node(a[1]),{kind,spec[1].as_string(),ui_bool(spec[2]),ui_bool(spec[3]),align});
         return Value();
+    });
+    def("gfx_ui_placeholder",3,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[2].is_string())throw std::runtime_error("UI placeholder expects a string.");
+        return Value(graphics::ui::placeholder(ui_handle(a[0]),ui_node(a[1]),a[2].as_string()));
     });
     def("gfx_ui_checked",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::checked(ui_handle(a[0]),ui_node(a[1])));
