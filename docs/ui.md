@@ -612,6 +612,12 @@ ordered input uses the new geometry.
 Try `raven --vm examples/graphics/ui_reveal_preview.rvn` to jump to an
 offscreen item in a retained list.
 
+For wide trees with many scrollable siblings, wheel and scrollbar hit
+routing reuses the retained hit index and walks only the containing
+ancestor path. Small trees retain their linear route, and unusually deep
+paths use a bounded walk plus reverse scan. This requires no additional
+per-node or per-scroll storage and keeps nested scrolling semantics.
+
 ### Keyboard navigation through scrollable controls
 
 Opt in with `gfx_ui_focus_reveal(tree,true)` to include offscreen enabled

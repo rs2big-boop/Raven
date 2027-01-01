@@ -3171,3 +3171,75 @@ TEST(GraphicsTest, CanvasResizeBuiltinsMatchInterpreterAndVM) {
     EXPECT_EQ(ast.str(),"true\n[5, 4]\n[11, 22, 33] [0, 0, 0]\ntrue\n[0, 0, 0]\nfalse\n1 16 0\n0\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, WideScrollRoutingMatchesReverseGeometryOracle) {
+    namespace ui=gfx::ui;using D=ui::Direction;using A=gfx::UiAction;
+    struct Form {ui::TreeHandle tree;std::vector<ui::NodeId> scrolls,outer;};
+    const auto make=[]{
+        Form form{ui::create({D::Row,0,0,0,0,0}),{},{}};
+        for(int i=0;i<96;++i){
+            auto outer=ui::add(form.tree,0,{D::Column,16,0,1,0,0});
+            form.outer.push_back(outer);form.scrolls.push_back(outer);
+            ui::scrollable(form.tree,outer,true);ui::scrollbar(form.tree,outer,true);
+            if(i%8==0){
+                auto inner=ui::add(form.tree,outer,{D::Column,0,24,0,0,0});
+                form.scrolls.push_back(inner);
+                ui::scrollable(form.tree,inner,true);ui::scrollbar(form.tree,inner,true);
+                auto parent=inner;
+                if(i==0)for(int depth=0;depth<45;++depth)
+                    parent=ui::add(form.tree,parent,{D::Column,0,0,0,0,0});
+                ui::add(form.tree,parent,{D::Leaf,0,40,0,0,0});
+                ui::add(form.tree,inner,{D::Leaf,0,40,0,0,0});
+            }else ui::add(form.tree,outer,{D::Leaf,0,40,0,0,0});
+            ui::add(form.tree,outer,{D::Leaf,0,90,0,0,0});
+        }
+        ui::layout(form.tree,1536,64);return form;
+    };
+    auto actual=make(),reference=make();
+    const auto contains=[](ui::Rect r,int x,int y){
+        return x>=r.x&&y>=r.y&&x<r.x+r.width&&y<r.y+r.height;
+    };
+    auto compare_wheel=[&](int x,int y,int delta){
+        int remaining=delta;std::vector<std::pair<ui::NodeId,int>> changes;
+        // The old reverse scan defines the independent oracle. Compute all
+        // deltas against the old geometry, before applying any layout changes.
+        for(auto it=reference.scrolls.rbegin();it!=reference.scrolls.rend()&&remaining;++it){
+            if(!contains(ui::visible_rect(reference.tree,*it),x,y))continue;
+            const auto s=ui::scroll_info(reference.tree,*it);
+            const auto next=std::clamp(s.offset+remaining,0,s.maximum);
+            remaining-=next-s.offset;
+            if(next!=s.offset)changes.push_back({*it,next});
+        }
+        for(auto [id,offset]:changes)ui::set_scroll(reference.tree,id,offset);
+        const auto passes=ui::stats(actual.tree).layout_passes;
+        const std::array events{gfx::UiInputEvent{A::Wheel,x,y,{},delta}};
+        ui::dispatch_events(actual.tree,x,y,events);
+        EXPECT_EQ(ui::stats(actual.tree).layout_passes,passes+(changes.empty()?0:1));
+        for(auto id:actual.scrolls){
+            EXPECT_EQ(ui::scroll_info(actual.tree,id).offset,ui::scroll_info(reference.tree,id).offset);
+            EXPECT_EQ(ui::visible_rect(actual.tree,id),ui::visible_rect(reference.tree,id));
+        }
+    };
+    // Force the >32-ancestor fallback and chained remaining inner/outer delta.
+    compare_wheel(1,5,200);
+    EXPECT_EQ(ui::scroll_info(actual.tree,actual.scrolls[0]).offset,
+              ui::scroll_info(actual.tree,actual.scrolls[0]).maximum);
+    EXPECT_EQ(ui::scroll_info(actual.tree,actual.scrolls[1]).offset,
+              ui::scroll_info(actual.tree,actual.scrolls[1]).maximum);
+    std::mt19937 rng(97121);
+    for(int i=0;i<240;++i)
+        compare_wheel(static_cast<int>(rng()%1736)-100,static_cast<int>(rng()%104)-20,
+                      static_cast<int>(rng()%401)-200);
+    for(auto id:actual.scrolls)ui::set_scroll(actual.tree,id,0);
+    const auto target=actual.outer[51];
+    const auto bar=ui::scrollbar_info(actual.tree,target);
+    ASSERT_GT(bar.track.height,bar.thumb.height);
+    const int x=bar.track.x,y=bar.track.y+bar.track.height-1;
+    const std::array press{gfx::UiInputEvent{A::Press,x,y}};
+    const auto event=ui::dispatch_events(actual.tree,x,y,press);
+    EXPECT_TRUE(event.activations.empty());
+    const auto state=ui::scroll_info(actual.tree,target);
+    EXPECT_EQ(state.offset,std::min(state.maximum,bar.track.height));
+    for(auto id:actual.scrolls)if(id!=target)EXPECT_EQ(ui::scroll_info(actual.tree,id).offset,0);
+    ui::close(actual.tree);ui::close(reference.tree);
+}

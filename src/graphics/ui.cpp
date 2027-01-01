@@ -768,28 +768,54 @@ struct Tree {
             }
         }
     }
+    // Visible sibling rectangles are disjoint; only the deepest hit and
+    // its ancestors can contain a point. For wide scroll-heavy layouts,
+    // reuse the indexed hit path instead of scanning every sibling's state.
+    // Small/narrow layouts keep the old fast linear path. Bound ancestor
+    // work so a deep path falls back to a disjoint reverse-scan prefix.
+    template<class Visit> bool visit_scroll_at(int x,int y,Visit visit){
+        auto end=scroll_states.end();
+        if(scroll_states.size()>=64&&!hit_groups.empty()){
+            const auto target=hit(x,y);
+            if(target==no_node)return false;
+            auto id=static_cast<std::uint16_t>(target);
+            for(unsigned depth=0;id!=no_parent&&depth<32;++depth){
+                if(auto* s=scroll_state(id);s&&visit(*s))return true;
+                id=nodes[id].parent_index();
+            }
+            if(id==no_parent)return false;
+            // Unvisited ancestors have IDs <= the next ancestor. No
+            // already-visited descendant can be visited a second time.
+            end=std::upper_bound(scroll_states.begin(),end,id,
+                [](NodeId key,const ScrollState& s){return key<s.id;});
+        }
+        while(end!=scroll_states.begin()){
+            auto& s=*--end;
+            if(contains(visible_bounds(s.id),x,y)&&visit(s))return true;
+        }
+        return false;
+    }
     // Track press precedes the ordinary widget hit test. Ancestor clips
     // prevent a nested bar from being clickable outside its viewport.
     bool bar_press(int x,int y,bool ordered,bool& moved){
         scroll_drag=no_node;
         if(!bar_count)return false;
-        for(auto it=scroll_states.rbegin();it!=scroll_states.rend();++it){
-            if(!it->scrollbar||!contains(visible_bounds(it->id),x,y))continue;
-            const auto bar=bar_geometry(*it);
-            if(!contains(bar.track,x,y))continue;
+        return visit_scroll_at(x,y,[&](ScrollState& state){
+            if(!state.scrollbar)return false;
+            const auto bar=bar_geometry(state);
+            if(!contains(bar.track,x,y))return false;
             if(contains(bar.thumb,x,y)){
                 if(ordered&&bar.track.height>bar.thumb.height){
-                    scroll_drag=it->id;scroll_grab=y-bar.thumb.y;scroll_drag_y=y;
+                    scroll_drag=state.id;scroll_grab=y-bar.thumb.y;scroll_drag_y=y;
                 }
             }else{
                 const int page=y<bar.thumb.y?-bar.track.height:bar.track.height;
                 const int next=static_cast<int>(std::clamp<std::int64_t>(
-                    static_cast<std::int64_t>(it->offset)+page,0,it->maximum));
-                if(next!=it->offset){it->offset=next;dirty=true;layout(width,height);moved=true;}
+                    static_cast<std::int64_t>(state.offset)+page,0,state.maximum));
+                if(next!=state.offset){state.offset=next;dirty=true;layout(width,height);moved=true;}
             }
             return true;
-        }
-        return false;
+        });
     }
     bool bar_drag_to(int y,bool release){
         if(scroll_drag==no_node)return false;
@@ -822,11 +848,11 @@ struct Tree {
         // larger IDs, so reverse scroll-state order visits the innermost
         // visible viewport first. Pass any unused pixels to its ancestors.
         int remaining=delta;
-        for(auto it=scroll_states.rbegin();it!=scroll_states.rend()&&remaining;++it){
-            if(!contains(visible_bounds(it->id),x,y))continue;
-            const int next=std::clamp(it->offset+remaining,0,it->maximum);
-            remaining-=next-it->offset;it->offset=next;
-        }
+        if(!remaining)return false;
+        visit_scroll_at(x,y,[&](ScrollState& s){
+            const int next=std::clamp(s.offset+remaining,0,s.maximum);
+            remaining-=next-s.offset;s.offset=next;return !remaining;
+        });
         if(remaining==delta)return false;
         dirty=true;layout(width,height);return true;
     }
