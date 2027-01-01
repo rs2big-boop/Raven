@@ -710,3 +710,21 @@ TEST(GraphicsTest, ImportedObjTexturedMeshBuiltinsMatchEngines) {
     EXPECT_EQ(ast.str(),"4\n2\n[255, 0, 0]\n[0, 0, 255]\n");
     EXPECT_EQ(bytecode.str(),ast.str());
 }
+
+TEST(GraphicsTest, ButtonHitTestsPressPositionNotFinalPointer) {
+    const std::string source=R"(
+        import "stdlib/graphics";
+        let frame=graphics_canvas(40,30);
+        println(graphics_button(frame,{"mouse_x":0,"mouse_y":0,"mouse_pressed":1,
+            "left_press_x":15,"left_press_y":15},10,10,20,15,"A"));
+        println(graphics_button(frame,{"mouse_x":15,"mouse_y":15,"mouse_pressed":1,
+            "left_press_x":0,"left_press_y":0},10,10,20,15,"A"));
+        println(graphics_button(frame,{"mouse_x":15,"mouse_y":15,"mouse_pressed":0,
+            "left_press_x":15,"left_press_y":15},10,10,20,15,"A"));
+        graphics_close(frame);
+    )";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    EXPECT_EQ(ast.str(),"true\nfalse\nfalse\n");
+}

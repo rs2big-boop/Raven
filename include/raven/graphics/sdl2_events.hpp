@@ -26,6 +26,8 @@ struct alignas(8) Sdl2Event {
     int scancode() const { return read<std::int32_t>(16); }
     bool key_repeat() const { return bytes[13]!=0; }
     unsigned button() const { return bytes[16]; }
+    int button_x() const { return read<std::int32_t>(20); }
+    int button_y() const { return read<std::int32_t>(24); }
 };
 static_assert(sizeof(Sdl2Event)==56);
 inline constexpr std::uint32_t sdl_keydown=0x300, sdl_keyup=0x301;

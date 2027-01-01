@@ -22,6 +22,10 @@ struct Input {
     int mouse_x = 0, mouse_y = 0;
     std::uint32_t mouse_buttons = 0;
     std::uint32_t mouse_pressed = 0, mouse_released = 0;
+    // Most recent primary-button press/release in this poll. If an edge
+    // is inferred only from the state snapshot, use the sampled position.
+    int left_press_x = 0, left_press_y = 0;
+    int left_release_x = 0, left_release_y = 0;
 };
 
 struct Vec2 { double x, y; };

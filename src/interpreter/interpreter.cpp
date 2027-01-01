@@ -742,6 +742,10 @@ void Interpreter::register_builtins() {
         (*result)["mouse_buttons"]=Value(static_cast<double>(input.mouse_buttons));
         (*result)["mouse_pressed"]=Value(static_cast<double>(input.mouse_pressed));
         (*result)["mouse_released"]=Value(static_cast<double>(input.mouse_released));
+        (*result)["left_press_x"]=Value(static_cast<double>(input.left_press_x));
+        (*result)["left_press_y"]=Value(static_cast<double>(input.left_press_y));
+        (*result)["left_release_x"]=Value(static_cast<double>(input.left_release_x));
+        (*result)["left_release_y"]=Value(static_cast<double>(input.left_release_y));
         return Value(result);
     });
     def("gfx_key", 2, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {

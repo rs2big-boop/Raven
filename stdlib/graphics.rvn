@@ -37,9 +37,11 @@ fn graphics_text(handle, x, y, label, scale, rgb) {
     gfx_text(handle,x,y,label,scale,rgb[0],rgb[1],rgb[2]);
 }
 fn graphics_text_size(label, scale) { return gfx_text_size(label,scale); }
+fn graphics_contains_point(px, py, x, y, width, height) {
+    return width > 0 && height > 0 && px >= x && px < x+width && py >= y && py < y+height;
+}
 fn graphics_hit_rect(input, x, y, width, height) {
-    return width > 0 && height > 0 && input.mouse_x >= x && input.mouse_x < x+width &&
-        input.mouse_y >= y && input.mouse_y < y+height;
+    return graphics_contains_point(input.mouse_x,input.mouse_y,x,y,width,height);
 }
 // Immediate-mode button: render and report one left-button press.
 fn graphics_button(handle, input, x, y, width, height, label) {
@@ -48,7 +50,8 @@ fn graphics_button(handle, input, x, y, width, height, label) {
     else { gfx_rect(handle,x,y,width,height,43,77,119); }
     let size = gfx_text_size(label,2);
     gfx_text(handle,x+floor((width-size[0])/2),y+floor((height-size[1])/2),label,2,240,248,255);
-    return hover && input.mouse_pressed % 2 == 1;
+    return input.mouse_pressed % 2 == 1 &&
+        graphics_contains_point(input.left_press_x,input.left_press_y,x,y,width,height);
 }
 
 fn graphics_mesh3(handle, vertices, faces) { gfx_mesh3(handle,vertices,faces); }

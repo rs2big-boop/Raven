@@ -542,6 +542,8 @@ Input poll(Handle id) {
     e.sdl.pump_events();
     c.quit=c.quit||e.sdl.has_event(SDL_QUIT_EVENT)!=0;
     result.quit=c.quit; result.mouse_buttons=e.sdl.mouse(&result.mouse_x,&result.mouse_y);
+    result.left_press_x=result.left_release_x=result.mouse_x;
+    result.left_press_y=result.left_release_y=result.mouse_y;
     int count=0;const auto* keys=e.sdl.keyboard(&count);
     c.input.advance(keys,count,result.mouse_buttons);
     // Read input transitions before flushing irrelevant events. Limit each
@@ -565,7 +567,17 @@ Input poll(Handle id) {
         c.input.key_event(event.scancode(),event.type()==detail::sdl_keydown,event.key_repeat());
     });
     drain(detail::sdl_buttondown,detail::sdl_buttonup,[&](const auto& event){
-        c.input.button_event(event.button(),event.type()==detail::sdl_buttondown);
+        const bool down=event.type()==detail::sdl_buttondown;
+        c.input.button_event(event.button(),down);
+        if(event.button()==1){
+            if(down){
+                result.left_press_x=event.button_x();
+                result.left_press_y=event.button_y();
+            }else{
+                result.left_release_x=event.button_x();
+                result.left_release_y=event.button_y();
+            }
+        }
     });
     e.sdl.flush_events(0,0xffff);
     result.mouse_pressed=c.input.mouse_pressed();result.mouse_released=c.input.mouse_released();

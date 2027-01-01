@@ -17,10 +17,10 @@ jobs:
     - name: Install Dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y cmake g++ libgtest-dev libssl-dev libsdl2-2.0-0
+        sudo apt-get install -y cmake g++ libgtest-dev libssl-dev libsdl2-dev
 
     - name: Configure CMake
-      run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+      run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON
 
     - name: Build Raven Toolchain (raven, ravenc, rvm)
       run: cmake --build build --config Release
@@ -119,17 +119,17 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          vcpkg install openssl:x64-windows gtest:x64-windows
+          vcpkg install openssl:x64-windows gtest:x64-windows sdl2:x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
+          cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          brew install googletest openssl@3
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+          brew install googletest openssl@3 sdl2
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DSDL2_DIR="$(brew --prefix sdl2)/lib/cmake/SDL2"
 
       - name: Build all tools and tests
         run: cmake --build build --config Release --parallel 2

@@ -208,6 +208,7 @@ target_link_libraries(graphics_raster PRIVATE raven_core)
 
 # Tests
 option(RAVEN_BUILD_TESTS "Build Raven test suite" ON)
+option(RAVEN_TEST_SDL2_ABI "Test graphics ABI using SDL2 development headers" OFF)
 if(CMAKE_CROSSCOMPILING)
     set(RAVEN_BUILD_TESTS OFF)
 endif()
@@ -234,6 +235,15 @@ if(RAVEN_BUILD_TESTS)
     add_executable(graphics_tests tests/graphics/graphics_tests.cpp)
     target_link_libraries(graphics_tests PRIVATE raven_core GTest::gtest_main)
     gtest_discover_tests(graphics_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+    if(RAVEN_TEST_SDL2_ABI)
+        find_package(SDL2 CONFIG REQUIRED)
+        add_executable(graphics_sdl2_abi_tests tests/graphics/sdl2_abi_tests.cpp)
+        target_link_libraries(graphics_sdl2_abi_tests PRIVATE raven_core GTest::gtest_main SDL2::SDL2)
+        add_test(NAME Graphics.SDL2HeaderABI COMMAND graphics_sdl2_abi_tests)
+        set_tests_properties(Graphics.SDL2HeaderABI PROPERTIES
+            ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_RENDER_DRIVER=software;RAVEN_SDL2_LIBRARY=$<TARGET_FILE:SDL2::SDL2>")
+    endif()
 
     add_executable(physics_tests tests/physics/physics_tests.cpp)
     target_link_libraries(physics_tests PRIVATE raven_core GTest::gtest_main)

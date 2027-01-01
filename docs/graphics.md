@@ -49,6 +49,13 @@ The optional host C++ AOT backend does not yet expose graphics builtins.
 Window calls must run on the main OS thread. The initial implementation
 supports one fixed-size window per process and multiple headless canvases.
 
+Developers with SDL2 development headers can configure
+`-DRAVEN_TEST_SDL2_ABI=ON` and run `ctest --test-dir build -R SDL2HeaderABI`.
+This checks the dynamically loaded event ABI against SDL2's actual header
+structures and queues synthetic events under the dummy video driver. The
+ordinary runtime build still has no SDL2 development-header dependency,
+and dummy tests do not validate a visible desktop window or physical input.
+
 ## Builtins
 
 | Function | Meaning |
@@ -63,7 +70,7 @@ supports one fixed-size window per process and multiple headless canvases.
 | `gfx_rect(handle,x,y,width,height,r,g,b)` | Draw solid clipped rectangle |
 | `gfx_line(handle,x0,y0,x1,y1,r,g,b)` | Draw clipped integer line |
 | `gfx_present(handle)` | Present current frame (headless no-op) |
-| `gfx_poll(handle)` | Pump events and return `{quit,mouse_x,mouse_y,mouse_buttons,mouse_pressed,mouse_released}` |
+| `gfx_poll(handle)` | Pump events and return `{quit,mouse_x,mouse_y,mouse_buttons,mouse_pressed,mouse_released,left_press_x,left_press_y,left_release_x,left_release_y}` |
 | `gfx_key(handle,name)` | Is specified SDL2 key held? Poll first. |
 | `gfx_save_ppm(handle,path)` | Export deterministic P6 RGB image; obeys filesystem sandbox. |
 
@@ -191,9 +198,14 @@ transitions. `gfx_key`, `gfx_key_pressed`, and `gfx_key_released` query
 the same poll and do not consume edges. SDL2 queued keyboard and mouse
 button transitions are combined with final held-state snapshots, so a
 quick press and release may set both edge flags in one poll. Auto-repeat
-does not count as a new key press. Mouse coordinates report the current
-pointer position, not the position at each click. This is a bounded
-edge summary, not a complete chronological event stream.
+does not count as a new key press. `mouse_x` and `mouse_y` report the current pointer position.
+`left_press_x`/`left_press_y` and `left_release_x`/`left_release_y`
+give the position of the last primary-button press and release in that poll.
+Use them only when the corresponding edge bit is set; if SDL reports a
+transition only through its state snapshot, the current pointer is used.
+Buttons hit-test the press location, independently of hover. Multiple
+presses in one poll are summarized by the last press; this is not a
+complete chronological event stream.
 Headless canvases always report no input. For a tiny immediate-mode
 button, see the helper in `stdlib/graphics.rvn` and the button example.
 The helper can be imported in interpreter mode; Corvus currently requires
