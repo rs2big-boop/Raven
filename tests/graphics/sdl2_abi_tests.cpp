@@ -4,6 +4,12 @@
 #include <SDL.h>
 #include <gtest/gtest.h>
 #include <cstddef>
+#include <sstream>
+#include "raven/interpreter.hpp"
+#include "raven/lexer.hpp"
+#include "raven/parser.hpp"
+#include "raven/compiler.hpp"
+#include "raven/vm.hpp"
 
 #include "raven/graphics/engine.hpp"
 #include "raven/graphics/ui.hpp"
@@ -305,4 +311,118 @@ TEST(GraphicsSDL2ABI, OrderedDragCoalescesMotionAndPreservesReleaseAndText) {
     gfx::ordered_drag_input(window,false);
     ASSERT_EQ(button(SDL_MOUSEBUTTONDOWN,20),1);ASSERT_EQ(motion(56),1);ASSERT_EQ(button(SDL_MOUSEBUTTONUP,56),1);
     input=gfx::poll(window);ASSERT_EQ(input.ui_events.size(),1u);EXPECT_EQ(input.ui_events[0].action,A::Press);
+}
+
+TEST(GraphicsSDL2ABI, NativeUiPollRoutesWithoutLegacyCopiesAndValidatesBeforeDrain) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto window=gfx::open_window("Raven native UI poll",100,72);
+    struct WindowGuard {gfx::Handle handle;~WindowGuard(){gfx::close(handle);}} guard{window};
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle handle;~TreeGuard(){ui::close(handle);}} tree_guard{t};
+    auto a=ui::add(t,0,{D::Leaf,0,24,0,0,0}),b=ui::add(t,0,{D::Leaf,0,24,0,0,0}),c=ui::add(t,0,{D::Leaf,0,24,0,0,0});
+    ui::widget(t,a,{K::TextField,"",true,false});ui::widget(t,b,{K::TextField,"",true,false});ui::widget(t,c,{K::CheckBox,"Check",true,false});
+    gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::text_input(window,true);
+    auto key=[](SDL_Scancode scancode){SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=scancode;return SDL_PushEvent(&e);};
+    auto type=[](const char* text){SDL_Event e{};e.text.type=SDL_TEXTINPUT;std::memcpy(e.text.text,text,std::strlen(text)+1);return SDL_PushEvent(&e);};
+    ASSERT_EQ(key(SDL_SCANCODE_TAB),1);ASSERT_EQ(type("A"),1);
+    EXPECT_THROW(ui::poll_window(t,window),std::runtime_error); // dirty layout
+    ui::layout(t,99,72);EXPECT_THROW(ui::poll_window(t,window),std::runtime_error);
+    ui::layout(t,100,72);
+    gfx::ordered_ui_input(window,false);EXPECT_THROW(ui::poll_window(t,window),std::runtime_error);
+    gfx::ordered_ui_input(window,true);
+    auto result=ui::poll_window(t,window);
+    EXPECT_EQ(ui::value(t,a),"A");EXPECT_EQ(result.ui.focus,a);EXPECT_FALSE(result.quit);EXPECT_FALSE(result.overflow);
+    ASSERT_EQ(key(SDL_SCANCODE_TAB),1);ASSERT_EQ(type("B"),1);ASSERT_EQ(key(SDL_SCANCODE_TAB),1);ASSERT_EQ(key(SDL_SCANCODE_RETURN),1);
+    result=ui::poll_window(t,window);EXPECT_EQ(ui::value(t,b),"B");EXPECT_EQ(result.ui.focus,c);
+    ASSERT_EQ(result.ui.activations.size(),1u);EXPECT_EQ(result.ui.activations[0].id,c);EXPECT_TRUE(result.ui.activations[0].checked);
+    EXPECT_TRUE(gfx::key_pressed(window,"Return"));
+    ASSERT_EQ(type("Z"),1);const auto native=gfx::poll_ui(window,100,72);
+    EXPECT_EQ(native.ui_events.size(),1u);EXPECT_TRUE(native.text_events.empty());EXPECT_FALSE(native.text_overflow);
+    ASSERT_EQ(type("Z"),1);const auto raw=gfx::poll(window);
+    EXPECT_EQ(raw.ui_events.size(),1u);EXPECT_EQ(raw.text_events.size(),1u); // existing path unchanged
+    SDL_Event quit{};quit.type=SDL_QUIT;ASSERT_EQ(SDL_PushEvent(&quit),1);
+    ASSERT_EQ(key(SDL_SCANCODE_RETURN),1);result=ui::poll_window(t,window);
+    EXPECT_TRUE(result.quit);EXPECT_TRUE(result.ui.activations.empty());EXPECT_TRUE(ui::checked(t,c));
+}
+
+static_assert(SDL_SCANCODE_C==6 && SDL_SCANCODE_X==27 && SDL_SCANCODE_V==25);
+TEST(GraphicsSDL2ABI, NativeUiClipboardIsOptInBoundedAndOrdered) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto window=gfx::open_window("Raven synthetic clipboard",160,72);
+    struct WindowGuard {gfx::Handle handle;~WindowGuard(){gfx::close(handle);}} guard{window};
+    // Never touch a real system clipboard from the tests.
+    ASSERT_STREQ(SDL_GetCurrentVideoDriver(),"dummy");
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle handle;~TreeGuard(){ui::close(handle);}} tree_guard{t};
+    auto a=ui::add(t,0,{D::Leaf,0,24,0,0,0}),b=ui::add(t,0,{D::Leaf,0,24,0,0,0}),c=ui::add(t,0,{D::Leaf,0,24,0,0,0});
+    const std::string original="A\xd7\xa9\xd6\xb8" "B";
+    ui::widget(t,a,{K::TextField,original,true,false});ui::widget(t,b,{K::TextField,"other",true,false});ui::widget(t,c,{K::Button,"button",true,false});
+    ui::layout(t,160,72);ui::dispatch(t,{},1,false);
+    gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::text_input(window,true);
+    auto key=[](SDL_Scancode scancode,Uint16 mod=0,bool repeat=false){
+        SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=scancode;e.key.keysym.mod=mod;e.key.repeat=repeat;return SDL_PushEvent(&e);
+    };
+    auto read=[](){
+        char* raw=SDL_GetClipboardText();std::string copy=raw?raw:"";SDL_free(raw);return copy;
+    };
+    ASSERT_EQ(SDL_SetClipboardText("synthetic only"),0);
+    ASSERT_EQ(key(SDL_SCANCODE_A,KMOD_CTRL),1);ASSERT_EQ(key(SDL_SCANCODE_X,KMOD_CTRL),1);
+    ui::poll_window(t,window);EXPECT_EQ(ui::value(t,a),original);EXPECT_EQ(read(),"synthetic only");
+    ASSERT_TRUE(gfx::ordered_clipboard_input(window,true));
+    ASSERT_EQ(key(SDL_SCANCODE_C,KMOD_CTRL),1);ui::poll_window(t,window);EXPECT_EQ(read(),original);
+    ASSERT_EQ(key(SDL_SCANCODE_X,KMOD_GUI),1);ASSERT_EQ(key(SDL_SCANCODE_TAB),1);
+    ASSERT_EQ(key(SDL_SCANCODE_A,KMOD_CTRL),1);ASSERT_EQ(key(SDL_SCANCODE_V,KMOD_CTRL),1);
+    auto result=ui::poll_window(t,window);
+    EXPECT_EQ(ui::value(t,a),"");EXPECT_EQ(ui::value(t,b),original);EXPECT_EQ(result.ui.focus,b);
+    ASSERT_EQ(key(SDL_SCANCODE_A,KMOD_CTRL),1);ui::poll_window(t,window);
+    ASSERT_EQ(SDL_SetClipboardText("bad\nline"),0);ASSERT_EQ(key(SDL_SCANCODE_V,KMOD_CTRL),1);
+    ui::poll_window(t,window);EXPECT_EQ(ui::value(t,b),original);
+    EXPECT_EQ(ui::selection(t,b).begin,0u);EXPECT_EQ(ui::selection(t,b).end,original.size());
+    ASSERT_EQ(SDL_SetClipboardText(std::string(257,'x').c_str()),0);
+    ASSERT_EQ(key(SDL_SCANCODE_V,KMOD_CTRL),1);ui::poll_window(t,window);
+    EXPECT_EQ(ui::value(t,b),original);
+    ASSERT_EQ(SDL_SetClipboardText(std::string(256,'x').c_str()),0);
+    ASSERT_EQ(key(SDL_SCANCODE_V,KMOD_CTRL),1);ui::poll_window(t,window);
+    EXPECT_EQ(ui::value(t,b),std::string(256,'x'));
+    ASSERT_EQ(SDL_SetClipboardText("z"),0);ASSERT_EQ(key(SDL_SCANCODE_V,KMOD_CTRL),1);
+    ui::poll_window(t,window);EXPECT_EQ(ui::value(t,b),std::string(256,'x')); // entire insert rejected
+    ASSERT_EQ(key(SDL_SCANCODE_A,KMOD_CTRL),1);ASSERT_EQ(key(SDL_SCANCODE_V,KMOD_CTRL,true),1);
+    ui::poll_window(t,window);EXPECT_EQ(ui::value(t,b),std::string(256,'x')); // repeats ignored
+    ASSERT_EQ(key(SDL_SCANCODE_X,KMOD_CTRL),1);auto raw=gfx::poll(window);
+    EXPECT_TRUE(raw.ui_events.empty());EXPECT_EQ(read(),"z");EXPECT_EQ(ui::value(t,b),std::string(256,'x'));
+    EXPECT_THROW(ui::dispatch_events(t,0,0,std::array{gfx::UiInputEvent{gfx::UiAction::Paste}}),std::runtime_error);
+    ASSERT_EQ(key(SDL_SCANCODE_TAB),1);ASSERT_EQ(key(SDL_SCANCODE_V,KMOD_CTRL),1);
+    result=ui::poll_window(t,window);EXPECT_EQ(result.ui.focus,c);EXPECT_TRUE(result.ui.activations.empty());
+    ASSERT_EQ(SDL_SetClipboardText(""),0); // clear only the dummy driver's synthetic content
+}
+
+TEST(GraphicsSDL2ABI, NativeUiPollBuiltinsMatchInterpreterAndVM) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto window=gfx::open_window("Raven native builtin",100,36);
+    struct WindowGuard {gfx::Handle handle;~WindowGuard(){gfx::close(handle);}} guard{window};
+    ASSERT_STREQ(SDL_GetCurrentVideoDriver(),"dummy");
+    auto t=ui::create({D::Row,0,0,0,0,0});
+    struct TreeGuard {ui::TreeHandle handle;~TreeGuard(){ui::close(handle);}} tree_guard{t};
+    auto id=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,id,{K::TextField,"Raven",true,false});ui::layout(t,100,36);
+    gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::text_input(window,true);
+    const auto source="println(gfx_ui_clipboard_input("+std::to_string(window)+",true));"
+        "let result=gfx_ui_poll("+std::to_string(t)+","+std::to_string(window)+");"
+        "println(result.quit,result.ui_overflow,result.focus,gfx_ui_value("+std::to_string(t)+","+std::to_string(id)+"));";
+    raven::Lexer lexer(source);raven::Parser parser(lexer.tokenize());auto statements=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    auto push=[](){
+        SDL_Event tab{};tab.key.type=SDL_KEYDOWN;tab.key.keysym.scancode=SDL_SCANCODE_TAB;
+        SDL_Event all{};all.key.type=SDL_KEYDOWN;all.key.keysym.scancode=SDL_SCANCODE_A;all.key.keysym.mod=KMOD_CTRL;
+        SDL_Event paste{};paste.key.type=SDL_KEYDOWN;paste.key.keysym.scancode=SDL_SCANCODE_V;paste.key.keysym.mod=KMOD_CTRL;
+        return SDL_PushEvent(&tab)==1&&SDL_PushEvent(&all)==1&&SDL_PushEvent(&paste)==1;
+    };
+    ASSERT_EQ(SDL_SetClipboardText("Corvus"),0);ASSERT_TRUE(push());
+    std::ostringstream ast;raven::Interpreter interpreter(ast);interpreter.interpret(statements);
+    EXPECT_EQ(ast.str(),"true\nfalse false "+std::to_string(id)+" Corvus\n");
+    ui::widget(t,id,{K::TextField,"Raven",true,false});ASSERT_TRUE(push());
+    raven::Chunk chunk;raven::Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream vm_out;raven::VM vm(vm_out);ASSERT_EQ(vm.run(chunk),raven::InterpretResult::Ok);
+    EXPECT_EQ(vm_out.str(),ast.str());
+    ASSERT_EQ(SDL_SetClipboardText(""),0);
 }

@@ -24,7 +24,7 @@ struct TextEdit { EditAction action; std::string text; };
 inline constexpr std::size_t max_text_events=128;
 // IDs 0..6 align with logical EditAction, 7..10 focus/activation, 11..12 physical arrows.
 enum class UiAction { Insert=0, Backspace, Delete, Left, Right, Home, End,
-                      Press, TabForward, TabBackward, Activate, VisualLeft, VisualRight, SelectLeft, SelectRight, SelectVisualLeft, SelectVisualRight, SelectHome, SelectEnd, SelectAll, PointerMove, PointerRelease, PointerCancel };
+                      Press, TabForward, TabBackward, Activate, VisualLeft, VisualRight, SelectLeft, SelectRight, SelectVisualLeft, SelectVisualRight, SelectHome, SelectEnd, SelectAll, PointerMove, PointerRelease, PointerCancel, Copy, Cut, Paste };
 struct UiInputEvent { UiAction action; int x=0,y=0; std::string text{}; };
 inline constexpr std::size_t max_ui_events=256;
 struct Input {
@@ -73,9 +73,15 @@ void rectangle(Handle, int x, int y, int width, int height, Color);
 void line(Handle, int x0, int y0, int x1, int y1, Color);
 void present(Handle);
 Input poll(Handle);
+// Ordered-only native route; validates window dimensions before consuming input.
+Input poll_ui(Handle,int width,int height);
 void text_input(Handle,bool enabled);
 void ordered_ui_input(Handle,bool enabled);
 void ordered_drag_input(Handle,bool enabled); // opt-in motion/release/cancel events
+bool ordered_clipboard_input(Handle,bool enabled); // native UI poll only, false if unavailable
+// Explicitly enabled window, application text fields only. No generic Raven clipboard getter.
+bool ui_clipboard_write(Handle,std::string_view);
+std::optional<std::string> ui_clipboard_read(Handle);
 bool key_down(Handle, const std::string& name);
 bool key_pressed(Handle, const std::string& name);
 bool key_released(Handle, const std::string& name);

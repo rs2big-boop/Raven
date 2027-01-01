@@ -394,12 +394,31 @@ struct Tree {
         if(changed)redraw=true;
         return changed;
     }
-    OrderedResult dispatch_events(int x,int y,std::span<const UiInputEvent> events,bool overflow){
+    void clipboard_edit(Handle window,UiAction action){
+        if(!interactive(focus))return;
+        auto& w=*widget_at(focus);
+        if(w.spec.kind!=WidgetKind::TextField)return;
+        if(action==UiAction::Paste){
+            if(auto value=graphics::ui_clipboard_read(window)){
+                const TextEdit insertion{EditAction::Insert,std::move(*value)};
+                edit(std::span<const TextEdit>(&insertion,1));
+            }
+        }else{
+            const auto range=w.range();
+            if(range.begin==range.end)return;
+            const auto text=std::string_view(w.spec.label).substr(range.begin,range.end-range.begin);
+            if(graphics::ui_clipboard_write(window,text)&&action==UiAction::Cut){
+                const TextEdit deletion{EditAction::Delete,{}};
+                edit(std::span<const TextEdit>(&deletion,1));
+            }
+        }
+    }
+    OrderedResult dispatch_events(int x,int y,std::span<const UiInputEvent> events,bool overflow,Handle clipboard_window=0){
         require_layout();
         if(events.size()>max_ui_events)throw std::runtime_error("Too many ordered UI events.");
         // Validate the complete batch before changing any state.
         for(const auto& e:events){
-            if(e.action<UiAction::Insert||e.action>UiAction::PointerCancel||e.text.size()>256||
+            if(e.action<UiAction::Insert||e.action>(clipboard_window?UiAction::Paste:UiAction::PointerCancel)||e.text.size()>256||
                (e.action==UiAction::Insert?!detail::single_line_utf8(e.text):!e.text.empty()))
                 throw std::runtime_error("Invalid ordered UI event.");
         }
@@ -432,6 +451,8 @@ struct Tree {
                 observe(activate_control(focus));
             }else if(e.action==UiAction::PointerMove||e.action==UiAction::PointerRelease){
                 drag_to(e.x,e.action==UiAction::PointerRelease);
+            }else if(e.action>=UiAction::Copy&&e.action<=UiAction::Paste){
+                drag=no_node;clipboard_edit(clipboard_window,e.action);
             }else if(e.action==UiAction::PointerCancel){
                 drag=no_node;
             }else if(e.action==UiAction::TabForward||e.action==UiAction::TabBackward){
@@ -605,6 +626,21 @@ Event dispatch(TreeHandle h,PointerInput input,int tab,bool activate){
 }
 OrderedResult dispatch_events(TreeHandle h,int x,int y,std::span<const UiInputEvent> events,bool overflow){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).dispatch_events(x,y,events,overflow);
+}
+WindowPollResult poll_window(TreeHandle h,Handle window){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    // UI -> graphics is already the renderer lock order. Validate layout
+    // before draining the SDL queue, and release graphics before dispatch.
+    t.require_layout();
+    auto input=graphics::poll_ui(window,t.width,t.height);
+    WindowPollResult result;
+    result.quit=input.quit;result.overflow=input.ui_overflow;
+    result.mouse_x=input.mouse_x;result.mouse_y=input.mouse_y;
+    if(input.quit){
+        t.drag=no_node;
+        result.ui.focus=t.focus;result.ui.hover=t.hover;result.ui.redraw=t.redraw;
+    }else result.ui=t.dispatch_events(input.mouse_x,input.mouse_y,input.ui_events,input.ui_overflow,window);
+    return result;
 }
 bool render(TreeHandle h,Handle canvas,bool force){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).render(canvas,force);

@@ -157,7 +157,7 @@ visible viewport and invalidates cached paint when it changes.
 The legacy two-stage dispatch/edit API coalesces mouse/Tab focus and text
 edits per poll; input uses the focus selected by dispatch. For correct
 ordered routing across multiple focus transitions, use the API below. Text fields
-do not emit button activation on click/Enter. Clipboard and IME preedit remain future work. The built-in bitmap font alone
+do not emit button activation on click/Enter. Clipboard is described below; IME preedit remains future work. The built-in bitmap font alone
 does not shape complex scripts; optional shaped fonts are described below. Non-ASCII codepoints are preserved in values,
 but the current ASCII bitmap renderer draws fallback glyphs instead.
 See `examples/graphics/ui_text.rvn` and `ui_text_preview.rvn`.
@@ -288,7 +288,7 @@ midpoint ties prefer the left stop; when several positions coincide at
 the focused field's current x, the existing affinity is retained.
 `gfx_font_hit_caret(font,text,x)` exposes the font-only hit test, returning
 `[logical_utf8_byte,content_x,trailing_affinity]` with x measured from
-the line origin. Clipboard remains future work. Ordered pointer dragging is described below. See `examples/graphics/ui_pointer_caret_preview.rvn` and
+the line origin. Ordered pointer dragging and clipboard are described below. See `examples/graphics/ui_pointer_caret_preview.rvn` and
 `bidi_window.rvn`.
 
 With a shaped font argument, `ui_text_edits_bench` additionally measures
@@ -316,7 +316,7 @@ rectangles, including partial ligatures at their font-authored caret
 positions. The spans are computed from the already-cached shaped layout
 only when a selected field needs paint, without additional retained
 per-field buffers. The bitmap fallback clips highlights to the visible
-cells. Selection changes invalidate paint, not layout. Clipboard and composition IME preedit are not yet implemented.
+cells. Selection changes invalidate paint, not layout. Clipboard is described below; composition IME preedit is not yet implemented.
 See `examples/graphics/ui_selection_preview.rvn`. The optional shaped-font
 benchmark reports 10,000 cached selection-span computations separately
 from painting and also reports retained widget/paint capacity bytes.
@@ -353,8 +353,47 @@ Headless code can send the same ordered actions; no SDL dependency is
 required for selection or rendering. See
 `examples/graphics/ui_drag_preview.rvn` and the interactive
 `ui_ordered.rvn` / `bidi_window.rvn` examples. Continuous
-time-based auto-scrolling outside the field, clipboard and native IME
+time-based auto-scrolling outside the field and native IME
 composition are future work. The Release `ui_text_edits_bench` target
 reports 100,000 pointer move dispatches with one captured text field
 (ASCII and optionally cached shaped Hebrew), excluding SDL polling,
 Raven map conversion and painting.
+
+### Direct native UI poll and clipboard shortcuts
+
+Use `gfx_ui_poll(tree,window)` instead of calling both `gfx_poll`
+and `gfx_ui_dispatch_events` for a retained desktop UI. The tree must
+already be laid out at the window dimensions and ordered input must
+be enabled. Invalid windows, dimensions or layout are rejected before
+the input queue is drained. The return map contains the same focus,
+hover, redraw and activations fields as the ordered dispatcher, plus
+`quit`, `ui_overflow`, `mouse_x` and `mouse_y`. A quit event skips
+UI dispatch and cancels pointer capture. Key queries still work.
+
+The native route avoids building the legacy text event list, the raw
+Raven event arrays/maps, and the conversion back into native UI events.
+It continues using the same bounded ordered prefix and dispatch rules.
+Do not poll the same window twice per frame. The raw APIs are unchanged
+for games, custom routing and synthetic headless input. See the
+interactive `ui_ordered.rvn` and `bidi_window.rvn` examples.
+
+Call `gfx_ui_clipboard_input(window,true)` explicitly to opt in to
+Ctrl/Cmd+C, X and V on the direct native route only; it returns whether
+the optional SDL2 clipboard symbols are available. Window and text
+input must be enabled, and the action applies only to the focused
+enabled text field. Copy/cut require a nonempty selection; cut deletes
+only after the clipboard write succeeds. Paste rejects empty, multiline,
+malformed UTF-8, or >256-byte content and respects the field limit after
+replacement. Repeated shortcut keydown events are ignored. The raw
+`gfx_poll` route never reads or writes clipboard data, and synthetic
+Raven event maps cannot invoke clipboard commands. Clipboard data is
+never placed in event maps. Window bindings respect the FFI sandbox
+permission. SDL may allocate its own full clipboard payload before
+Raven checks the length; Raven retains at most 256 bytes and always
+releases the SDL allocation. Tests use the SDL dummy driver's synthetic
+clipboard only. Optional backend absence leaves other UI input usable.
+
+The optional Release target `ui_native_poll_bench` uses SDL dummy-driver
+synthetic events and calls the actual Raven builtins (128 events × 1000
+polls per sample). It compares raw-map dispatch with direct poll,
+excluding event enqueue time, painting and presentation.

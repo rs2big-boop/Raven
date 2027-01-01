@@ -396,7 +396,7 @@ visual stops at extended grapheme boundaries, including ligature interiors
 Offsets inside a grapheme snap to the cluster leading edge; direct
 `gfx_font_caret` selects leading affinity at ambiguous bidi boundaries,
 while retained UI visual arrows preserve affinity. Font fallback, multiline bidi,
-clipboard and IME preedit remain future work. Range selection is supported in retained UI. Retained text fields
+IME preedit remains future work. Range selection and explicitly enabled native-poll clipboard shortcuts are supported in retained UI. Retained text fields
 separately implement logical Unicode 17 extended-grapheme editing. The basic and shaped handles can
 coexist. See `examples/graphics/bidi_preview.rvn` and `bidi_window.rvn`;
 set `RAVEN_TEST_FONT` to a font that includes the scripts being displayed.

@@ -861,7 +861,19 @@ void Interpreter::register_builtins() {
         (*m)["activated"]=id(event.activated);(*m)["focus"]=id(event.focus);(*m)["hover"]=id(event.hover);
         (*m)["checked"]=Value(event.checked);(*m)["redraw"]=Value(event.redraw);return Value(m);
     });
-    def("gfx_ui_dispatch_events",2,[ui_handle,gfx_coord,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+    const auto ordered_ui_value=[](const graphics::ui::OrderedResult& result){
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        auto id=[](graphics::ui::NodeId n){return Value(n==graphics::ui::no_node?-1.:static_cast<double>(n));};
+        (*m)["focus"]=id(result.focus);(*m)["hover"]=id(result.hover);(*m)["redraw"]=Value(result.redraw);
+        auto activated=std::make_shared<std::vector<Value>>();
+        activated->reserve(result.activations.size());
+        for(const auto& a:result.activations){
+            auto entry=std::make_shared<std::vector<Value>>();
+            entry->push_back(id(a.id));entry->emplace_back(a.checked);activated->emplace_back(entry);
+        }
+        (*m)["activations"]=Value(activated);return m;
+    };
+    def("gfx_ui_dispatch_events",2,[ui_handle,gfx_coord,gfx_int,ordered_ui_value](Interpreter&,const std::vector<Value>& a)->Value {
         if(!a[1].is_map())throw std::runtime_error("Ordered UI dispatch requires a gfx_poll input map.");
         const auto& input=*a[1].as_map();
         auto field=[&](const char* name)->const Value& {
@@ -886,16 +898,15 @@ void Interpreter::register_builtins() {
         if(overflow!=input.end()&&!overflow->second.is_bool())throw std::runtime_error("UI overflow must be boolean.");
         auto result=graphics::ui::dispatch_events(ui_handle(a[0]),gfx_coord(field("mouse_x")),gfx_coord(field("mouse_y")),events,
             overflow!=input.end()&&overflow->second.as_bool());
-        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
-        auto id=[](graphics::ui::NodeId n){return Value(n==graphics::ui::no_node?-1.:static_cast<double>(n));};
-        (*m)["focus"]=id(result.focus);(*m)["hover"]=id(result.hover);(*m)["redraw"]=Value(result.redraw);
-        auto activated=std::make_shared<std::vector<Value>>();
-        activated->reserve(result.activations.size());
-        for(const auto& a:result.activations){
-            auto entry=std::make_shared<std::vector<Value>>();
-            entry->push_back(id(a.id));entry->emplace_back(a.checked);activated->emplace_back(entry);
-        }
-        (*m)["activations"]=Value(activated);return Value(m);
+        return Value(ordered_ui_value(result));
+    });
+    def("gfx_ui_poll",2,[ui_handle,gfx_handle,ordered_ui_value,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        gfx_require_window_permission(interp,"gfx_ui_poll");
+        const auto result=graphics::ui::poll_window(ui_handle(a[0]),gfx_handle(a[1]));
+        auto m=ordered_ui_value(result.ui);
+        (*m)["quit"]=Value(result.quit);(*m)["ui_overflow"]=Value(result.overflow);
+        (*m)["mouse_x"]=Value(static_cast<double>(result.mouse_x));
+        (*m)["mouse_y"]=Value(static_cast<double>(result.mouse_y));return Value(m);
     });
     def("gfx_ui_render",3,[ui_handle,gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::render(ui_handle(a[0]),gfx_handle(a[1]),ui_bool(a[2])));
@@ -944,6 +955,10 @@ void Interpreter::register_builtins() {
     def("gfx_ui_drag_input",2,[gfx_handle,ui_bool,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
         gfx_require_window_permission(interp,"gfx_ui_drag_input");
         graphics::ordered_drag_input(gfx_handle(a[0]),ui_bool(a[1]));return Value();
+    });
+    def("gfx_ui_clipboard_input",2,[gfx_handle,ui_bool,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
+        gfx_require_window_permission(interp,"gfx_ui_clipboard_input");
+        return Value(graphics::ordered_clipboard_input(gfx_handle(a[0]),ui_bool(a[1])));
     });
     def("gfx_poll", 1, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
         const auto input=graphics::poll(gfx_handle(a[0]));

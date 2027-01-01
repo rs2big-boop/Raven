@@ -20,11 +20,11 @@ if(path!=""&&gfx_font_shaping_available()){
 gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""]]});
 gfx_ui_input(window,true);
 gfx_ui_drag_input(window,true);gfx_text_input(window,true);
+gfx_ui_clipboard_input(window,true);
 let running=true;let frames=0;
 while(running){
-    let input=gfx_poll(window);
-    if(input.quit||gfx_key(window,"Escape")){running=false;continue;}
-    let e=gfx_ui_dispatch_events(t,input);
+    let e=gfx_ui_poll(t,window);
+    if(e.quit||gfx_key(window,"Escape")){running=false;continue;}
     for activation in e.activations {
         if(activation[0]==button){println(gfx_ui_value(t,a),gfx_ui_value(t,b));}
     }

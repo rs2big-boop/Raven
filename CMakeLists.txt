@@ -277,6 +277,8 @@ if(RAVEN_BUILD_TESTS)
 
     if(RAVEN_TEST_SDL2_ABI)
         find_package(SDL2 CONFIG REQUIRED)
+        add_executable(ui_native_poll_bench EXCLUDE_FROM_ALL tests/benchmark/ui_native_poll.cpp)
+        target_link_libraries(ui_native_poll_bench PRIVATE raven_core SDL2::SDL2)
         add_executable(graphics_sdl2_abi_tests tests/graphics/sdl2_abi_tests.cpp)
         target_link_libraries(graphics_sdl2_abi_tests PRIVATE raven_core GTest::gtest_main SDL2::SDL2)
         add_test(NAME Graphics.SDL2HeaderABI COMMAND graphics_sdl2_abi_tests)

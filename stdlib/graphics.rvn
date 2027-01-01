@@ -120,3 +120,7 @@ fn graphics_font_hit_caret(font,text,x) { return gfx_font_hit_caret(font,text,x)
 fn graphics_ui_selection(tree,node) { return gfx_ui_selection(tree,node); }
 
 fn graphics_ui_drag_input(window,enabled) { return gfx_ui_drag_input(window,enabled); }
+
+fn graphics_ui_poll(tree,window) { return gfx_ui_poll(tree,window); }
+
+fn graphics_ui_clipboard_input(window,enabled) { return gfx_ui_clipboard_input(window,enabled); }

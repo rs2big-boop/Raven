@@ -78,6 +78,8 @@ public:
     void (*start_text_input)() = nullptr;
     void (*stop_text_input)() = nullptr;
     void (*free_memory)(void*) = nullptr;
+    char* (*get_clipboard_text)() = nullptr;
+    int (*set_clipboard_text)(const char*) = nullptr;
     int (*has_event)(Uint32) = nullptr;
     int (*peep_events)(detail::Sdl2Event*,int,int,Uint32,Uint32) = nullptr;
     void (*flush_events)(Uint32, Uint32) = nullptr;
@@ -117,6 +119,11 @@ public:
             bind(keyboard, "SDL_GetKeyboardState") && bind(scancode_from_name, "SDL_GetScancodeFromName") &&
             bind(mouse, "SDL_GetMouseState");
         if (!ok) unload();
+        else {
+            // Optional symbols: old/headless SDL deployments keep working.
+            bind(get_clipboard_text,"SDL_GetClipboardText");
+            bind(set_clipboard_text,"SDL_SetClipboardText");
+        }
         return ok;
     }
     std::runtime_error failure(const char* action) const {
@@ -243,6 +250,7 @@ struct Canvas {
     SDL_Texture* texture = nullptr;
     bool quit = false, text_enabled=false, ordered_ui=false;
     bool drag_events=false,drag_pressed=false,drag_cancel_pending=false;
+    bool clipboard_events=false;
     detail::InputTracker input;
     Canvas(int w, int h) : width(w), height(h),
         pixels(static_cast<std::size_t>(w) * h, Color{0,0,0,255}) {}
@@ -570,8 +578,39 @@ void ordered_drag_input(Handle id,bool enabled){
     if(!enabled&&c.drag_pressed){c.drag_pressed=false;c.drag_cancel_pending=true;}
     c.drag_events=enabled;
 }
-Input poll(Handle id) {
+bool ordered_clipboard_input(Handle id,bool enabled){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(!c.window)throw std::runtime_error("Clipboard input requires a window.");
+    const bool available=e.sdl.get_clipboard_text&&e.sdl.set_clipboard_text;
+    c.clipboard_events=enabled&&available;
+    return available;
+}
+bool ui_clipboard_write(Handle id,std::string_view value){
+    if(value.empty()||value.size()>256||!detail::single_line_utf8(value))return false;
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(!c.window||!c.ordered_ui||!c.clipboard_events||!e.sdl.set_clipboard_text)return false;
+    const std::string terminated(value);
+    return e.sdl.set_clipboard_text(terminated.c_str())==0;
+}
+std::optional<std::string> ui_clipboard_read(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(!c.window||!c.ordered_ui||!c.clipboard_events||!e.sdl.get_clipboard_text)return std::nullopt;
+    // SDL owns and allocates the OS data; bound Raven's retained content
+    // and stop scanning at its first NUL (which SDL guarantees).
+    auto* raw=e.sdl.get_clipboard_text();
+    if(!raw)return std::nullopt;
+    struct Guard {char* data;void (*release)(void*);~Guard(){release(data);}} guard{raw,e.sdl.free_memory};
+    std::size_t length=0;
+    while(length<=256&&raw[length])++length;
+    if(!length||length>256)return std::nullopt;
+    const std::string_view value(raw,length);
+    if(!detail::single_line_utf8(value))return std::nullopt;
+    return std::string(value);
+}
+static Input poll_internal(Handle id,bool ui_only,int width=0,int height=0) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id); Input result;
+    if(ui_only&&(!c.window||!c.ordered_ui||c.width!=width||c.height!=height))
+        throw std::runtime_error("Native UI poll requires a matching window with ordered input enabled.");
     if(!c.window)return result;
     e.sdl.pump_events();
     c.quit=c.quit||e.sdl.has_event(SDL_QUIT_EVENT)!=0;
@@ -626,6 +665,7 @@ Input poll(Handle id) {
                             action==EditAction::Right?UiAction::SelectVisualRight:
                             action==EditAction::Home?UiAction::SelectHome:UiAction::SelectEnd;
         append_ui(extend?selected:ordered,0,0,text);
+        if(ui_only)return; // no redundant legacy edit collection
         if(result.text_events.size()>=max_text_events){result.text_overflow=true;return;}
         result.text_events.push_back({action,std::string(text)});
     };
@@ -645,6 +685,12 @@ Input poll(Handle id) {
         }
         if(!c.text_enabled)return;
         const auto mods=event.key_mod();const bool shift=(mods&3u)!=0;
+        if(ui_only&&c.clipboard_events&&(mods&0x0cc0u)&&!(mods&0x0300u)&&
+           (event.scancode()==6||event.scancode()==27||event.scancode()==25)){
+            if(!event.key_repeat())append_ui(event.scancode()==6?UiAction::Copy:
+                event.scancode()==27?UiAction::Cut:UiAction::Paste);
+            return;
+        }
         if(event.scancode()==4&&(mods&0x0cc0u)&&!(mods&0x0300u)){
             append_ui(UiAction::SelectAll);return;
         }
@@ -701,6 +747,8 @@ Input poll(Handle id) {
     result.mouse_pressed=c.input.mouse_pressed();result.mouse_released=c.input.mouse_released();
     return result;
 }
+Input poll(Handle id){return poll_internal(id,false);}
+Input poll_ui(Handle id,int width,int height){return poll_internal(id,true,width,height);}
 namespace {
 bool key_query(Handle id,const std::string& name,bool (detail::InputTracker::*query)(int) const) {
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
