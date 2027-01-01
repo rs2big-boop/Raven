@@ -73,6 +73,7 @@ struct ImageState {
 };
 struct HitGroup {NodeId parent,offset;};
 struct ScrollState {NodeId id;int offset=0,maximum=0;bool scrollbar=false;};
+struct VirtualRows {NodeId id;int count,row_height,first=0;};
 bool contains(Rect b,int x,int y){
     return x>=b.x&&y>=b.y&&x<b.x+b.width&&y<b.y+b.height;
 }
@@ -93,6 +94,7 @@ struct Tree {
     std::vector<Node> nodes;
     // No per-node clip or per-paint scissor allocation for ordinary trees.
     std::vector<ScrollState> scroll_states;
+    std::vector<VirtualRows> virtual_states; // sparse: only opted-in columns
     std::size_t bar_count=0,hidden_count=0;
     std::vector<Rect> visible;
     std::vector<UiDamage> paint_clips;
@@ -136,6 +138,45 @@ struct Tree {
         auto it=scroll_at(id);
         return it==scroll_states.end()||it->id!=id?nullptr:&*it;
     }
+    auto virtual_at(NodeId id){
+        return std::lower_bound(virtual_states.begin(),virtual_states.end(),id,[](const VirtualRows& s,NodeId key){return s.id<key;});
+    }
+    VirtualRows* virtual_state(NodeId id){
+        auto it=virtual_at(id);return it==virtual_states.end()||it->id!=id?nullptr:&*it;
+    }
+    bool within(NodeId id,NodeId ancestor)const{
+        for(auto current=id;current!=no_node;){
+            if(current==ancestor)return true;
+            const auto parent=nodes[current].parent_index();if(parent==no_parent)break;current=parent;
+        }
+        return false;
+    }
+    static int virtual_extent(int count,int height,int gap){
+        if(count<0||count>max_virtual_rows||height<1||height>max_dimension)throw std::runtime_error("Invalid virtual row dimensions.");
+        const auto extent=static_cast<std::int64_t>(count)*height+static_cast<std::int64_t>(std::max(0,count-1))*gap;
+        if(extent>max_virtual_extent)throw std::runtime_error("Virtual content extent exceeds the bounded UI range.");
+        return static_cast<int>(extent);
+    }
+    void clear_virtual(NodeId id){
+        auto it=virtual_at(id);if(it==virtual_states.end()||it->id!=id)return;
+        if(focus!=no_node&&within(focus,id))focus=no_node;
+        virtual_states.erase(it);if(virtual_states.empty())std::vector<VirtualRows>().swap(virtual_states);
+    }
+    void configure_virtual(NodeId id,int count,int height){
+        const auto& node=get(id);auto* scroll=scroll_state(id);
+        if(!scroll)throw std::runtime_error("Virtual rows require a scrollable column.");
+        if(!count&&!height){clear_virtual(id);dirty=true;invalidate_all();return;}
+        virtual_extent(count,height,node.spec.gap);
+        for(const auto& state:virtual_states)if(state.id!=id&&(within(id,state.id)||within(state.id,id)))
+            throw std::runtime_error("Virtual columns cannot be nested inside each other.");
+        auto it=virtual_at(id);
+        if(it!=virtual_states.end()&&it->id==id){
+            if(it->count==count&&it->row_height==height)return;
+            it->count=count;it->row_height=height;it->first=std::min(it->first,count);
+        }else virtual_states.insert(it,{id,count,height,0});
+        if(focus!=no_node&&within(focus,id))focus=no_node;
+        dirty=true;invalidate_all();
+    }
     void configure_scroll(NodeId id,bool enabled){
         auto& n=get(id);
         auto it=scroll_at(id);
@@ -145,6 +186,7 @@ struct Tree {
             if(n.spec.direction!=Direction::Column)throw std::runtime_error("Only UI columns can scroll.");
             scroll_states.insert(it,{id,0,0});
         }else{
+            clear_virtual(id);
             if(it->scrollbar)--bar_count;
             scroll_states.erase(it);
             if(scroll_states.empty()){
@@ -218,6 +260,7 @@ struct Tree {
         validate(s);
         auto& node=get(id);
         if(s.direction!=Direction::Column&&scroll_state(id))throw std::runtime_error("Disable scrolling before changing a column direction.");
+        if(auto* v=virtual_state(id))virtual_extent(v->count,v->row_height,s.gap);
         const auto existing=widget_at(id);
         if(s.direction!=Direction::Leaf&&existing!=widgets.end()&&existing->id==id&&existing->spec.kind!=WidgetKind::Panel)
             throw std::runtime_error("Only panels can be container widgets.");
@@ -308,6 +351,34 @@ struct Tree {
                         auto& c=nodes[child];c.bounds={};c.set_effective_hidden(true);
                         if constexpr(WithScroll)visible[child]={};
                         if constexpr(TrackReveal)c.set_reveal_blocked(true);
+                    }
+                    continue;
+                }
+            }
+            if constexpr(WithScroll){
+                if(scrolling&&!virtual_states.empty())if(auto* v=virtual_state(id)){
+                    const auto b=n.bounds;
+                    const int px=std::min(n.spec.padding,b.width/2),py=std::min(n.spec.padding,b.height/2);
+                    const int cw=b.width-2*px,ch=b.height-2*py;
+                    scrolling->maximum=std::max(0,virtual_extent(v->count,v->row_height,n.spec.gap)-ch);
+                    scrolling->offset=std::clamp(scrolling->offset,0,scrolling->maximum);
+                    const int cross=cw-gutter(*scrolling,cw,ch);
+                    const auto clipping=intersection(visible[id],{b.x+px,b.y+py,cross,ch});
+                    const bool indexed=n.children>=hit_index_threshold;
+                    if(indexed)hit_groups.push_back({id,static_cast<NodeId>(hit_order.size())});
+                    const int stride=v->row_height+n.spec.gap;
+                    int logical=v->first;
+                    for(auto child=n.first;child!=no_node;child=nodes[child].next,++logical){
+                        auto& c=nodes[child];
+                        if(indexed)hit_order.push_back(child);
+                        if constexpr(WithHidden)c.set_effective_hidden(c.own_hidden());
+                        const bool active=logical<v->count&&(!WithHidden||!c.own_hidden());
+                        // Inactive tail slots share the end position: preserve
+                        // sorted end coordinates for wide sibling hit search.
+                        const int y=b.y+py+std::min(logical,v->count)*stride-scrolling->offset;
+                        c.bounds={b.x+px,y,active?cross:0,active?v->row_height:0};
+                        visible[child]=active?intersection(clipping,c.bounds):Rect{};
+                        if constexpr(TrackReveal)c.set_reveal_blocked(n.reveal_blocked()||!active||!cross||!ch);
                     }
                     continue;
                 }
@@ -443,6 +514,39 @@ struct Tree {
         if(old_hover!=hover){damage=unite(damage,hover_rect);invalidate(hover);}
         if(old_focus!=focus){damage=unite(damage,focus_rect);invalidate(focus);}
         if(damage.width&&damage.height)redraw=true;
+    }
+    bool set_virtual_start(NodeId id,int first){
+        get(id);auto* v=virtual_state(id);if(!v)throw std::runtime_error("UI column has no virtual rows.");
+        if(first<0||first>v->count)throw std::runtime_error("Virtual first index is out of range.");
+        if(first==v->first)return false;
+        const bool ready=!dirty&&width>=0;
+        const int old=v->first,slots=nodes[id].children,stride=v->row_height+nodes[id].spec.gap;
+        if(focus!=no_node&&within(focus,id))focus=no_node;
+        v->first=first;
+        if(ready){
+            const bool all_active=old+slots<=v->count&&first+slots<=v->count;
+            relayout_scroll(visible_bounds(id),all_active?id:no_node,(old-first)*stride);
+        }else{dirty=true;invalidate_all();}
+        return true;
+    }
+    VirtualRange visible_virtual_range(NodeId id){
+        require_layout();auto& node=get(id);auto* v=virtual_state(id);auto* scroll=scroll_state(id);
+        if(!v||!scroll)throw std::runtime_error("UI column has no virtual rows.");
+        const int stride=v->row_height+node.spec.gap;
+        const int ch=node.bounds.height-2*std::min(node.spec.padding,node.bounds.height/2);
+        const int first=std::min(v->count,scroll->offset/stride);
+        if(!ch)return {first,first};
+        return {first,std::min(v->count,(scroll->offset+ch+stride-1)/stride)};
+    }
+    int logical_virtual_index(NodeId id,NodeId descendant){
+        get(id);get(descendant);auto* v=virtual_state(id);if(!v)throw std::runtime_error("UI column has no virtual rows.");
+        if(descendant==id||!within(descendant,id))return -1;
+        auto child=descendant;
+        while(nodes[child].parent_index()!=id)child=nodes[child].parent_index();
+        int logical=v->first;
+        for(auto slot=nodes[id].first;slot!=no_node;slot=nodes[slot].next,++logical)
+            if(slot==child)return logical<v->count?logical:-1;
+        return -1;
     }
     // Enabling keyboard reveal after a completed layout may need the
     // impossible-subtree bits immediately. Refresh once using the existing
@@ -1390,6 +1494,18 @@ ScrollInfo scroll_info(TreeHandle h,NodeId id){
     if(!s)throw std::runtime_error("UI node is not scrollable.");
     return {s->offset,s->maximum};
 }
+void virtual_rows(TreeHandle h,NodeId id,int count,int height){
+    auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure_virtual(id,count,height);
+}
+VirtualRange virtual_range(TreeHandle h,NodeId id){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).visible_virtual_range(id);
+}
+bool virtual_start(TreeHandle h,NodeId id,int first){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_virtual_start(id,first);
+}
+int virtual_index(TreeHandle h,NodeId id,NodeId descendant){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).logical_virtual_index(id,descendant);
+}
 bool set_scroll(TreeHandle h,NodeId id,int offset){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     t.require_layout();t.get(id);auto* s=t.scroll_state(id);
@@ -1425,7 +1541,7 @@ Stats stats(TreeHandle h){
         t.widgets.size(),t.widgets.capacity()*sizeof(Widget),t.paint.capacity()*sizeof(UiPaint),
         label_bytes,t.paint_passes,t.paint_hits,t.partial_paints,t.paint_pixels,t.last_paint_pixels,
         t.hit_groups.capacity()*sizeof(HitGroup)+t.hit_order.capacity()*sizeof(NodeId),
-        t.scroll_states.capacity()*sizeof(ScrollState)+t.visible.capacity()*sizeof(Rect)+t.paint_clips.capacity()*sizeof(UiDamage),
+        t.scroll_states.capacity()*sizeof(ScrollState)+t.virtual_states.capacity()*sizeof(VirtualRows)+t.visible.capacity()*sizeof(Rect)+t.paint_clips.capacity()*sizeof(UiDamage),
         t.placeholders.capacity()*sizeof(Placeholder),placeholder_bytes,
         t.images.size(),t.images.capacity()*sizeof(ImageState),t.image_paint.capacity()*sizeof(UiImagePaint)};
 }

@@ -55,6 +55,17 @@ struct ScrollInfo {int offset,maximum;};
 ScrollInfo scroll_info(TreeHandle,NodeId);
 // Re-layout the current viewport immediately; returns true on a change.
 bool set_scroll(TreeHandle,NodeId,int offset);
+// Fixed-height logical rows backed by caller-owned direct child slots.
+// Up to 1M rows, with a bounded total pixel extent. Scroll moves the
+// currently bound slots; the caller consumes events before rebinding them.
+inline constexpr int max_virtual_rows=1000000;
+inline constexpr int max_virtual_extent=max_ui_geometry/2;
+void virtual_rows(TreeHandle,NodeId,int count,int row_height); // count=0,height=0 clears
+struct VirtualRange {int first,end;}; // half-open candidate visible range
+VirtualRange virtual_range(TreeHandle,NodeId);
+bool virtual_start(TreeHandle,NodeId,int first); // bind slot 0 to logical first
+int virtual_index(TreeHandle,NodeId column,NodeId descendant); // -1 outside/inactive
+
 // Reveal a node through its scrollable ancestors in one layout pass.
 // Returns true only if offsets changed; an impossible reveal leaves them unchanged.
 bool reveal(TreeHandle,NodeId);

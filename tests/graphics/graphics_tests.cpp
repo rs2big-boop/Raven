@@ -3940,3 +3940,76 @@ TEST(GraphicsTest, SingleScrollGeometryRestoresLastHiddenSubtree) {
     auto changed=root;changed.gap=1;ui::set(t,0,changed);ui::set(t,0,root);ASSERT_TRUE(ui::layout(t,100,60));
     EXPECT_EQ(ui::rect(t,leaf),bounds);EXPECT_EQ(ui::visible_rect(t,leaf),visible);ui::close(t);
 }
+
+TEST(GraphicsTest, VirtualRowsMillionExtentAndStableSlotMapping) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    const auto t=ui::create({D::Column,0,0,0,0,2});ui::scrollable(t,0,true);ui::scrollbar(t,0,true);
+    ui::virtual_rows(t,0,1000000,24);std::vector<ui::NodeId> slots;
+    for(int i=0;i<8;++i){auto row=ui::add(t,0,{D::Leaf,0,24,0,0,0});slots.push_back(row);ui::widget(t,row,{K::Button,"item",true,false});}
+    ASSERT_TRUE(ui::layout(t,100,120));EXPECT_EQ(ui::stats(t).nodes,9u);
+    EXPECT_EQ(ui::scroll_info(t,0).maximum,25999878);auto range=ui::virtual_range(t,0);EXPECT_EQ(range.first,0);EXPECT_EQ(range.end,5);
+    EXPECT_TRUE(ui::set_focus(t,slots[0],false));ASSERT_TRUE(ui::set_scroll(t,0,13000005));
+    range=ui::virtual_range(t,0);EXPECT_EQ(range.first,500000);EXPECT_EQ(range.end,500005);
+    EXPECT_EQ(ui::virtual_index(t,0,slots[0]),0);EXPECT_EQ(ui::visible_rect(t,slots[0]),(ui::Rect{}));
+    EXPECT_EQ(ui::hit(t,10,5),0u); // stale pool cannot activate an unrelated logical row
+    ASSERT_TRUE(ui::virtual_start(t,0,range.first));EXPECT_EQ(ui::focused(t),ui::no_node);
+    EXPECT_EQ(ui::virtual_index(t,0,slots[0]),500000);EXPECT_EQ(ui::rect(t,slots[0]).y,-5);
+    EXPECT_EQ(ui::visible_rect(t,slots[0]),(ui::Rect{0,0,88,19}));EXPECT_EQ(ui::hit(t,10,5),slots[0]);
+    auto activation=ui::dispatch_events(t,10,5,std::array{gfx::UiInputEvent{gfx::UiAction::Press,10,5}});
+    ASSERT_EQ(activation.activations.size(),1u);EXPECT_EQ(ui::virtual_index(t,0,activation.activations[0].id),500000);
+    EXPECT_TRUE(ui::virtual_start(t,0,500001));EXPECT_EQ(ui::focused(t),ui::no_node); // recycled slot cannot keep focus
+    ASSERT_TRUE(ui::set_scroll(t,0,ui::scroll_info(t,0).maximum));range=ui::virtual_range(t,0);EXPECT_EQ(range.end,1000000);
+    ASSERT_TRUE(ui::virtual_start(t,0,999998));EXPECT_EQ(ui::virtual_index(t,0,slots[1]),999999);
+    EXPECT_EQ(ui::virtual_index(t,0,slots[2]),-1);EXPECT_EQ(ui::visible_rect(t,slots[2]),(ui::Rect{}));
+    EXPECT_THROW(ui::virtual_rows(t,0,1000000,4096),std::runtime_error);EXPECT_EQ(ui::scroll_info(t,0).maximum,25999878);
+    ui::virtual_rows(t,0,0,0);ASSERT_TRUE(ui::layout(t,100,120));EXPECT_EQ(ui::scroll_info(t,0).maximum,86);
+    EXPECT_THROW(ui::virtual_range(t,0),std::runtime_error);ui::close(t);
+}
+
+TEST(GraphicsTest, VirtualRowsMatchFullListPixelsAndHitIndexes) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    const ui::Spec root{D::Column,0,0,0,2,2};auto full=ui::create(root),pool=ui::create(root);
+    for(auto t:{full,pool}){ui::scrollable(t,0,true);ui::scrollbar(t,0,true);}
+    ui::virtual_rows(pool,0,50,20);std::vector<ui::NodeId> slots;
+    for(int i=0;i<50;++i){auto id=ui::add(full,0,{D::Leaf,0,20,0,0,0});ui::widget(full,id,{K::Button,std::to_string(i),true,false});}
+    for(int i=0;i<8;++i){auto id=ui::add(pool,0,{D::Leaf,0,20,0,0,0});slots.push_back(id);ui::widget(pool,id,{K::Button,"",true,false});}
+    ui::layout(full,100,120);ui::layout(pool,100,120);ui::damage_repaint(pool,true);
+    const auto a=gfx::canvas(100,120),b=gfx::canvas(100,120);
+    ASSERT_EQ(ui::scroll_info(full,0).maximum,ui::scroll_info(pool,0).maximum);std::mt19937 random(20270101);
+    for(int step=0;step<40;++step){
+        const int offset=step==0?0:step==1?ui::scroll_info(full,0).maximum:static_cast<int>(random()%unsigned(ui::scroll_info(full,0).maximum+1));
+        ui::set_scroll(full,0,offset);ui::set_scroll(pool,0,offset);const auto range=ui::virtual_range(pool,0);ui::virtual_start(pool,0,range.first);
+        for(int i=0;i<8;++i){const auto index=ui::virtual_index(pool,0,slots[i]);ui::widget(pool,slots[i],{K::Button,index>=0?std::to_string(index):"",true,false});}
+        ASSERT_TRUE(ui::render(full,a,true));ui::render(pool,b);
+        for(int y=0;y<120;++y)for(int x=0;x<100;++x)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y))<<step;
+        for(int i=0;i<50;++i){const int x=random()%100,y=random()%120;const auto raw=ui::hit(full,x,y),mapped=ui::hit(pool,x,y);const int expected=raw==0||raw==ui::no_node?-1:static_cast<int>(raw)-1;const int actual=mapped==ui::no_node?-1:ui::virtual_index(pool,0,mapped);ASSERT_EQ(expected,actual)<<step;}
+    }
+    ui::close(full);ui::close(pool);gfx::close(a);gfx::close(b);
+}
+
+TEST(GraphicsTest, VirtualRowsNestedValidationAndDescendantIndex) {
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto t=ui::create({D::Row,0,0,0,0,0});const auto column=ui::add(t,0,{D::Column,80,0,0,0,1}),outside=ui::add(t,0,{D::Leaf,0,0,1,0,0});
+    ui::widget(t,outside,{K::Button,"outside",true,false});ui::scrollable(t,column,true);ui::virtual_rows(t,column,100,30);
+    auto row=ui::add(t,column,{D::Column,0,0,0,0,0});auto button=ui::add(t,row,{D::Leaf,0,20,0,0,0});ui::widget(t,button,{K::Button,"inside",true,false});
+    ui::scrollable(t,row,true);EXPECT_THROW(ui::virtual_rows(t,row,100,10),std::runtime_error);
+    ui::layout(t,140,100);ASSERT_TRUE(ui::set_focus(t,outside,false));ASSERT_TRUE(ui::set_scroll(t,column,31*50));ASSERT_TRUE(ui::virtual_start(t,column,50));
+    EXPECT_EQ(ui::focused(t),outside);EXPECT_EQ(ui::virtual_index(t,column,button),50);EXPECT_EQ(ui::virtual_index(t,column,outside),-1);
+    ASSERT_TRUE(ui::set_shown(t,row,false));ui::layout(t,140,100);EXPECT_EQ(ui::visible_rect(t,button),(ui::Rect{}));EXPECT_EQ(ui::virtual_index(t,column,button),50);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, VirtualRowsBuiltinsMatchInterpreterAndVM) {
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,2]);gfx_ui_scrollable(t,0,true);gfx_ui_scrollbar(t,0,true);
+        gfx_ui_virtual_rows(t,0,1000000,24);let row=0;let i=0;
+        while i<8 {let n=gfx_ui_add(t,0,["leaf",0,24,0,0,0]);if i==0 {row=n;}i+=1;}
+        gfx_ui_layout(t,100,120);println(gfx_ui_scroll_info(t,0),gfx_ui_virtual_range(t,0));
+        gfx_ui_set_scroll(t,0,13000005);println(gfx_ui_virtual_range(t,0),gfx_ui_virtual_index(t,0,row));
+        gfx_ui_virtual_start(t,0,500000);println(gfx_ui_virtual_index(t,0,row),gfx_ui_visible_rect(t,row),gfx_ui_stats(t).nodes);gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[0, 25999878] [0, 5]\n[500000, 500005] 0\n500000 [0, 0, 88, 19] 9\n");EXPECT_EQ(out.str(),ast.str());
+}

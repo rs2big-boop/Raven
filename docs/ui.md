@@ -650,6 +650,46 @@ round to zero. SDL 2.26+ supplies event-time pointer coordinates. Older
 runtimes use the last preceding mouse event or the poll snapshot.
 Horizontal wheel input is not routed by this vertical scroll API.
 
+### Virtual rows for large lists
+
+A scrollable column can expose up to 1,000,000 fixed-height logical rows while
+retaining only a small, caller-owned pool of actual child nodes. Configure
+`gfx_ui_virtual_rows(tree,column,count,row_height)` after enabling scrolling;
+row height is 1..4096 pixels, the column gap is included in the logical
+extent, and the total extent is bounded to `max_ui_geometry/2` pixels. Each
+direct child is a reusable row slot in insertion order; its descendants keep
+normal layout. Slot height is fixed; a child minimum does not add to extent.
+Virtual columns cannot contain another virtual column, although ordinary
+nested scroll columns remain supported. `gfx_ui_virtual_rows(tree,column,0,0)`
+clears virtualization. Configure/layout again when count or row height changes.
+
+After layout or a scroll:
+
+1. Consume any activation events from the current slot bindings. Query
+   `gfx_ui_virtual_index(tree,column,node)` to map a slot or descendant to its
+   current logical index (`-1` outside the list or past the end).
+2. Query `gfx_ui_virtual_range(tree,column)` for `[first,end)` candidate rows
+   covering the padded viewport (including a possible partly clipped row/gap).
+3. Call `gfx_ui_virtual_start(tree,column,first)` to rebind slot 0 and move
+   subsequent slots consecutively; slots after the logical end become inactive.
+4. Update the retained widgets with the backing model's data at those indexes,
+   including any checked/enabled/edit state, then render. Allocate a pool large
+   enough for the largest expected viewport, with optional overscan. Rebinding
+   clears focus inside the recycled column; focus outside is retained.
+
+Scrolling does not silently reassign slots: old bound items remain bound and are
+clipped if they leave view, so a wheel followed by a click in the same event
+batch cannot activate an unrelated newly recycled item. The application consumes
+old events **before** rebinding. Only the pool's nodes, widgets and a sparse
+virtual-column record are retained; logical count does not allocate per-row
+storage. `scroll_capacity_bytes` includes that optional metadata. Run `raven --vm examples/graphics/ui_virtual_rows_preview.rvn` for a
+headless one-million-record preview. The
+`ui_virtual_rows_bench` target compares a 1,000-row retained list with a small
+pool using identical pixel output and reports a separate 1,000,000-row extent
+with the same pool. Software timings and tree allocations are not desktop FPS
+or process RSS.
+
+
 Try `raven --vm examples/graphics/ui_scroll_preview.rvn` for a clipped
 scrolling list preview, or `raven run examples/graphics/ui_scroll_window.rvn`
 for an interactive wheel-driven list.

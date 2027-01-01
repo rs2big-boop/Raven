@@ -797,6 +797,20 @@ void Interpreter::register_builtins() {
         return Value(graphics::ui::set_scroll(ui_handle(a[0]),ui_node(a[1]),
             gfx_int(a[2],"UI scroll offset",-graphics::max_ui_geometry,graphics::max_ui_geometry)));
     });
+    def("gfx_ui_virtual_rows",4,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::ui::virtual_rows(ui_handle(a[0]),ui_node(a[1]),gfx_int(a[2],"Virtual row count",0,graphics::ui::max_virtual_rows),
+            gfx_int(a[3],"Virtual row height",0,graphics::ui::max_dimension));return Value();
+    });
+    def("gfx_ui_virtual_range",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto s=graphics::ui::virtual_range(ui_handle(a[0]),ui_node(a[1]));
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(s.first),Value(s.end)}));
+    });
+    def("gfx_ui_virtual_start",3,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::virtual_start(ui_handle(a[0]),ui_node(a[1]),gfx_int(a[2],"Virtual first row",0,graphics::ui::max_virtual_rows)));
+    });
+    def("gfx_ui_virtual_index",3,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::virtual_index(ui_handle(a[0]),ui_node(a[1]),ui_node(a[2])));
+    });
     def("gfx_ui_reveal",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::reveal(ui_handle(a[0]),ui_node(a[1])));
     });

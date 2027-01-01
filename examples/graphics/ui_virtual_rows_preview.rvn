@@ -1,0 +1,17 @@
+// One million logical records, with only ten retained row widgets.
+let t=gfx_ui_create(["column",0,0,0,12,8]);
+let title=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+gfx_ui_widget(t,title,["label","Virtual list / 1,000,000 records",true,false,"center"]);
+let list=gfx_ui_add(t,0,["column",0,0,1,4,2]);
+gfx_ui_widget(t,list,["panel","",true,false]);gfx_ui_scrollable(t,list,true);gfx_ui_scrollbar(t,list,true);
+gfx_ui_virtual_rows(t,list,1000000,28);
+let pool=[];let i=0;
+while i<10 {let slot=gfx_ui_add(t,list,["leaf",0,28,0,0,0]);gfx_ui_widget(t,slot,["button","",true,false]);push(pool,slot);i+=1;}
+gfx_ui_layout(t,480,300);gfx_ui_damage(t,true);
+gfx_ui_set_scroll(t,list,15000005);let rows=gfx_ui_virtual_range(t,list);
+// In a live application, consume the current activation events before this rebind.
+gfx_ui_virtual_start(t,list,rows[0]);
+for slot in pool {let index=gfx_ui_virtual_index(t,list,slot);gfx_ui_widget(t,slot,["button","Record "+str(index+1),true,false]);}
+println(gfx_ui_scroll_info(t,list));println(rows);println(gfx_ui_stats(t).nodes,gfx_ui_virtual_index(t,list,pool[0]));
+let frame=gfx_canvas(480,300);println(gfx_ui_render(t,frame,false),gfx_ui_render(t,frame,false));
+println(gfx_save_ppm(frame,"raven-virtual-rows.ppm"));gfx_close(frame);gfx_ui_close(t);

@@ -248,6 +248,8 @@ add_executable(ui_image_cache_bench EXCLUDE_FROM_ALL tests/benchmark/ui_image_ca
 target_link_libraries(ui_image_cache_bench PRIVATE raven_core)
 add_executable(ui_thumbnail_browser_bench EXCLUDE_FROM_ALL tests/benchmark/ui_thumbnail_browser.cpp)
 target_link_libraries(ui_thumbnail_browser_bench PRIVATE raven_core)
+add_executable(ui_virtual_rows_bench EXCLUDE_FROM_ALL tests/benchmark/ui_virtual_rows.cpp)
+target_link_libraries(ui_virtual_rows_bench PRIVATE raven_core)
 add_executable(ui_text_edits_bench EXCLUDE_FROM_ALL tests/benchmark/ui_text_edits.cpp)
 target_link_libraries(ui_text_edits_bench PRIVATE raven_core)
 
