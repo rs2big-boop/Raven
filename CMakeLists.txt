@@ -203,6 +203,8 @@ add_executable(corvus_loops EXCLUDE_FROM_ALL tests/benchmark/corvus_loops.cpp)
 target_link_libraries(corvus_loops PRIVATE raven_core)
 add_executable(gc_churn EXCLUDE_FROM_ALL tests/benchmark/gc_churn.cpp)
 target_link_libraries(gc_churn PRIVATE raven_core)
+add_executable(graphics_raster EXCLUDE_FROM_ALL tests/benchmark/graphics_raster.cpp)
+target_link_libraries(graphics_raster PRIVATE raven_core)
 
 # Tests
 option(RAVEN_BUILD_TESTS "Build Raven test suite" ON)

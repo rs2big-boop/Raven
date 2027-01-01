@@ -371,7 +371,23 @@ void raster_triangle(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,const C
 }
 void draw_triangle(Canvas& c, Vertex a, Vertex b, Vertex d, Color color,const Canvas* tex=nullptr) {
     a.p=view_space(c.view,a.p);b.p=view_space(c.view,b.p);d.p=view_space(c.view,d.p);
-    const auto polygon=clip_triangle(c.view,aspect(c),a,b,d);
+    const double ratio=aspect(c);
+    // Most small mesh triangles are fully visible. Avoid constructing and
+    // reallocating the clipping polygon for faces entirely inside the frustum.
+    bool inside=true;
+    for(int plane=0;plane<6;++plane){
+        if(!(plane_distance(c.view,ratio,a.p,plane)>=0 &&
+             plane_distance(c.view,ratio,b.p,plane)>=0 &&
+             plane_distance(c.view,ratio,d.p,plane)>=0)){
+            inside=false;
+            break;
+        }
+    }
+    if(inside){
+        raster_triangle(c,a,b,d,color,tex);
+        return;
+    }
+    const auto polygon=clip_triangle(c.view,ratio,a,b,d);
     for(size_t i=2;i<polygon.size();++i)
         raster_triangle(c,polygon[0],polygon[i-1],polygon[i],color,tex);
 }

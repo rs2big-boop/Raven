@@ -148,6 +148,27 @@ TEST(GraphicsTest, CameraClipsGeometryAtNearPlaneAndFrustum) {
     gfx::close(id);
 }
 
+TEST(GraphicsTest, FullyVisibleTrianglesOnDepthPlaneBoundaries) {
+    const auto frame=gfx::canvas(64,64);
+    gfx::set_camera(frame,{{0,0,0},{0,0,1},{0,1,0},90,1,10});
+    constexpr gfx::Color black{0,0,0}, far_color{255,0,0}, near_color{0,255,0};
+    // The near and far planes are inclusive, including fully visible triangles
+    // lying exactly on the plane. Both windings should draw the same pixels.
+    for(bool reverse : {false,true}) {
+        gfx::clear(frame,black);
+        gfx::triangle3(frame,{-6,-6,10},{6,-6,10},{0,6,10},far_color);
+        EXPECT_EQ(gfx::get_pixel(frame,32,32),far_color);
+        const gfx::Vec3 a{-.6,-.6,1},b{.6,-.6,1},c{0,.6,1};
+        if(reverse)gfx::triangle3(frame,a,c,b,near_color);
+        else gfx::triangle3(frame,a,b,c,near_color);
+        EXPECT_EQ(gfx::get_pixel(frame,32,32),near_color);
+        gfx::triangle3(frame,{-6,-6,10},{6,-6,10},{0,6,10},far_color);
+        EXPECT_EQ(gfx::get_pixel(frame,32,32),near_color);
+        EXPECT_EQ(gfx::get_pixel(frame,0,0),black);
+    }
+    gfx::close(frame);
+}
+
 TEST(GraphicsTest, FourDimensionalRotationProjectionAndClipping) {
     const auto rotated=gfx::rotate4({1,2,3,0},0,3,std::acos(-1.0)/2);
     EXPECT_NEAR(rotated.x,0,1e-9);

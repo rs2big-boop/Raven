@@ -100,6 +100,15 @@ supports solid and textured opaque triangles, flat directional lighting,
 and wireframes. Additional mesh formats, shaders, transparency and GPU
 acceleration remain future milestones.
 
+### Measuring CPU rendering
+
+Build the optional Release benchmark with `cmake --build build --target graphics_raster`
+and run the resulting executable. It reports medians from seven timed samples
+of 12 frames each: 10,000 small indexed triangles per frame, six large solid
+triangles, and six large textured triangles. Compare checksums between builds
+on the same platform before comparing timings. These are headless C++ renderer
+measurements, not Raven script or GPU frame-rate measurements.
+
 ## 4D geometry and projection
 
 Raven represents a 4D point by `[x,y,z,w]`. Rotate in any of six coordinate
