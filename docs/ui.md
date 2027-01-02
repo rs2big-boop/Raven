@@ -1093,3 +1093,14 @@ See `examples/graphics/ui_choice_preview.rvn` for a headless
 preferences panel with a closed single selection and an expanded
 language choice. The example uses the imported helper; package
 tests cover source and standalone execution with the packaged stdlib.
+
+### Image Studio comparison
+
+Run `raven examples/graphics/ui_image_filter_preview.rvn` for a
+752×436 retained preview comparing nearest and smooth rendering of
+one original 32×32 transparent moon-and-cloud tile borrowed from an
+atlas. The adjacent vivid atlas border remains outside both images;
+the transparent colored texels demonstrate alpha-safe interpolation.
+The script verifies an unchanged frame is not repainted, and the
+runtime package checks identical images through source, serialized VM
+and standalone routes.
