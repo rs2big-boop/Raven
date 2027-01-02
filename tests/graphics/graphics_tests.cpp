@@ -22,6 +22,7 @@
 #include "raven/graphics/obj.hpp"
 #include "raven/graphics/input_state.hpp"
 #include "raven/graphics/input_value.hpp"
+#include "raven/graphics/geometry_input.hpp"
 #include "raven/graphics/sdl2_events.hpp"
 #ifdef __linux__
 #include <dlfcn.h>
@@ -7193,4 +7194,26 @@ TEST(GraphicsTest, CopyRegionBuiltinMatchesSerializedVM){
         println(gfx_copy_region(d,c,0,0,3,3,1,1),gfx_get_pixel_rgba(d,2,2));println(gfx_copy_region(d,d,1,1,3,3,0,0),gfx_get_pixel_rgba(d,1,1));println(gfx_copy_region(d,d,0,0,4,4,0,0));gfx_close(c);gfx_close(d);
     )RVN";
     Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"9 [9, 8, 7, 0]\n9 [9, 8, 7, 0]\n0\n");EXPECT_EQ(ast.str(),out.str());
+}
+
+TEST(GraphicsTest, UiInputSnapshotsMapFieldsAndVariableRowsCoherently){
+    namespace input=raven::graphics::script_input;
+    auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+    (*m)["x"]=Value(0);(*m)["y"]=Value(0);(*m)["optional"]=Value();
+    auto row=std::make_shared<std::vector<Value>>(4,Value(0));Value map(m),array(row);
+    std::atomic<bool> wrong=false;
+    std::jthread writer([&]{for(int i=0;i<5000;++i){
+        {std::lock_guard lock(raven::concurrency::ContainerLock::get_mutex(m.get()));(*m)["x"]=Value(i);(*m)["y"]=Value(i);if(i%2)m->erase("optional");else (*m)["optional"]=Value();}
+        {std::lock_guard lock(raven::concurrency::ContainerLock::get_mutex(row.get()));row->assign(i%2?4:5,Value(i));}
+    }});
+    for(int i=0;i<1000;++i){
+        auto fields=input::map_fields(map,std::array{"x","y","optional"},2,"map","missing ");
+        if(fields[0].as_number()!=fields[1].as_number()||!fields[2].is_nil()||fields.present[2]!=(static_cast<int>(fields[0].as_number())%2==0))wrong=true;
+        auto values=input::bounded_row<5>(array,4,"row");
+        if(values.size()!=4&&values.size()!=5)wrong=true;
+        for(size_t n=0;n<values.size();++n)if(values[n].as_number()!=values[0].as_number())wrong=true;
+    }
+    writer.join();EXPECT_FALSE(wrong);
+    EXPECT_THROW(input::map_fields(map,std::array{"absent"},1,"map","missing "),std::runtime_error);
+    EXPECT_THROW(input::bounded_row<3>(array,2,"row"),std::runtime_error);
 }

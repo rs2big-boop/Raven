@@ -924,9 +924,7 @@ void Interpreter::register_builtins() {
     });
     def("gfx_ui_widget",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         using graphics::ui::WidgetKind;
-        if(!a[2].is_array()||(a[2].as_array()->size()!=4&&a[2].as_array()->size()!=5))
-            throw std::runtime_error("UI widget expects [kind,label,enabled,checked] or an optional alignment.");
-        const auto& spec=*a[2].as_array();
+        const auto spec=graphics::script_input::bounded_row<5>(a[2],4,"UI widget expects [kind,label,enabled,checked] or an optional alignment.");
         if(!spec[0].is_string()||!spec[1].is_string())
             throw std::runtime_error("UI widget type and label must be strings.");
         if(spec[1].as_string().size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
@@ -971,9 +969,8 @@ void Interpreter::register_builtins() {
             static_cast<std::uint8_t>(gfx_int(a[4],"UI image opacity",0,255))));
     });
     def("gfx_ui_image_region",6,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[3].is_array()||a[3].as_array()->size()!=4||!a[4].is_string())
-            throw std::runtime_error("UI image region expects [x,y,width,height], fit and opacity.");
-        const auto& b=*a[3].as_array();
+        if(!a[4].is_string())throw std::runtime_error("UI image region expects [x,y,width,height], fit and opacity.");
+        const auto b=graphics::script_input::fixed<4>(a[3],"UI image region expects [x,y,width,height], fit and opacity.");
         const graphics::UiImageRegion region{
             gfx_int(b[0],"UI image region x",0,graphics::ui::max_dimension),
             gfx_int(b[1],"UI image region y",0,graphics::ui::max_dimension),
@@ -1084,14 +1081,11 @@ void Interpreter::register_builtins() {
             static_cast<std::size_t>(gfx_int(a[3],"selection caret",0,256))));
     });
     def("gfx_ui_edit",2,[ui_handle,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[1].is_array()||a[1].as_array()->size()>graphics::max_text_events)
-            throw std::runtime_error("UI edit requires a bounded array of text events.");
-        std::vector<graphics::TextEdit> events;
-        events.reserve(a[1].as_array()->size());
-        for(const auto& entry:*a[1].as_array()){
-            if(!entry.is_array()||entry.as_array()->size()!=2||!(*entry.as_array())[1].is_string())
-                throw std::runtime_error("UI text event requires [action,text].");
-            const auto& e=*entry.as_array();
+        const auto rows=graphics::script_input::bounded(a[1],graphics::max_text_events,"UI edit requires a bounded array of text events.");
+        std::vector<graphics::TextEdit> events;events.reserve(rows.size());
+        for(const auto& entry:rows){
+            const auto e=graphics::script_input::fixed<2>(entry,"UI text event requires [action,text].");
+            if(!e[1].is_string())throw std::runtime_error("UI text event requires [action,text].");
             if(e[1].as_string().size()>256)throw std::runtime_error("UI text event exceeds 256 bytes.");
             events.push_back({static_cast<graphics::EditAction>(gfx_int(e[0],"edit action",0,15)),e[1].as_string()});
         }
@@ -1141,34 +1135,26 @@ void Interpreter::register_builtins() {
         return Value(graphics::ui::style(ui_handle(a[0]),ui_node(a[1]),value));
     });
     def("gfx_ui_theme",2,[ui_handle,gfx_color,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[1].is_array()||a[1].as_array()->size()!=9)
-            throw std::runtime_error("UI theme expects eight RGB arrays and text scale.");
-        const auto& values=*a[1].as_array();
+        const auto values=graphics::script_input::fixed<9>(a[1],"UI theme expects eight RGB arrays and text scale.");
         auto color=[&](std::size_t i){
-            if(!values[i].is_array()||values[i].as_array()->size()!=3)
-                throw std::runtime_error("UI theme color must have three components.");
-            return gfx_color(*values[i].as_array(),0);
+            const auto rgb=graphics::script_input::fixed<3>(values[i],"UI theme color must have three components.");
+            return gfx_color(rgb,0);
         };
         graphics::ui::theme(ui_handle(a[0]),{color(0),color(1),color(2),color(3),color(4),
             color(5),color(6),color(7),gfx_int(values[8],"UI font scale",1,4)});
         return Value();
     });
     def("gfx_ui_dispatch",4,[ui_handle,gfx_coord,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[1].is_map())throw std::runtime_error("UI dispatch expects a gfx_poll input map.");
-        const auto& input=*a[1].as_map();
-        auto field=[&](const char* name)->const Value& {
-            const auto it=input.find(name);
-            if(it==input.end())throw std::runtime_error(std::string("Missing UI input field: ")+name);
-            return it->second;
-        };
-        const auto& mask=field("mouse_pressed");
+        const auto input=graphics::script_input::map_fields(a[1],
+            std::array{"mouse_pressed","mouse_x","mouse_y","left_press_x","left_press_y"},5,
+            "UI dispatch expects a gfx_poll input map.","Missing UI input field: ");
+        const auto& mask=input[0];
         if(!mask.is_number()||!std::isfinite(mask.as_number())||mask.as_number()<0||
            mask.as_number()>4294967295.0||std::trunc(mask.as_number())!=mask.as_number())
             throw std::runtime_error("Invalid UI mouse pressed mask.");
         const bool pressed=(static_cast<std::uint32_t>(mask.as_number())&1u)!=0;
         auto event=graphics::ui::dispatch(ui_handle(a[0]),
-            {gfx_coord(field("mouse_x")),gfx_coord(field("mouse_y")),gfx_coord(field("left_press_x")),
-             gfx_coord(field("left_press_y")),pressed},gfx_int(a[2],"tab direction",-1,1),ui_bool(a[3]));
+            {gfx_coord(input[1]),gfx_coord(input[2]),gfx_coord(input[3]),gfx_coord(input[4]),pressed},gfx_int(a[2],"tab direction",-1,1),ui_bool(a[3]));
         auto m=std::make_shared<std::unordered_map<std::string,Value>>();
         auto id=[](graphics::ui::NodeId n){return Value(n==graphics::ui::no_node?-1.:static_cast<double>(n));};
         (*m)["activated"]=id(event.activated);(*m)["focus"]=id(event.focus);(*m)["hover"]=id(event.hover);
@@ -1194,22 +1180,14 @@ void Interpreter::register_builtins() {
         (*m)["changes"]=Value(changes);return m;
     };
     def("gfx_ui_dispatch_events",2,[ui_handle,gfx_coord,gfx_int,ordered_ui_value](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[1].is_map())throw std::runtime_error("Ordered UI dispatch requires a gfx_poll input map.");
-        const auto& input=*a[1].as_map();
-        auto field=[&](const char* name)->const Value& {
-            auto it=input.find(name);
-            if(it==input.end())throw std::runtime_error(std::string("Missing ordered UI input field: ")+name);
-            return it->second;
-        };
-        const auto& raw=field("ui_events");
-        if(!raw.is_array()||raw.as_array()->size()>graphics::max_ui_events)
-            throw std::runtime_error("Ordered UI events require a bounded array.");
-        std::vector<graphics::UiInputEvent> events;
-        events.reserve(raw.as_array()->size());
-        for(const auto& entry:*raw.as_array()){
-            if(!entry.is_array()||entry.as_array()->size()<4||entry.as_array()->size()>5||!(*entry.as_array())[3].is_string())
-                throw std::runtime_error("Ordered UI event requires [action,x,y,text] or wheel with delta.");
-            const auto& e=*entry.as_array();
+        const auto input=graphics::script_input::map_fields(a[1],
+            std::array{"ui_events","mouse_x","mouse_y","ui_overflow"},3,
+            "Ordered UI dispatch requires a gfx_poll input map.","Missing ordered UI input field: ");
+        const auto rows=graphics::script_input::bounded(input[0],graphics::max_ui_events,"Ordered UI events require a bounded array.");
+        std::vector<graphics::UiInputEvent> events;events.reserve(rows.size());
+        for(const auto& entry:rows){
+            const auto e=graphics::script_input::bounded_row<5>(entry,4,"Ordered UI event requires [action,x,y,text] or wheel with delta.");
+            if(!e[3].is_string())throw std::runtime_error("Ordered UI event requires [action,x,y,text] or wheel with delta.");
             const auto action=static_cast<graphics::UiAction>(gfx_int(e[0],"UI action",0,32));
             const bool wheel=action==graphics::UiAction::Wheel;
             const bool range=action>=graphics::UiAction::RangeDecrease&&action<=graphics::UiAction::RangeMaximum;
@@ -1219,10 +1197,9 @@ void Interpreter::register_builtins() {
             const int delta=wheel?gfx_int(e[4],"UI wheel delta",-graphics::max_ui_scroll_delta,graphics::max_ui_scroll_delta):0;
             events.emplace_back(action,gfx_coord(e[1]),gfx_coord(e[2]),e[3].as_string(),delta);
         }
-        const auto overflow=input.find("ui_overflow");
-        if(overflow!=input.end()&&!overflow->second.is_bool())throw std::runtime_error("UI overflow must be boolean.");
-        auto result=graphics::ui::dispatch_events(ui_handle(a[0]),gfx_coord(field("mouse_x")),gfx_coord(field("mouse_y")),events,
-            overflow!=input.end()&&overflow->second.as_bool());
+        if(input.present[3]&&!input[3].is_bool())throw std::runtime_error("UI overflow must be boolean.");
+        auto result=graphics::ui::dispatch_events(ui_handle(a[0]),gfx_coord(input[1]),gfx_coord(input[2]),events,
+            input.present[3]&&input[3].as_bool());
         return Value(ordered_ui_value(result));
     });
     const auto window_ui_value=[ordered_ui_value](const graphics::ui::WindowPollResult& result){

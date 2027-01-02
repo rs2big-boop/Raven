@@ -1128,3 +1128,11 @@ the transparent colored texels demonstrate alpha-safe interpolation.
 The script verifies an unchanged frame is not repainted, and the
 runtime package checks identical images through source, serialized VM
 and standalone routes.
+
+
+Widget records, image regions, themes, edit rows and synthetic dispatch
+input are read from coherent, bounded script container snapshots before
+changing retained UI state. Required input map fields are copied together;
+unrelated map entries are not copied. Nested event records are captured
+individually, and all event/shape checks precede dispatch. This avoids
+retaining raw iterators into caller-owned mutable arrays or maps.
