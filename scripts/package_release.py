@@ -215,6 +215,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
     if (project/"raven-ui-choice.ppm").read_bytes()!=choice_image:
         raise RuntimeError("Choice preview standalone image differs")
     cases = (
+        ("raven_hypermatch", "raven-hypermatch.ppm", 760, 440, "3 1 true\n0"),
         ("rotated_atlas_preview", "raven-rotated-atlas.ppm", 620, 300, "[0, 0, 0, 0]\ntrue"),
         ("sprite_layers_preview", "raven-sprite-layers.ppm", 420, 220, "true\ntrue"),
         ("sprite_atlas_preview", "raven-sprite-atlas.ppm", 520, 240, "[0, 0, 0, 0] [76, 101, 236, 185]\ntrue"),
@@ -330,6 +331,8 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         case_env = text_env if name in ("font_preview", "bidi_preview", "ui_visual_caret_preview") else env
         if name == "ui_wrapped_paragraph_preview":
             case_env = text_env if expected.startswith("true") else no_font
+        if name == "raven_hypermatch":
+            case_env = dict(env, RAVEN_HYPERMATCH_SMOKE="1")
         source = project / "examples" / "graphics" / (name + ".rvn")
         bytecode = project / "example.rvc"
         standalone = project / ("game executable" + suffix)

@@ -1316,3 +1316,16 @@ projection. It saves `raven-mesh4-pick-batch.ppm` (960×464), releases
 the mesh and both canvases, and requires no external assets or
 window. The release package tests the example through source,
 serialized VM and standalone executable routes.
+
+### Raven Hypermatch: projected 4D picking game
+
+Run `raven examples/graphics/raven_hypermatch.rvn` with SDL2. Click
+the projected crystal matching the requested W coordinate; R restarts,
+Escape quits. The sample keeps one retained tesseract and three ordered
+instances, uses the actual nearest surface pick rather than screen
+rectangles, and updates the frame only on state changes. The geometry is
+4D surface projection, not true volume rasterization. Set
+`RAVEN_HYPERMATCH_SMOKE=1` for a deterministic headless playthrough
+including a wrong choice, all three correct picks and resource cleanup.
+The package checks identical output through source, VM and standalone
+routes.
