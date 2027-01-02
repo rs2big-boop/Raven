@@ -386,3 +386,7 @@ fn graphics_ui_set_checks(tree,updates) { return gfx_ui_set_checks(tree,updates)
 fn graphics_draw_sprite_layers(canvas,commands){gfx_blit_sprite_layers(canvas,commands); }
 
 fn graphics_ui_style(tree,node,style) { return gfx_ui_style(tree,node,style); }
+
+fn graphics_ui_set_enabled_many(tree,updates) { return gfx_ui_set_enabled_many(tree,updates); }
+fn graphics_ui_set_label(tree,node,text) { return gfx_ui_set_label(tree,node,text); }
+fn graphics_ui_set_labels(tree,updates) { return gfx_ui_set_labels(tree,updates); }

@@ -951,3 +951,20 @@ The `switch` widget is an independent two-state control for settings. Use `gfx_u
 ### Sparse widget palettes
 
 `gfx_ui_style(tree,node,[normal,hover,focus,disabled,foreground,accent])` overrides an individual widget's RGB colors. Each slot is either `[r,g,b]` or nil to inherit the corresponding tree theme color. Passing nil (or six nils) clears the override; the function returns whether retained state changed. Normal is the ordinary background (for labels only foreground is painted); hover, focus and disabled keep the existing state priority. Unspecified colors continue to track later tree theme changes. This is paint-only: layout, focus, values and activation are unchanged. The optional sorted style table has no per-widget allocation for the default case, frees its capacity when the last override clears, and is accounted for in `gfx_ui_stats` via `styled_widgets` and `style_capacity_bytes`. Style changes use retained damage rather than forcing full layout.
+
+
+### Updating retained labels and availability
+
+Use `gfx_ui_set_label(tree,node,text)` or
+`gfx_ui_set_labels(tree,[[node,text],...])` to change display labels
+without replacing widget configuration. Check state, selection, numeric
+values, focus, and style are preserved. Text fields use `gfx_ui_set_value`;
+image widgets have no label. Labels retain the 256-byte limit.
+
+`gfx_ui_set_enabled_many(tree,[[node,enabled],...])` applies ordered
+availability assignments, preserving the established single-widget behavior
+(including clearing focus, hover or drag when disabled). Both batches
+validate all targets and input before mutation, accept at most 8192
+assignments, and return the number of changed assignments. Duplicates apply
+in order; unchanged assignments do not repaint. Both operate under one
+retained-tree lock and use paint-only damage without adding retained storage.

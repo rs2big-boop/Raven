@@ -963,6 +963,29 @@ void Interpreter::register_builtins() {
     def("gfx_ui_set_enabled",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::set_enabled(ui_handle(a[0]),ui_node(a[1]),ui_bool(a[2])));
     });
+    def("gfx_ui_set_enabled_many",2,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto rows=graphics::script_input::bounded(a[1],graphics::ui::max_nodes,"UI enabled updates require a bounded array.");
+        std::vector<graphics::ui::EnabledUpdate> updates;updates.reserve(rows.size());
+        for(const auto& entry:rows){
+            const auto fields=graphics::script_input::fixed<2>(entry,"UI enabled update requires [node,enabled].");
+            updates.push_back({ui_node(fields[0]),ui_bool(fields[1])});
+        }
+        return Value(static_cast<double>(graphics::ui::set_enabled_many(ui_handle(a[0]),updates)));
+    });
+    def("gfx_ui_set_label",3,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[2].is_string()||a[2].as_string().size()>256)throw std::runtime_error("UI label expects a string of up to 256 bytes.");
+        return Value(graphics::ui::set_label(ui_handle(a[0]),ui_node(a[1]),a[2].as_string()));
+    });
+    def("gfx_ui_set_labels",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto rows=graphics::script_input::bounded(a[1],graphics::ui::max_nodes,"UI label updates require a bounded array.");
+        std::vector<graphics::ui::LabelUpdate> updates;updates.reserve(rows.size());
+        for(const auto& entry:rows){
+            const auto fields=graphics::script_input::fixed<2>(entry,"UI label update requires [node,text].");
+            if(!fields[1].is_string()||fields[1].as_string().size()>256)throw std::runtime_error("UI label expects a string of up to 256 bytes.");
+            updates.push_back({ui_node(fields[0]),fields[1].as_string()});
+        }
+        return Value(static_cast<double>(graphics::ui::set_labels(ui_handle(a[0]),std::move(updates))));
+    });
     def("gfx_ui_set_value",3,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         if(!a[2].is_string())throw std::runtime_error("UI value expects a string.");
         return Value(graphics::ui::set_value(ui_handle(a[0]),ui_node(a[1]),a[2].as_string()));

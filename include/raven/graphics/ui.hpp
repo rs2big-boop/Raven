@@ -145,6 +145,16 @@ struct CheckedUpdate {NodeId node;bool value;};
 std::size_t set_checks(TreeHandle,std::span<const CheckedUpdate>);
 bool enabled(TreeHandle,NodeId);
 bool set_enabled(TreeHandle,NodeId,bool);
+// Bulk availability changes; validate all targets before applying in order.
+struct EnabledUpdate {NodeId node;bool value;};
+std::size_t set_enabled_many(TreeHandle,std::span<const EnabledUpdate>);
+// Change a display label without replacing the widget or its retained state.
+// Text fields use set_value; image widgets have no label.
+bool set_label(TreeHandle,NodeId,std::string);
+struct LabelUpdate {NodeId node;std::string text;};
+// The by-value batch permits moving preallocated strings into widgets only
+// after every target and label has been validated.
+std::size_t set_labels(TreeHandle,std::vector<LabelUpdate>);
 std::string value(TreeHandle,NodeId);
 // Replace the value only, retaining widget options and the placeholder.
 bool set_value(TreeHandle,NodeId,std::string_view);

@@ -1123,8 +1123,9 @@ struct Tree {
         if(it==widgets.end()||it->id!=id)throw std::runtime_error("UI node has no widget.");
         return *it;
     }
-    bool set_enabled(NodeId id,bool value){
-        auto& w=require_widget(id);
+    bool set_enabled(NodeId id,bool value){return set_enabled(require_widget(id),value);}
+    bool set_enabled(Widget& w,bool value){
+        const auto id=w.id;
         if(w.spec.enabled==value)return false;
         w.spec.enabled=value;
         if(!value){
@@ -1133,6 +1134,29 @@ struct Tree {
             if(hover==id)hover=no_node;
         }
         invalidate(id);return true;
+    }
+    static void validate_label(const Widget& w,std::string_view text){
+        if(w.spec.kind==WidgetKind::TextField||w.spec.kind==WidgetKind::Image)
+            throw std::runtime_error("UI display label requires a non-field, non-image widget.");
+        if(text.size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
+    }
+    bool set_label(Widget& w,std::string&& text){
+        if(w.spec.label==text)return false;
+        w.spec.label=std::move(text);invalidate(w.id);return true;
+    }
+    template<typename Updates,typename Validate>
+    void batch_widgets(const Updates& updates,std::array<std::uint16_t,max_nodes>& indexes,Validate validate){
+        auto previous=widgets.end();
+        for(std::size_t i=0;i<updates.size();++i){
+            const auto& u=updates[i];auto pos=widgets.end();
+            if(previous!=widgets.end()){
+                if(previous->id==u.node)pos=previous;
+                else if(previous->id<u.node){auto next=previous+1;if(next!=widgets.end()&&next->id==u.node)pos=next;}
+            }
+            if(pos==widgets.end())pos=widget_at(u.node);
+            if(pos==widgets.end()||pos->id!=u.node)throw std::runtime_error("UI node has no widget.");
+            validate(*pos,u);indexes[i]=static_cast<std::uint16_t>(pos-widgets.begin());previous=pos;
+        }
     }
     bool set_checked(NodeId id,bool value){
         auto& w=require_widget(id);
@@ -2091,6 +2115,28 @@ bool enabled(TreeHandle h,NodeId id){
 }
 bool set_enabled(TreeHandle h,NodeId id,bool value){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_enabled(id,value);
+}
+std::size_t set_enabled_many(TreeHandle h,std::span<const EnabledUpdate> updates){
+    if(updates.size()>max_nodes)throw std::runtime_error("UI enabled batch exceeds 8192 updates.");
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    std::array<std::uint16_t,max_nodes> indexes;
+    t.batch_widgets(updates,indexes,[](const Widget&,const EnabledUpdate&){});
+    std::size_t changed=0;
+    for(std::size_t i=0;i<updates.size();++i)changed+=t.set_enabled(t.widgets[indexes[i]],updates[i].value);
+    return changed;
+}
+bool set_label(TreeHandle h,NodeId id,std::string text){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);auto& w=t.require_widget(id);
+    t.validate_label(w,text);return t.set_label(w,std::move(text));
+}
+std::size_t set_labels(TreeHandle h,std::vector<LabelUpdate> updates){
+    if(updates.size()>max_nodes)throw std::runtime_error("UI label batch exceeds 8192 updates.");
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    std::array<std::uint16_t,max_nodes> indexes;
+    t.batch_widgets(updates,indexes,[&](const Widget& w,const LabelUpdate& u){t.validate_label(w,u.text);});
+    std::size_t changed=0;
+    for(std::size_t i=0;i<updates.size();++i)changed+=t.set_label(t.widgets[indexes[i]],std::move(updates[i].text));
+    return changed;
 }
 bool set_value(TreeHandle h,NodeId id,std::string_view value){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_value(id,value);

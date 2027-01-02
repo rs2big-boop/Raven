@@ -5338,3 +5338,54 @@ TEST(GraphicsTest, SparseWidgetStyleScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"true 1\n[20, 30, 40]\ntrue 0 0\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, RetainedLabelAndEnabledBatchesPreserveStateAndDamage){
+    namespace u=gfx::ui;
+    using D=u::Direction;using W=u::WidgetKind;
+    auto t=u::create({D::Column,0,0,0,0,2}),ref=u::create({D::Column,0,0,0,0,2});
+    std::array<u::NodeId,5> ids{};
+    for(auto tree:{t,ref}){
+        for(std::size_t i=0;i<ids.size();++i)ids[i]=u::add(tree,0,{D::Leaf,0,30,0,0,0});
+        u::widget(tree,ids[0],{W::Label,"Before",true,false});
+        u::widget(tree,ids[1],{W::Switch,"Old choice",true,true});
+        u::widget(tree,ids[2],{W::Slider,"Amount",true,false});
+        u::widget(tree,ids[3],{W::TextField,"Input",true,false});
+        u::widget(tree,ids[4],{W::Button,"Action",true,false});
+        u::set_number(tree,ids[2],675);u::layout(tree,240,160);u::set_focus(tree,ids[4],false);u::damage_repaint(tree,true);
+    }
+    auto canvas=gfx::canvas(240,160),expected=gfx::canvas(240,160);
+    ASSERT_TRUE(u::render(t,canvas,true));ASSERT_TRUE(u::render(ref,expected,true));
+    const auto before=u::stats(t);
+    const std::vector<u::LabelUpdate> labels{{ids[0],"Status"},{ids[1],"New choice"},{ids[2],"Level"},{ids[0],"Ready"}};
+    const std::array<u::EnabledUpdate,3> enables{{{ids[4],false},{ids[1],false},{ids[1],true}}};
+    EXPECT_EQ(u::set_labels(t,labels),4u);
+    EXPECT_EQ(u::set_enabled_many(t,enables),3u);
+    for(const auto& entry:labels)u::set_label(ref,entry.node,entry.text);
+    for(auto entry:enables)u::set_enabled(ref,entry.node,entry.value);
+    EXPECT_EQ(u::stats(t).layout_passes,before.layout_passes);
+    EXPECT_EQ(u::stats(t).widget_capacity_bytes,before.widget_capacity_bytes);
+    EXPECT_TRUE(u::checked(t,ids[1]));EXPECT_EQ(u::number(t,ids[2]),675);
+    EXPECT_EQ(u::value(t,ids[3]),"Input");EXPECT_EQ(u::focused(t),u::no_node);
+    EXPECT_EQ(u::focused(t),u::focused(ref));EXPECT_FALSE(u::enabled(t,ids[4]));
+    EXPECT_THROW(u::set_labels(t,{{ids[0],"Never"},{ids[3],"Wrong"} }),std::runtime_error);
+    EXPECT_THROW(u::set_labels(t,{{ids[0],"Never"},{ids[2],std::string(257,'x')} }),std::runtime_error);
+    const std::array<u::EnabledUpdate,2> invalid{{{ids[4],true},{u::no_node,true}}};
+    EXPECT_THROW(u::set_enabled_many(t,invalid),std::runtime_error);
+    EXPECT_FALSE(u::enabled(t,ids[4]));
+    ASSERT_TRUE(u::render(t,canvas));ASSERT_TRUE(u::render(ref,expected,true));
+    for(int y=0;y<160;++y)for(int x=0;x<240;++x){ASSERT_EQ(gfx::get_pixel(canvas,x,y),gfx::get_pixel(expected,x,y));}
+    EXPECT_EQ(u::set_labels(t,{{ids[0],"Ready"},{ids[1],"New choice"}}),0u);
+    EXPECT_EQ(u::set_enabled_many(t,{}),0u);EXPECT_FALSE(u::render(t,canvas));
+    u::close(t);u::close(ref);gfx::close(canvas);gfx::close(expected);
+}
+
+TEST(GraphicsTest, RetainedLabelAndEnabledBatchScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);let a=gfx_ui_add(t,0,["leaf",0,30,0,0,0]);let b=gfx_ui_add(t,0,["leaf",0,30,0,0,0]);
+        gfx_ui_widget(t,a,["switch","Old",true,true]);gfx_ui_widget(t,b,["slider","Old",true,false]);
+        gfx_ui_set_number(t,b,590);gfx_ui_layout(t,200,60);gfx_ui_set_focus(t,a,false);
+        println(gfx_ui_set_labels(t,[[a,"New"],[b,"Level"],[a,"Ready"]]),gfx_ui_set_label(t,a,"Ready"));
+        println(gfx_ui_set_enabled_many(t,[[a,false],[a,true],[b,false]]),gfx_ui_checked(t,a),gfx_ui_number(t,b),gfx_ui_focused(t),gfx_ui_enabled(t,b));gfx_ui_close(t);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"3 false\n3 true 590 -1 false\n");EXPECT_EQ(ast.str(),vmout.str());
+}
