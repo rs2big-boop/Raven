@@ -1078,6 +1078,11 @@ void Interpreter::register_builtins() {
         return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
             Value(static_cast<double>(p.begin)),Value(static_cast<double>(p.end))}));
     });
+    def("gfx_ui_set_selection",4,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
+        return Value(graphics::ui::set_selection(ui_handle(a[0]),ui_node(a[1]),
+            static_cast<std::size_t>(gfx_int(a[2],"selection anchor",0,256)),
+            static_cast<std::size_t>(gfx_int(a[3],"selection caret",0,256))));
+    });
     def("gfx_ui_edit",2,[ui_handle,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
         if(!a[1].is_array()||a[1].as_array()->size()>graphics::max_text_events)
             throw std::runtime_error("UI edit requires a bounded array of text events.");

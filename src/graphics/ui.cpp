@@ -1209,6 +1209,23 @@ struct Tree {
         if(w.spec.label==value)return false;
         w.spec.label=std::move(value);return finish_value(w);
     }
+    bool set_selection(NodeId id,std::size_t anchor,std::size_t caret){
+        auto& w=require_widget(id);
+        if(w.spec.kind!=WidgetKind::TextField)
+            throw std::runtime_error("UI selection requires a text field.");
+        const auto& text=w.spec.label;
+        const auto valid=[&](std::size_t p){
+            return p<=text.size()&&(w.ascii||grapheme::at_or_after(text,p)==p);
+        };
+        if(!valid(anchor)||!valid(caret))
+            throw std::runtime_error("UI selection offsets must be UTF-8 grapheme boundaries within the field.");
+        const auto next_anchor=anchor==caret?no_anchor:static_cast<std::uint16_t>(anchor);
+        if(w.cursor==caret&&w.anchor==next_anchor&&!w.trailing&&!w.anchor_trailing)return false;
+        w.cursor=static_cast<std::uint16_t>(caret);w.anchor=next_anchor;
+        w.trailing=false;w.anchor_trailing=false;
+        if(drag==id)drag=no_node;
+        invalidate(id);return true;
+    }
     NodeId focused(){
         require_layout();
         return interactive(focus)?focus:no_node;
@@ -2270,6 +2287,9 @@ Selection selection(TreeHandle h,NodeId id){
     if(it==t.widgets.end()||it->id!=id||it->spec.kind!=WidgetKind::TextField)
         throw std::runtime_error("UI selection requires a text field.");
     return it->range();
+}
+bool set_selection(TreeHandle h,NodeId id,std::size_t anchor,std::size_t caret){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_selection(id,anchor,caret);
 }
 int number(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);

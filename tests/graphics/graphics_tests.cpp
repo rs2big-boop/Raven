@@ -6972,3 +6972,30 @@ TEST(GraphicsTest, Mesh4PickDenseCachePreservesNearClipAndReleasesScratch){
     gfx::close_mesh4(sparse);gfx::close_mesh4(dense);gfx::close(frame);
     if(base.count==0)EXPECT_EQ(gfx::mesh_resources().scratch_bytes,0u);
 }
+
+TEST(GraphicsTest, ProgrammaticTextSelectionRequiresGraphemeBoundaries){
+    namespace u=gfx::ui;using D=u::Direction;using W=u::WidgetKind;
+    auto t=u::create({D::Column,0,0,0,0,2});auto a=u::add(t,0,{D::Leaf,0,40,0,0,0}),b=u::add(t,0,{D::Leaf,0,40,0,0,0});
+    const std::string text="A\xcc\x81" "\xf0\x9f\x87\xae\xf0\x9f\x87\xb1" "Z";
+    u::widget(t,a,{W::TextField,text,true,false});u::widget(t,b,{W::TextField,"Other",false,false});u::layout(t,220,84);
+    u::damage_repaint(t,true);auto c=gfx::canvas(220,84);ASSERT_TRUE(u::render(t,c,true));EXPECT_EQ(u::focused(t),u::no_node);
+    EXPECT_TRUE(u::set_selection(t,a,11,3));EXPECT_EQ(u::focused(t),u::no_node);
+    EXPECT_EQ(u::selection(t,a).begin,3u);EXPECT_EQ(u::selection(t,a).end,11u);EXPECT_EQ(u::caret(t,a).byte,3u);
+    EXPECT_THROW(u::set_selection(t,a,1,11),std::runtime_error);
+    EXPECT_THROW(u::set_selection(t,a,3,4),std::runtime_error);
+    EXPECT_THROW(u::set_selection(t,a,13,0),std::runtime_error);
+    EXPECT_EQ(u::selection(t,a).begin,3u);EXPECT_EQ(u::selection(t,a).end,11u);EXPECT_EQ(u::caret(t,a).byte,3u);
+    EXPECT_TRUE(u::set_selection(t,b,0,3));EXPECT_FALSE(u::enabled(t,b));EXPECT_EQ(u::focused(t),u::no_node);
+    ASSERT_TRUE(u::set_focus(t,a,false));ASSERT_TRUE(u::render(t,c));EXPECT_FALSE(u::set_selection(t,a,11,3));EXPECT_FALSE(u::render(t,c));
+    ASSERT_TRUE(u::edit(t,std::array{gfx::TextEdit{gfx::EditAction::Insert,"X"}}));EXPECT_EQ(u::value(t,a),"A\xcc\x81" "XZ");EXPECT_EQ(u::selection(t,a).begin,4u);EXPECT_EQ(u::selection(t,a).end,4u);
+    EXPECT_TRUE(u::set_selection(t,a,0,0));EXPECT_EQ(u::caret(t,a).byte,0u);EXPECT_FALSE(u::set_selection(t,a,0,0));
+    u::close(t);gfx::close(c);
+}
+TEST(GraphicsTest, ProgrammaticTextSelectionBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);let a=gfx_ui_add(t,0,["leaf",0,30,0,0,0]);gfx_ui_widget(t,a,["text","Á🇮🇱Z",true,false]);gfx_ui_layout(t,220,30);
+        println(gfx_ui_set_selection(t,a,11,3),gfx_ui_selection(t,a),gfx_ui_caret(t,a)[0],gfx_ui_focused(t));
+        println(gfx_ui_set_selection(t,a,11,3),gfx_ui_set_selection(t,a,0,0),gfx_ui_selection(t,a));gfx_ui_close(t);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"true [3, 11] 3 -1\nfalse true [0, 0]\n");EXPECT_EQ(ast.str(),out.str());
+}

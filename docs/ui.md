@@ -446,6 +446,16 @@ the range. Logical arrows collapse to the corresponding logical
 endpoint; visual arrows choose the endpoint on the requested screen
 side. A plain Home/End moves to the respective logical boundary.
 
+Use `gfx_ui_set_selection(tree,node,anchor_byte,caret_byte)` to set a
+text-field selection or insertion caret programmatically. Both offsets
+must be logical UTF-8 byte positions on Unicode 17 grapheme boundaries;
+an equal pair collapses the selection and a reversed pair preserves the
+active caret direction. Invalid offsets do not modify the field. The
+operation works without focus or activation, resets mixed-direction
+visual affinity to the default logical position and returns whether the
+retained caret/selection changed. It does not emit a user edit event,
+rewrite text, or relayout the tree.
+
 Insert replaces the selected range atomically, subject to the 256-byte
 limit after replacement. Backspace/Delete remove the entire selection.
 Mixed-direction selection may be drawn as multiple disjoint highlighted

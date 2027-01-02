@@ -189,6 +189,8 @@ std::size_t set_numbers(TreeHandle,std::span<const NumberUpdate>);
 
 struct Selection {std::size_t begin,end;};
 Selection selection(TreeHandle,NodeId);
+// Logical UTF-8 byte offsets on grapheme boundaries; does not change focus.
+bool set_selection(TreeHandle,NodeId,std::size_t anchor,std::size_t caret);
 font::CaretPosition caret(TreeHandle,NodeId); // content-relative visual x
 // Applies an ordered batch to the currently focused enabled text field.
 // Text and logical caret follow Unicode 17 default extended grapheme boundaries.
