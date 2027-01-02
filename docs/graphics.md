@@ -1315,6 +1315,12 @@ coordinates), `projected` (3D world point on the camera ray), and
 Homogeneous ray equations solve the original weights before the 4D
 perspective divide; testing the near-W half-space directly avoids
 ill-conditioned projected fan vertices when a face crosses it.
+For dense meshes (at least 64 vertices and 1.5 faces per vertex), ray
+terms are computed once per vertex in reusable bounded scratch, rather
+than recalculated per adjacent face. The original transformed 4D points
+remain available for exact barycentric recovery. Sparse meshes use the
+existing direct path. Scratch is included in mesh resource diagnostics
+and released when the last retained 4D mesh closes.
 Both perspective and orthographic 3D cameras work; nearer faces win,
 and exact depth ties favor the earlier face. The hit tests geometry,
 not other objects, culling, or the depth buffer. No destination pixels,

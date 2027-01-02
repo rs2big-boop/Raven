@@ -6949,3 +6949,26 @@ TEST(GraphicsTest, RetainedTextValueBatchBuiltinsMatchSerializedVM){
     )RVN";
     Lexer l(source);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"2 New חדש true false\n0\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, Mesh4PickDenseCachePreservesNearClipAndReleasesScratch){
+    const auto base=gfx::mesh_resources();
+    const gfx::Vec4 a{-1,-1,0,0},b{1,-1,0,1},c{0,1,0,6};
+    const gfx::Color color{200,130,90,255};
+    auto sparse=gfx::create_mesh4({a,b,c},{{{0,1,2},color}});
+    std::vector<gfx::Vec4> points;for(int i=0;i<24;++i){points.push_back(a);points.push_back(b);points.push_back(c);}
+    std::vector<gfx::MeshFace> faces;for(int i=0;i<144;++i){const auto k=static_cast<std::size_t>(i%24*3);faces.push_back({{k,k+1,k+2},color});}
+    auto dense=gfx::create_mesh4(points,faces);auto frame=gfx::canvas(300,200);
+    const gfx::Vec4 scale{1,1,1,1},translate{0,0,0,0};const std::array<double,6> angles{};
+    for(bool ortho:{false,true}){
+        gfx::set_camera(frame,{{0,0,-5},{0,0,0},{0,1,0},60,.1,50,ortho?4.:0.});
+        const auto p=gfx::project3(frame,*gfx::project4({0,-.2,0,2.7},5));ASSERT_TRUE(p);
+        auto before=gfx::canvas_revision(frame);auto x=gfx::pick_mesh4(frame,sparse,{p->x,p->y},scale,angles,translate,5);
+        auto y=gfx::pick_mesh4(frame,dense,{p->x,p->y},scale,angles,translate,5);
+        ASSERT_TRUE(x&&y);EXPECT_EQ(x->face,y->face);EXPECT_EQ(x->depth,y->depth);
+        EXPECT_EQ(x->position.x,y->position.x);EXPECT_EQ(x->position.y,y->position.y);EXPECT_EQ(x->position.w,y->position.w);
+        EXPECT_EQ(x->barycentric.x,y->barycentric.x);EXPECT_EQ(x->barycentric.y,y->barycentric.y);EXPECT_EQ(x->barycentric.z,y->barycentric.z);
+        EXPECT_EQ(gfx::canvas_revision(frame),before);EXPECT_GE(gfx::mesh_resources().scratch_bytes,72*sizeof(gfx::Vec4)+72*4*sizeof(long double));
+    }
+    gfx::close_mesh4(sparse);gfx::close_mesh4(dense);gfx::close(frame);
+    if(base.count==0)EXPECT_EQ(gfx::mesh_resources().scratch_bytes,0u);
+}

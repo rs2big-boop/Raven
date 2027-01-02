@@ -451,6 +451,7 @@ struct RetainedTileMap {
 struct CompactAnimationFrame {int x,y,width,height;std::uint32_t end_ms;};
 static_assert(sizeof(CompactAnimationFrame)==20);
 struct RetainedAnimation {Handle atlas;int atlas_width,atlas_height;std::vector<CompactAnimationFrame> frames;};
+struct MeshPick4Homogeneous {long double u,v,z,denominator;};
 class Engine {
 public:
     std::mutex mutex;
@@ -463,6 +464,7 @@ public:
     std::unordered_map<Handle,RetainedAnimation> animations;
     std::size_t animation_bytes=0;
     std::vector<Vec4> mesh4_scratch;
+    std::vector<MeshPick4Homogeneous> mesh4_pick_scratch; // dense ray queries, engine lock
     std::vector<Vec3> mesh_view_scratch; // shared under the engine mutex
     std::vector<Vec3> mesh_smooth_scratch; // opt-in transformed vertex normals
     std::size_t mesh_bytes=0;
@@ -3622,7 +3624,8 @@ Mesh3Stats mesh3_stats(Handle id){
 MeshResourceStats mesh_resources(){
     auto& e=engine();std::lock_guard lock(e.mutex);
     return {e.meshes.size()+e.meshes4.size(),e.mesh_bytes,
-            (e.mesh_view_scratch.capacity()+e.mesh_smooth_scratch.capacity())*sizeof(Vec3)+e.mesh4_scratch.capacity()*sizeof(Vec4)};
+            (e.mesh_view_scratch.capacity()+e.mesh_smooth_scratch.capacity())*sizeof(Vec3)+e.mesh4_scratch.capacity()*sizeof(Vec4)+
+            e.mesh4_pick_scratch.capacity()*sizeof(MeshPick4Homogeneous)};
 }
 void textured_mesh3(Handle dst,Handle src,std::span<const Vec3> points,
                     std::span<const Vec2> uvs,std::span<const TexturedMeshFace> faces) {
@@ -4138,7 +4141,10 @@ Handle create_mesh4(std::vector<Vec4> vertices,std::vector<MeshFace> faces){
 void close_mesh4(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);
     const auto& mesh=e.get_mesh4(id);e.mesh_bytes-=mesh.bytes();e.meshes4.erase(id);
-    if(e.meshes4.empty())std::vector<Vec4>().swap(e.mesh4_scratch);
+    if(e.meshes4.empty()){
+        std::vector<Vec4>().swap(e.mesh4_scratch);
+        std::vector<MeshPick4Homogeneous>().swap(e.mesh4_pick_scratch);
+    }
 }
 Mesh4Stats mesh4_stats(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);const auto& mesh=e.get_mesh4(id);
@@ -4259,7 +4265,6 @@ std::optional<MeshPick4> pick_mesh4_locked(Engine& e,const Canvas& canvas,const 
     // Solve the camera ray equations in homogeneous 4D projection
     // coordinates. This avoids huge projected fan vertices when a face
     // crosses the W near plane and keeps original barycentric weights.
-    struct Homogeneous {long double u,v,z,denominator;};
     const auto homogeneous=[&](Vec4 p){
         const long double d=static_cast<long double>(distance)-p.w;
         const long double x=static_cast<long double>(distance)*p.x-d*view.eye.x,
@@ -4267,15 +4272,25 @@ std::optional<MeshPick4> pick_mesh4_locked(Engine& e,const Canvas& canvas,const 
                           z=static_cast<long double>(distance)*p.z-d*view.eye.z;
         const auto dot_h=[&](Vec3 v){return x*v.x+y*v.y+z*v.z;};
         const long double vz=dot_h(view.forward);
-        return Homogeneous{dot_h(view.right)-d*origin.x-vz*direction.x,
-                           dot_h(view.up)-d*origin.y-vz*direction.y,vz,d};
+        return MeshPick4Homogeneous{dot_h(view.right)-d*origin.x-vz*direction.x,
+                                    dot_h(view.up)-d*origin.y-vz*direction.y,vz,d};
     };
+    // A dense mesh reuses vertex ray-plane terms across adjacent faces.
+    // Keep the original world scratch intact for exact barycentric recovery.
+    // Sparse and very small assets do not allocate the extra cache.
+    const bool cache=points.size()>=64&&mesh.faces.size()>=points.size()+points.size()/2;
+    auto& terms=e.mesh4_pick_scratch;
+    if(cache){
+        terms.resize(points.size());
+        for(std::size_t i=0;i<points.size();++i)terms[i]=homogeneous(points[i]);
+    }
+    const auto term=[&](std::size_t index){return cache?terms[index]:homogeneous(points[index]);};
     std::optional<MeshPick4> best;
     for(std::size_t face=0;face<mesh.faces.size();++face){
         const auto& f=mesh.faces[face];
         const std::array<Vec4,3> input{points[f.indices[0]],points[f.indices[1]],points[f.indices[2]]};
         if(input[0].w>max_w&&input[1].w>max_w&&input[2].w>max_w)continue;
-        const auto h0=homogeneous(input[0]),h1=homogeneous(input[1]),h2=homogeneous(input[2]);
+        const auto h0=term(f.indices[0]),h1=term(f.indices[1]),h2=term(f.indices[2]);
         const long double u1=h1.u-h0.u,u2=h2.u-h0.u,v1=h1.v-h0.v,v2=h2.v-h0.v;
         const long double det=u1*v2-u2*v1;
         if(!std::isfinite(det)||std::abs(det)<=epsilon*std::hypot(u1,v1)*std::hypot(u2,v2))continue;
