@@ -1136,3 +1136,10 @@ underlying pixels in the hole. Rounded corners clamp radius before
 subtracting thickness. Shape clipping does not change original
 geometry; fully clear pixels and empty shapes do not update revision.
 The scanline skips the full common interior hole.
+
+The compatibility `gfx_poll` snapshot preserves the same 19 named
+fields, four-field ordered events (five for wheel) and two-field
+text events; event rows now reserve their exact final capacity,
+and the owned snapshot text is moved into the script values. Map
+iteration order is unspecified. The direct `gfx_ui_poll` route
+still avoids constructing this compatibility map.

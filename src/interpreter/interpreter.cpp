@@ -37,6 +37,7 @@
 #include "raven/concurrency/spawn_registry.hpp"
 #include "raven/concurrency/container_lock.hpp"
 #include "raven/graphics/geometry_input.hpp"
+#include "raven/graphics/input_value.hpp"
 #include "raven/platform/crypto.hpp"
 #include "raven/platform/http_client.hpp"
 #include "raven/platform/sockets.hpp"
@@ -1411,42 +1412,7 @@ void Interpreter::register_builtins() {
         return Value(graphics::ordered_clipboard_input(gfx_handle(a[0]),ui_bool(a[1])));
     });
     def("gfx_poll", 1, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
-        const auto input=graphics::poll(gfx_handle(a[0]));
-        auto result=std::make_shared<std::unordered_map<std::string,Value>>();
-        (*result)["quit"]=Value(input.quit);(*result)["exposed"]=Value(input.exposed);
-        (*result)["resized"]=Value(input.resized);(*result)["resize_blocked"]=Value(input.resize_blocked);
-        (*result)["width"]=Value(input.width);(*result)["height"]=Value(input.height);
-        (*result)["mouse_x"]=Value(static_cast<double>(input.mouse_x));
-        (*result)["mouse_y"]=Value(static_cast<double>(input.mouse_y));
-        (*result)["mouse_buttons"]=Value(static_cast<double>(input.mouse_buttons));
-        (*result)["mouse_pressed"]=Value(static_cast<double>(input.mouse_pressed));
-        (*result)["mouse_released"]=Value(static_cast<double>(input.mouse_released));
-        (*result)["left_press_x"]=Value(static_cast<double>(input.left_press_x));
-        (*result)["left_press_y"]=Value(static_cast<double>(input.left_press_y));
-        (*result)["left_release_x"]=Value(static_cast<double>(input.left_release_x));
-        (*result)["left_release_y"]=Value(static_cast<double>(input.left_release_y));
-        auto events=std::make_shared<std::vector<Value>>();
-        events->reserve(input.text_events.size());
-        for(const auto& event:input.text_events){
-            auto entry=std::make_shared<std::vector<Value>>();
-            entry->emplace_back(static_cast<double>(event.action));
-            entry->emplace_back(event.text);events->emplace_back(entry);
-        }
-        (*result)["text_events"]=Value(events);
-        (*result)["text_overflow"]=Value(input.text_overflow);
-        auto ordered=std::make_shared<std::vector<Value>>();
-        ordered->reserve(input.ui_events.size());
-        for(const auto& e:input.ui_events){
-            auto entry=std::make_shared<std::vector<Value>>();
-            entry->emplace_back(static_cast<double>(e.action));
-            entry->emplace_back(static_cast<double>(e.x));entry->emplace_back(static_cast<double>(e.y));
-            entry->emplace_back(e.text);
-            if(e.action==graphics::UiAction::Wheel)entry->emplace_back(static_cast<double>(e.delta));
-            ordered->emplace_back(entry);
-        }
-        (*result)["ui_events"]=Value(ordered);
-        (*result)["ui_overflow"]=Value(input.ui_overflow);
-        return Value(result);
+        return graphics::script_input::poll_value(graphics::poll(gfx_handle(a[0])));
     });
     def("gfx_key", 2, [gfx_handle](Interpreter&, const std::vector<Value>& a) -> Value {
         if (!a[1].is_string()) throw std::runtime_error("gfx_key expects a key name.");

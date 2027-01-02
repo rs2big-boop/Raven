@@ -21,6 +21,7 @@
 #include "raven/graphics/grapheme.hpp"
 #include "raven/graphics/obj.hpp"
 #include "raven/graphics/input_state.hpp"
+#include "raven/graphics/input_value.hpp"
 #include "raven/graphics/sdl2_events.hpp"
 #ifdef __linux__
 #include <dlfcn.h>
@@ -6168,4 +6169,25 @@ TEST(GraphicsTest, BorderWidgetStyleBuiltinMatchesSerializedVM){
     Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"true true [190, 80, 40]\ntrue 0\n");EXPECT_EQ(ast.str(),out.str());
+}
+
+TEST(GraphicsTest, PackedPollSnapshotPreservesOwnedTextAndOrderedEvents){
+    gfx::Input input;input.quit=true;input.resized=true;input.width=320;input.height=240;
+    input.mouse_x=-3;input.mouse_y=4;input.mouse_buttons=1;input.left_press_x=17;
+    input.text_overflow=true;input.ui_overflow=true;
+    const std::string payload("a\0b",3);
+    input.text_events.push_back({gfx::EditAction::Insert,payload});
+    input.ui_events.emplace_back(gfx::UiAction::Insert,1,2,payload);
+    input.ui_events.emplace_back(gfx::UiAction::Wheel,3,4,"",-17);
+    auto v=gfx::script_input::poll_value(std::move(input));const auto m=v.as_map();
+    ASSERT_EQ(m->size(),19u);EXPECT_TRUE(m->at("quit").as_bool());EXPECT_TRUE(m->at("resized").as_bool());
+    EXPECT_EQ(m->at("width").as_number(),320);EXPECT_EQ(m->at("mouse_x").as_number(),-3);
+    EXPECT_TRUE(m->at("text_overflow").as_bool());EXPECT_TRUE(m->at("ui_overflow").as_bool());
+    const auto text=m->at("text_events").as_array(),events=m->at("ui_events").as_array();
+    ASSERT_EQ(text->size(),1u);ASSERT_EQ(events->size(),2u);
+    const auto first=(*events)[0].as_array(),second=(*events)[1].as_array(),row=(*text)[0].as_array();
+    ASSERT_EQ(first->size(),4u);ASSERT_EQ(second->size(),5u);ASSERT_EQ(row->size(),2u);
+    EXPECT_EQ((*first)[3].as_string(),payload);EXPECT_EQ((*row)[1].as_string(),payload);
+    EXPECT_EQ((*second)[4].as_number(),-17);EXPECT_EQ((*first)[1].as_number(),1);
+    EXPECT_GE(first->capacity(),4u);EXPECT_GE(second->capacity(),5u);EXPECT_GE(row->capacity(),2u);
 }
