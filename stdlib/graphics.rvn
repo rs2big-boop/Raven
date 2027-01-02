@@ -390,3 +390,8 @@ fn graphics_ui_style(tree,node,style) { return gfx_ui_style(tree,node,style); }
 fn graphics_ui_set_enabled_many(tree,updates) { return gfx_ui_set_enabled_many(tree,updates); }
 fn graphics_ui_set_label(tree,node,text) { return gfx_ui_set_label(tree,node,text); }
 fn graphics_ui_set_labels(tree,updates) { return gfx_ui_set_labels(tree,updates); }
+
+fn graphics_tilemap_create(atlas,tile_width,tile_height,columns,rows,cells){return gfx_tilemap_create(atlas,tile_width,tile_height,columns,rows,cells);}
+fn graphics_tilemap_update(map,updates){return gfx_tilemap_update(map,updates);}
+fn graphics_draw_tilemap(canvas,map,x,y,width,height,opacity=255){return gfx_tilemap_draw(canvas,map,x,y,width,height,opacity);}
+fn graphics_tilemap_close(map){gfx_tilemap_close(map);}

@@ -1494,6 +1494,47 @@ void Interpreter::register_builtins() {
         }
         graphics::blit_sprite_layers(gfx_handle(a[0]),sprites);return Value();
     });
+    def("gfx_tilemap_create",6,[gfx_handle,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        if(!a[5].is_array()||!a[5].as_array())throw std::runtime_error("Tile map cells require a flat array.");
+        const auto array=a[5].as_array();std::vector<std::int32_t> tiles;
+        {
+            std::lock_guard lock(concurrency::ContainerLock::get_mutex(array.get()));
+            if(array->size()>graphics::max_tilemap_cells)throw std::runtime_error("Tile map cell capacity exceeded.");
+            tiles.reserve(array->size());
+            for(const auto& item:*array)tiles.push_back(gfx_int(item,"tile index",-1,16777215));
+        }
+        return Value(static_cast<double>(graphics::create_tilemap(gfx_handle(a[0]),
+            gfx_int(a[1],"tile width",1,4096),gfx_int(a[2],"tile height",1,4096),
+            gfx_int(a[3],"map columns",1,4096),gfx_int(a[4],"map rows",1,4096),tiles)));
+    });
+    def("gfx_tilemap_update",2,[gfx_handle,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto entries=graphics::script_input::bounded(a[1],graphics::max_tilemap_updates,"Tile updates require a bounded array.");
+        std::vector<graphics::TileUpdate> updates;updates.reserve(entries.size());
+        for(const auto& entry:entries){
+            const auto row=graphics::script_input::fixed<3>(entry,"Tile update requires [column,row,index].");
+            updates.push_back({gfx_int(row[0],"tile column",0,4095),gfx_int(row[1],"tile row",0,4095),gfx_int(row[2],"tile index",-1,16777215)});
+        }
+        return Value(static_cast<double>(graphics::update_tilemap(gfx_handle(a[0]),updates)));
+    });
+    def("gfx_tilemap_at",3,[gfx_handle,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(static_cast<double>(graphics::tilemap_at(gfx_handle(a[0]),gfx_int(a[1],"tile column",0,4095),gfx_int(a[2],"tile row",0,4095))));
+    });
+    def("gfx_tilemap_draw",7,[gfx_handle,gfx_coord,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(static_cast<double>(graphics::draw_tilemap(gfx_handle(a[0]),gfx_handle(a[1]),
+            gfx_coord(a[2]),gfx_coord(a[3]),gfx_int(a[4],"draw tile width",1,4096),gfx_int(a[5],"draw tile height",1,4096),
+            static_cast<std::uint8_t>(gfx_int(a[6],"tile opacity",0,255)))));
+    });
+    def("gfx_tilemap_stats",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto stats=graphics::tilemap_stats(gfx_handle(a[0]));auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*m)["columns"]=Value(stats.columns);(*m)["rows"]=Value(stats.rows);(*m)["storage_bytes"]=Value(static_cast<double>(stats.storage_bytes));return Value(m);
+    });
+    def("gfx_tilemap_resources",0,[](Interpreter&,const std::vector<Value>&)->Value{
+        const auto stats=graphics::tilemap_resources();auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*m)["count"]=Value(static_cast<double>(stats.count));(*m)["storage_bytes"]=Value(static_cast<double>(stats.storage_bytes));return Value(m);
+    });
+    def("gfx_tilemap_close",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
+        graphics::close_tilemap(gfx_handle(a[0]));return Value();
+    });
     def("gfx_blit_rotated_sprites",3,[gfx_handle,gfx_coord,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
         if(!a[2].is_array()||!a[2].as_array())throw std::runtime_error("Rotated sprite batch expects a bounded array.");
         std::vector<Value> entries;

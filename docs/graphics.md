@@ -789,3 +789,23 @@ Use `gfx_mesh3_draw_wireframe(canvas,mesh,scale,angles,translation,r,g,b)` or `g
 ### Ordered multi-atlas sprite layers
 
 `gfx_blit_sprite_layers(dst,commands)` accepts `[source,sx,sy,sw,sh,x,y,w,h,opacity]` (optional final two booleans flip X/Y) per command. Different live source canvases may be mixed in one call with exact submission order, straight-alpha compositing, clipping and integer nearest sampling. A common 65,536-command and 64 Mi-pixel covered-area budget spans every source. Every handle and rectangle is validated before target mutation, including invisible and zero-opacity commands; destination aliases are rejected. The raster loop shares the single-atlas sampler, caches consecutive source lookups, and allocates no command plan. Empty/fully clipped batches do not dirty the canvas. A visible batch advances one revision with unioned upload damage. This is CPU-side compositing, not GPU instancing or source ownership.
+
+
+### Retained 2D tile maps
+
+`gfx_tilemap_create(atlas,tile_width,tile_height,columns,rows,cells)`
+stores a flat row-major integer map with up to 1,048,576 cells. Index
+0 is the first complete atlas tile and -1 is empty; trailing partial
+atlas tiles are ignored. Each retained cell uses four bytes; 32 maps
+and 16 MiB of combined cell storage are allowed. The atlas is borrowed:
+keep it live at its creation dimensions until the map is no longer used.
+
+`gfx_tilemap_draw(canvas,map,x,y,width,height,opacity)` places the map
+at integer screen origin (use a negative origin for camera scrolling),
+scales tiles by integer nearest sampling, and visits only visible rows
+and columns. It returns the number of nonempty painted cells, preserves
+submission ordering/straight alpha, and updates canvas damage once.
+`gfx_tilemap_update(map,[[column,row,index],...])` applies up to 65,536
+validated ordered changes with duplicate sequential semantics.
+`gfx_tilemap_at`, `gfx_tilemap_stats`, `gfx_tilemap_resources` and
+`gfx_tilemap_close` expose cell access, storage and explicit cleanup.

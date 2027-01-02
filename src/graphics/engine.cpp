@@ -407,6 +407,11 @@ struct RetainedMesh4 {
     }
 };
 
+struct RetainedTileMap {
+    Handle atlas;
+    int atlas_width,atlas_height,tile_width,tile_height,atlas_cols,atlas_rows,columns,rows;
+    std::vector<std::uint32_t> tiles;
+};
 class Engine {
 public:
     std::mutex mutex;
@@ -414,6 +419,8 @@ public:
     std::unordered_map<Handle, Canvas> canvases;
     std::unordered_map<Handle, RetainedMesh3> meshes;
     std::unordered_map<Handle, RetainedMesh4> meshes4;
+    std::unordered_map<Handle, RetainedTileMap> tilemaps;
+    std::size_t tilemap_bytes=0;
     std::vector<Vec4> mesh4_scratch;
     std::vector<Vec3> mesh_view_scratch; // shared under the engine mutex
     std::size_t mesh_bytes=0;
@@ -510,6 +517,11 @@ public:
         auto it = canvases.find(handle);
         if (it == canvases.end()) throw std::runtime_error("Invalid or closed graphics handle.");
         it->second.require_owner();
+        return it->second;
+    }
+    RetainedTileMap& get_tilemap(Handle handle){
+        auto it=tilemaps.find(handle);
+        if(it==tilemaps.end())throw std::runtime_error("Invalid or closed tile map handle.");
         return it->second;
     }
     const RetainedMesh3& get_mesh(Handle handle) const {
@@ -1998,6 +2010,100 @@ void blit_sprite_layers(Handle dst,std::span<const SourcedSprite> sprites){
     for(const auto& item:sprites)
         raster_sprite(d,lookup(item.source),item.sprite,sprite_clip(d,item.sprite));
 }
+Handle create_tilemap(Handle atlas,int tw,int th,int columns,int rows,std::span<const std::int32_t> tiles){
+    if(tw<1||th<1||tw>4096||th>4096||columns<1||rows<1||columns>4096||rows>4096||
+       static_cast<std::uint64_t>(columns)*rows>max_tilemap_cells||
+       tiles.size()!=static_cast<std::size_t>(columns)*rows)
+        throw std::runtime_error("Invalid tile map dimensions or cell count.");
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& source=e.get(atlas);
+    const int ac=source.width/tw,ar=source.height/th;
+    if(!ac||!ar)throw std::runtime_error("Tile atlas requires at least one complete tile.");
+    const auto limit=static_cast<std::uint32_t>(ac*ar);
+    for(const auto value:tiles)if(value< -1||(value>=0&&static_cast<std::uint32_t>(value)>=limit))
+        throw std::runtime_error("Tile index is outside the atlas.");
+    const auto bytes=tiles.size()*sizeof(std::uint32_t);
+    if(e.tilemaps.size()>=max_tilemaps||bytes>max_tilemap_total_bytes-e.tilemap_bytes)
+        throw std::runtime_error("Retained tile map capacity exceeded.");
+    if(!e.next||e.next>static_cast<Handle>(std::numeric_limits<int>::max()))
+        throw std::runtime_error("Graphics handle space exhausted.");
+    RetainedTileMap map{atlas,source.width,source.height,tw,th,ac,ar,columns,rows,{}};
+    map.tiles.reserve(tiles.size());
+    for(auto tile:tiles)map.tiles.push_back(static_cast<std::uint32_t>(tile));
+    const auto capacity=map.tiles.capacity()*sizeof(std::uint32_t);
+    if(capacity>max_tilemap_total_bytes-e.tilemap_bytes)throw std::runtime_error("Retained tile map capacity exceeded.");
+    const auto id=e.next;e.tilemaps.emplace(id,std::move(map));++e.next;e.tilemap_bytes+=capacity;return id;
+}
+std::size_t update_tilemap(Handle id,std::span<const TileUpdate> updates){
+    if(updates.size()>max_tilemap_updates)throw std::runtime_error("Tile update batch capacity exceeded.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& map=e.get_tilemap(id);
+    const auto limit=map.atlas_cols*map.atlas_rows;
+    for(auto u:updates){
+        if(u.column<0||u.row<0||u.column>=map.columns||u.row>=map.rows||u.tile< -1||u.tile>=limit)
+            throw std::runtime_error("Invalid tile update.");
+    }
+    std::size_t changed=0;
+    for(auto u:updates){
+        auto& target=map.tiles[static_cast<std::size_t>(u.row)*map.columns+u.column];
+        const auto value=static_cast<std::uint32_t>(u.tile);
+        if(target!=value){target=value;++changed;}
+    }
+    return changed;
+}
+std::int32_t tilemap_at(Handle id,int column,int row){
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& map=e.get_tilemap(id);
+    if(column<0||row<0||column>=map.columns||row>=map.rows)throw std::runtime_error("Tile coordinate is outside the map.");
+    auto index=map.tiles[static_cast<std::size_t>(row)*map.columns+column];
+    return index==std::numeric_limits<std::uint32_t>::max()?-1:static_cast<std::int32_t>(index);
+}
+TileMapStats tilemap_stats(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& map=e.get_tilemap(id);
+    return {map.columns,map.rows,map.tiles.capacity()*sizeof(std::uint32_t)};
+}
+TileMapResourceStats tilemap_resources(){
+    auto& e=engine();std::lock_guard lock(e.mutex);return {e.tilemaps.size(),e.tilemap_bytes};
+}
+void close_tilemap(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& map=e.get_tilemap(id);
+    e.tilemap_bytes-=map.tiles.capacity()*sizeof(std::uint32_t);e.tilemaps.erase(id);
+}
+std::size_t draw_tilemap(Handle dst,Handle id,int x,int y,int width,int height,std::uint8_t opacity){
+    if(width<1||width>4096||height<1||height>4096)throw std::runtime_error("Invalid tile destination size.");
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& map=e.get_tilemap(id);
+    if(dst==map.atlas)throw std::runtime_error("Tile map requires distinct atlas and destination.");
+    auto& d=e.get(dst);const auto& source=e.get(map.atlas);
+    if(source.width!=map.atlas_width||source.height!=map.atlas_height)
+        throw std::runtime_error("Tile atlas dimensions changed; recreate the map.");
+    if(!opacity)return 0;
+    // Bounds are computed in int64; only visible origins are converted to
+    // int. Tile rectangles never overlap, bounding covered pixels by canvas.
+    const auto first=[](int origin,int step,int count){
+        return static_cast<int>(std::clamp<std::int64_t>(-static_cast<std::int64_t>(origin)/step,0,count));
+    };
+    const auto end=[](int origin,int step,int extent,int count){
+        const auto distance=static_cast<std::int64_t>(extent)-origin;
+        return distance<=0?0:static_cast<int>(std::min<std::int64_t>(count,(distance+step-1)/step));
+    };
+    const int left=first(x,width,map.columns),right=end(x,width,d.width,map.columns);
+    const int top=first(y,height,map.rows),bottom=end(y,height,d.height,map.rows);
+    if(left>=right||top>=bottom)return 0;
+    std::uint64_t pixels=0;std::optional<UiDamage> damage;std::size_t count=0;
+    for(int row=top;row<bottom;++row)for(int column=left;column<right;++column){
+        const auto tile=map.tiles[static_cast<std::size_t>(row)*map.columns+column];
+        if(tile==std::numeric_limits<std::uint32_t>::max())continue;
+        const Sprite sprite{static_cast<int>(tile%map.atlas_cols)*map.tile_width,
+            static_cast<int>(tile/map.atlas_cols)*map.tile_height,map.tile_width,map.tile_height,
+            static_cast<int>(static_cast<std::int64_t>(x)+static_cast<std::int64_t>(column)*width),
+            static_cast<int>(static_cast<std::int64_t>(y)+static_cast<std::int64_t>(row)*height),
+            width,height,opacity};
+        const auto clip=sprite_clip(d,sprite);
+        if(clip.x0>=clip.x1||clip.y0>=clip.y1)continue;
+        include_sprite_damage(sprite,clip,pixels,damage);
+        raster_sprite(d,source,sprite,clip);++count;
+    }
+    if(damage)d.mark_ui(damage);
+    return count;
+}
+
 namespace {
 constexpr std::int64_t rotation_one=1ll<<24,rotation_two=2*rotation_one;
 struct RasterRotation {std::int64_t cosine,sine,cx2,cy2;SpriteClip clip;};

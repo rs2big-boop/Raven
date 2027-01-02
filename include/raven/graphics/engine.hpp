@@ -233,6 +233,27 @@ void blit_sprite_layers(Handle destination,std::span<const SourcedSprite>);
 struct RotatedSprite {Sprite sprite;double degrees=0;};
 void blit_rotated_sprites(Handle destination,Handle source,std::span<const RotatedSprite>);
 
+// Retained compact rectangular tile map: indices are row-major atlas cells,
+// -1 denotes empty. The caller owns the borrowed atlas canvas.
+inline constexpr std::size_t max_tilemap_cells=1024u*1024u;
+inline constexpr std::size_t max_tilemap_total_bytes=16u*1024u*1024u;
+inline constexpr std::size_t max_tilemaps=32;
+inline constexpr std::size_t max_tilemap_updates=65536;
+Handle create_tilemap(Handle atlas,int tile_width,int tile_height,int columns,int rows,
+                      std::span<const std::int32_t> tiles);
+struct TileUpdate {int column,row;std::int32_t tile;};
+std::size_t update_tilemap(Handle,std::span<const TileUpdate>);
+std::int32_t tilemap_at(Handle,int column,int row);
+struct TileMapStats {int columns,rows;std::size_t storage_bytes;};
+TileMapStats tilemap_stats(Handle);
+struct TileMapResourceStats {std::size_t count,storage_bytes;};
+TileMapResourceStats tilemap_resources();
+// Integer nearest sampling and clipped visible rows only; source atlas
+// must still have its creation dimensions. Returns drawn nonempty cells.
+std::size_t draw_tilemap(Handle destination,Handle map,int x,int y,int width,int height,std::uint8_t opacity=255);
+void close_tilemap(Handle);
+
+
 
 // World-space geometry. Screen projection returns (x,y,view-depth), or
 // no value when the point is outside the near/far clipping planes.

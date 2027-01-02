@@ -5440,3 +5440,64 @@ TEST(GraphicsTest, ResponsiveLayoutBatchScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"2\n[0, 0, 100, 60] false true\n0 false\n");EXPECT_EQ(ast.str(),vmout.str());
 }
+
+TEST(GraphicsTest, RetainedTileMapMatchesSpritesAndValidatesUpdatesAtomically){
+    const auto before=gfx::tilemap_resources();
+    auto atlas=gfx::canvas(8,6),canvas=gfx::canvas(35,25),ref=gfx::canvas(35,25);
+    for(int y=0;y<6;++y)for(int x=0;x<8;++x)gfx::pixel(atlas,x,y,{static_cast<std::uint8_t>(x*29),static_cast<std::uint8_t>(y*37),static_cast<std::uint8_t>((x+y)*17),static_cast<std::uint8_t>(80+(x+y)*13)});
+    std::vector<std::int32_t> cells(7*5);for(std::size_t i=0;i<cells.size();++i)cells[i]=i%5==0?-1:static_cast<std::int32_t>(i%4);
+    auto map=gfx::create_tilemap(atlas,4,3,7,5,cells);
+    const auto stats=gfx::tilemap_stats(map);EXPECT_EQ(stats.columns,7);EXPECT_EQ(stats.rows,5);EXPECT_EQ(stats.storage_bytes,cells.size()*4);
+    EXPECT_EQ(gfx::tilemap_resources().count,before.count+1);
+    std::array<gfx::TileUpdate,3> patch{{{0,0,1},{0,0,2},{6,4,-1}}};
+    EXPECT_EQ(gfx::update_tilemap(map,patch),3u);cells[0]=2;cells[34]=-1;
+    const std::array<gfx::TileUpdate,2> invalid{{{0,0,3},{6,5,0}}};
+    EXPECT_THROW(gfx::update_tilemap(map,invalid),std::runtime_error);EXPECT_EQ(gfx::tilemap_at(map,0,0),2);
+    EXPECT_THROW(gfx::create_tilemap(atlas,4,3,7,5,std::span<const std::int32_t>(cells).first(3)),std::runtime_error);
+    for(auto origin:std::array<std::pair<int,int>,8>{{{0,0},{-3,-9},{5,7},{-25,8},{-100,4},{35,0},{std::numeric_limits<int>::min(),std::numeric_limits<int>::min()},{std::numeric_limits<int>::max(),0}}}){
+        for(auto size:std::array<std::pair<int,int>,3>{{{4,3},{7,5},{1,1}}}){
+            const auto [ox,oy]=origin;const auto [tw,th]=size;std::vector<gfx::Sprite> sprites;std::size_t visible=0;
+            for(int row=0;row<5;++row)for(int col=0;col<7;++col){
+                const auto index=cells[row*7+col];if(index<0)continue;
+                const auto x=static_cast<std::int64_t>(ox)+col*tw,y=static_cast<std::int64_t>(oy)+row*th;
+                if(x>=35||y>=25||x+tw<=0||y+th<=0)continue;
+                ++visible;sprites.push_back({(index%2)*4,(index/2)*3,4,3,static_cast<int>(x),static_cast<int>(y),tw,th,173});
+            }
+            gfx::clear(canvas,{9,12,15,80});gfx::clear(ref,{9,12,15,80});
+            const auto rev=gfx::canvas_revision(canvas);
+            EXPECT_EQ(gfx::draw_tilemap(canvas,map,ox,oy,tw,th,173),visible);
+            EXPECT_EQ(gfx::canvas_revision(canvas),rev+(visible?1:0));
+            gfx::blit_sprites(ref,atlas,sprites);
+            for(int y=0;y<25;++y)for(int x=0;x<35;++x)ASSERT_EQ(gfx::get_pixel(canvas,x,y),gfx::get_pixel(ref,x,y));
+        }
+    }
+    const auto rev=gfx::canvas_revision(canvas);EXPECT_EQ(gfx::draw_tilemap(canvas,map,0,0,3,3,0),0u);EXPECT_EQ(gfx::canvas_revision(canvas),rev);
+    EXPECT_THROW(gfx::draw_tilemap(atlas,map,0,0,4,3),std::runtime_error);
+    EXPECT_TRUE(gfx::resize_canvas(atlas,10,6,true));EXPECT_THROW(gfx::draw_tilemap(canvas,map,0,0,4,3),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(canvas),rev);
+    gfx::close(atlas);EXPECT_THROW(gfx::draw_tilemap(canvas,map,0,0,4,3),std::runtime_error);
+    gfx::close_tilemap(map);EXPECT_EQ(gfx::tilemap_resources().count,before.count);EXPECT_EQ(gfx::tilemap_resources().storage_bytes,before.storage_bytes);
+    EXPECT_THROW(gfx::tilemap_at(map,0,0),std::runtime_error);gfx::close(canvas);gfx::close(ref);
+}
+
+TEST(GraphicsTest, RetainedTileMapLargeGridDrawsOnlyVisibleCells){
+    auto atlas=gfx::canvas(1,1),canvas=gfx::canvas(3,2);gfx::clear(atlas,{70,80,90,255});
+    std::vector<std::int32_t> cells(gfx::max_tilemap_cells,0);
+    auto map=gfx::create_tilemap(atlas,1,1,1024,1024,cells);
+    EXPECT_EQ(gfx::tilemap_stats(map).storage_bytes,gfx::max_tilemap_cells*4);
+    EXPECT_EQ(gfx::draw_tilemap(canvas,map,-1022,-1023,1,1),2u);
+    EXPECT_EQ(gfx::get_pixel(canvas,1,0),(gfx::Color{70,80,90,255}));
+    EXPECT_EQ(gfx::draw_tilemap(canvas,map,-1024,-1024,1,1),0u);
+    gfx::close_tilemap(map);gfx::close(canvas);gfx::close(atlas);
+}
+
+TEST(GraphicsTest, RetainedTileMapScriptMatchesSerializedVM){
+    const std::string src=R"RVN(
+        let a=gfx_canvas(2,1);gfx_pixel(a,0,0,220,40,50);gfx_pixel(a,1,0,40,210,90);
+        let c=gfx_canvas(4,4);let m=gfx_tilemap_create(a,1,1,2,2,[0,1,-1,0]);
+        println(gfx_tilemap_draw(c,m,0,0,2,2,255),gfx_get_pixel(c,3,0),gfx_tilemap_stats(m).storage_bytes);
+        println(gfx_tilemap_update(m,[[0,0,1],[0,0,0],[0,1,1]]),gfx_tilemap_at(m,0,1));
+        println(gfx_tilemap_draw(c,m,-2,0,2,2,255),gfx_get_pixel(c,0,0));
+        gfx_tilemap_close(m);gfx_close(c);gfx_close(a);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"3 [40, 210, 90] 16\n3 1\n2 [40, 210, 90]\n");EXPECT_EQ(ast.str(),vmout.str());
+}
