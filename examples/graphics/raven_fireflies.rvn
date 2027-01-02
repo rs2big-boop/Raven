@@ -1,0 +1,89 @@
+// Raven Fireflies: an original small 2D collection game.
+// Arrow keys move, R restarts, Esc quits. RAVEN_FIREFLIES_SMOKE=1 runs
+// a deterministic headless playthrough using the same fixed simulation.
+let smoke=get_env("RAVEN_FIREFLIES_SMOKE")=="1";
+let W=600;let H=360;let canvas=nil;
+if smoke{canvas=gfx_canvas(W,H);}else{canvas=gfx_open("Raven Fireflies",W,H);}
+let atlas=gfx_canvas(48,16);gfx_clear_rgba(atlas,0,0,0,0);
+// Player moth and fireflies share one tiny RGBA atlas.
+gfx_ellipse_aa_rgba(atlas,0,0,16,16,113,197,218,65);
+gfx_ellipse_aa_rgba(atlas,3,2,10,12,111,204,223,180);
+gfx_ellipse_aa_rgba(atlas,6,4,4,8,224,246,230,255);
+gfx_ellipse_aa_rgba(atlas,16,0,16,16,242,204,108,35);
+gfx_ellipse_aa_rgba(atlas,19,3,10,10,245,205,95,110);
+gfx_ellipse_aa_rgba(atlas,22,6,4,4,252,237,161,255);
+gfx_ellipse_aa_rgba(atlas,32,0,16,16,127,184,220,45);
+gfx_ellipse_aa_rgba(atlas,37,5,6,6,148,207,235,130);
+let targets=[[180,100],[330,230],[482,128]];let got=[false,false,false];let x=64;let y=100;let score=0;
+let tick=0;let phase=0;let trail=[];
+fn reset(){
+    got=[false,false,false];x=64;y=100;score=0;tick=0;phase=0;trail=[];
+}
+fn step(dx,dy){
+    if score==3{return false;}
+    let oldx=x;let oldy=y;let oldscore=score;
+    x=max(18,min(W-18,x+dx));y=max(60,min(H-20,y+dy));
+    if x!=oldx||y!=oldy{
+        push(trail,[oldx,oldy]);if len(trail)>8{trail=trail[1:len(trail)];}
+    }
+    let i=0;while i<3{
+        let tx=targets[i][0]-x;let ty=targets[i][1]-y;
+        if !got[i]&&tx*tx+ty*ty<=18*18{got[i]=true;score+=1;}i+=1;
+    }
+    tick+=1;return x!=oldx||y!=oldy||score!=oldscore;
+}
+fn draw(){
+    gfx_clear(canvas,13,23,39);
+    gfx_rounded_rect_rgba(canvas,14,54,W-28,H-68,15,24,42,55,255);
+    let i=0;while i<38{
+        let sx=28+(i*137)%(W-56);let sy=70+(i*83)%(H-104);
+        gfx_pixel(canvas,sx,sy,83,113,132);i+=1;
+    }
+    let sprites=[];let j=0;
+    for p in trail{
+        let size=10+j;push(sprites,[32,0,16,16,p[0]-floor(size/2),p[1]-floor(size/2),size,size,20+j*12]);j+=1;
+    }
+    i=0;while i<3{
+        if !got[i]{let p=targets[i];push(sprites,[16,0,16,16,p[0]-21,p[1]-21,42,42,255]);}
+        i+=1;
+    }
+    push(sprites,[0,0,16,16,x-16,y-16,32,32,255]);
+    gfx_blit_sprites_smooth(canvas,atlas,sprites);
+    gfx_text(canvas,18,14,"RAVEN / FIREFLIES",3,169,229,216);
+    gfx_text(canvas,420,18,"LIGHTS "+str(score)+"/3",2,247,219,144);
+    gfx_text(canvas,20,39,"GUIDE THE MOTH TO THREE LIGHTS",1,171,196,213);
+    if score==3{
+        gfx_rounded_rect_rgba(canvas,170,151,260,58,12,28,47,59,255);
+        gfx_text(canvas,192,168,"ALL LIGHTS FOUND!",2,246,225,163);
+    }
+    gfx_text(canvas,22,339,"ARROWS: MOVE   R: RESTART   ESC: EXIT",1,170,197,211);
+    gfx_present(canvas);
+}
+fn drive(tx,ty){
+    while x!=tx||y!=ty{
+        if score==3{return nil;}
+        let dx=max(-2,min(2,tx-x));let dy=max(-2,min(2,ty-y));
+        step(dx,dy);
+    }
+}
+if smoke{
+    draw();assert(gfx_save_ppm(canvas,"raven-fireflies-start.ppm"),"initial frame");
+    drive(180,100);drive(330,230);drive(482,128);
+    assert(score==3,"collect all fireflies");draw();
+    println(score,tick,gfx_save_ppm(canvas,"raven-fireflies.ppm"));
+}else{
+    draw();let running=true;let last=time();
+    while running{
+        let input=gfx_poll(canvas);
+        if input.quit||gfx_key(canvas,"Escape"){running=false;continue;}
+        if gfx_key_pressed(canvas,"R"){reset();draw();}
+        let now=time();let elapsed=floor(max(0,min(250,now-last)));last=now;
+        phase+=elapsed*60;let steps=min(8,floor(phase/1000));phase=phase%1000;
+        let dx=0;let dy=0;if gfx_key(canvas,"Left"){dx-=2;}if gfx_key(canvas,"Right"){dx+=2;}
+        if gfx_key(canvas,"Up"){dy-=2;}if gfx_key(canvas,"Down"){dy+=2;}
+        let changed=false;let i=0;while i<steps{changed=step(dx,dy)||changed;i+=1;}
+        if changed{draw();}else if input.exposed{gfx_present(canvas);}
+        sleep(8);
+    }
+}
+gfx_close(atlas);gfx_close(canvas);if smoke{println(gfx_canvas_resources().count);}

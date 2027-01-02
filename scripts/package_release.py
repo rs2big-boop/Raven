@@ -215,6 +215,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
     if (project/"raven-ui-choice.ppm").read_bytes()!=choice_image:
         raise RuntimeError("Choice preview standalone image differs")
     cases = (
+        ("raven_fireflies", "raven-fireflies.ppm", 600, 360, "3 200 true\n0"),
         ("ui_image_filter_preview", "raven-ui-image-filter.ppm", 752, 436, "2 true false true"),
         ("smooth_batch_gallery", "raven-lighting-studio.ppm", 824, 474, "true true\n0"),
         ("raven_hypermatch", "raven-hypermatch.ppm", 760, 440, "3 1 true\n0"),
@@ -335,13 +336,18 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
             case_env = text_env if expected.startswith("true") else no_font
         if name == "raven_hypermatch":
             case_env = dict(env, RAVEN_HYPERMATCH_SMOKE="1")
+        if name == "raven_fireflies":
+            case_env = dict(env, RAVEN_FIREFLIES_SMOKE="1")
         source = project / "examples" / "graphics" / (name + ".rvn")
         bytecode = project / "example.rvc"
         standalone = project / ("game executable" + suffix)
         image = project / filename
         reference = None
+        start_reference = None
         for mode in ("AST", "serialized VM", "standalone"):
             image.unlink(missing_ok=True)
+            start_image=project/"raven-fireflies-start.ppm"
+            if name=="raven_fireflies":start_image.unlink(missing_ok=True)
             if mode == "AST":
                 command = [raven, "run", source]
             elif mode == "serialized VM":
@@ -353,6 +359,13 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
             run(command, cwd=project, env=case_env, expected=expected)
             data = image.read_bytes()
             header = f"P6\n{width} {height}\n255\n".encode("ascii")
+            if name=="raven_fireflies":
+                start_data=start_image.read_bytes()
+                if not start_data.startswith(header) or len(start_data)!=len(header)+width*height*3 or start_data==data:
+                    raise RuntimeError("Fireflies initial frame is missing, invalid or identical to completion")
+                if start_reference is not None and start_data!=start_reference:
+                    raise RuntimeError("Fireflies initial frame differs across routes")
+                start_reference=start_data
             if not data.startswith(header) or len(data) != len(header) + width * height * 3:
                 raise RuntimeError(f"{name} {mode}: invalid image dimensions or data")
             pixels = data[len(header):]

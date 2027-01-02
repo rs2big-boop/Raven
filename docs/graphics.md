@@ -1369,3 +1369,15 @@ Sampling is clamped to each source rectangle (no neighboring atlas bleed);
 flips, clipping, opacity, transaction validation and the shared covered
 pixel budget still apply. Exact one-to-one sprites retain the nearest
 path. No intermediate texture or per-pixel allocation is needed.
+
+### Raven Fireflies: smooth 2D sprite game
+
+Run `raven examples/graphics/raven_fireflies.rvn` with SDL2. Guide the
+moth with the arrow keys, collect three lights, and press R to restart
+or Escape to exit. The 60 Hz fixed-step simulation bounds catch-up work;
+the game redraws on state changes or re-presents on window exposure.
+One tiny procedural RGBA atlas supplies the moth, fireflies and trail;
+the ordered smooth sprite batch composites them without intermediate
+texture copies. Set `RAVEN_FIREFLIES_SMOKE=1` for a deterministic
+headless 200-step completion, with initial/final images and resource
+cleanup verified in the installed package.
