@@ -726,9 +726,16 @@ void Interpreter::register_builtins() {
     };
     const auto ui_spec=[gfx_int,ui_align](const Value& v){
         using graphics::ui::Direction;
-        if(!v.is_array()||!v.as_array()||v.as_array()->size()<6||v.as_array()->size()>9)
+        if(!v.is_array()||!v.as_array())
             throw std::runtime_error("UI spec expects base fields, grid columns if applicable, and optional x/y alignment.");
-        const auto& a=*v.as_array();
+        std::array<Value,9> copied;std::size_t count=0;
+        {
+            const auto input=v.as_array();std::lock_guard lock(concurrency::ContainerLock::get_mutex(input.get()));
+            count=input->size();
+            if(count<6||count>9)throw std::runtime_error("UI spec expects base fields, grid columns if applicable, and optional x/y alignment.");
+            std::copy(input->begin(),input->end(),copied.begin());
+        }
+        const auto a=std::span<const Value>(copied.data(),count);
         if(!a[0].is_string())throw std::runtime_error("UI direction expects leaf, row or column.");
         const auto& direction=a[0].as_string();
         Direction mode;
@@ -823,6 +830,18 @@ void Interpreter::register_builtins() {
     });
     def("gfx_ui_set_shown",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(graphics::ui::set_shown(ui_handle(a[0]),ui_node(a[1]),ui_bool(a[2])));
+    });
+    def("gfx_ui_set_layouts",2,[ui_handle,ui_node,ui_spec,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto rows=graphics::script_input::bounded(a[1],graphics::ui::max_nodes,"UI layout updates require a bounded array.");
+        std::vector<graphics::ui::LayoutUpdate> updates;updates.reserve(rows.size());
+        for(const auto& entry:rows){
+            const auto fields=graphics::script_input::fixed<3>(entry,"UI layout update requires [node,spec-or-nil,shown-or-nil].");
+            graphics::ui::LayoutUpdate update{ui_node(fields[0]),std::nullopt,std::nullopt};
+            if(!fields[1].is_nil())update.spec=ui_spec(fields[1]);
+            if(!fields[2].is_nil())update.shown=ui_bool(fields[2]);
+            updates.push_back(update);
+        }
+        return Value(static_cast<double>(graphics::ui::set_layouts(ui_handle(a[0]),updates)));
     });
     def("gfx_ui_scrollable",3,[ui_handle,ui_node,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::ui::scrollable(ui_handle(a[0]),ui_node(a[1]),ui_bool(a[2]));return Value();

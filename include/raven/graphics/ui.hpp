@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <optional>
 #include "raven/graphics/engine.hpp"
 
 namespace raven::graphics::ui {
@@ -57,6 +58,11 @@ struct Stats {
 TreeHandle create(Spec root);
 NodeId add(TreeHandle, NodeId parent, Spec);
 void set(TreeHandle, NodeId, Spec);
+// An ordered, prevalidated batch of responsive geometry/own-visibility
+// assignments. Nil spec or shown leaves that property unchanged. No layout
+// is performed; call layout once after the batch.
+struct LayoutUpdate {NodeId node;std::optional<Spec> spec;std::optional<bool> shown;};
+std::size_t set_layouts(TreeHandle,std::span<const LayoutUpdate>);
 // Row children honor vertical alignment, columns horizontal, grids both.
 // Main-axis allocation is still controlled by intrinsic size and weight.
 bool set_alignment(TreeHandle,NodeId,Alignment x,Alignment y);

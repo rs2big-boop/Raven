@@ -5389,3 +5389,54 @@ TEST(GraphicsTest, RetainedLabelAndEnabledBatchScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"3 false\n3 true 590 -1 false\n");EXPECT_EQ(ast.str(),vmout.str());
 }
+
+TEST(GraphicsTest, ResponsiveLayoutBatchMatchesSequentialAndRejectsPartialChanges){
+    namespace u=gfx::ui;using D=u::Direction;using W=u::WidgetKind;
+    auto a=u::create({D::Column,0,0,0,3,4}),b=u::create({D::Column,0,0,0,3,4});
+    std::array<u::NodeId,4> ids{};
+    for(auto tree:{a,b}){
+        ids[0]=u::add(tree,0,{D::Column,0,0,1,2,2});
+        ids[1]=u::add(tree,ids[0],{D::Leaf,0,26,0,0,0});
+        ids[2]=u::add(tree,ids[0],{D::Leaf,0,26,0,0,0});
+        ids[3]=u::add(tree,0,{D::Leaf,0,20,1,0,0});
+        u::widget(tree,ids[0],{W::Panel,"",true,false});
+        u::widget(tree,ids[1],{W::Switch,"Sound",true,true});
+        u::widget(tree,ids[2],{W::Slider,"Level",true,false});u::set_number(tree,ids[2],750);
+        u::widget(tree,ids[3],{W::Button,"Extra",true,false});
+        u::layout(tree,200,120);u::set_focus(tree,ids[3],false);
+    }
+    const auto initial=u::stats(a);
+    const std::array<u::LayoutUpdate,4> updates{{
+        {0,u::Spec{D::Row,0,0,0,5,6},std::nullopt},
+        {ids[0],u::Spec{D::Column,0,0,1,5,4},true},
+        {ids[3],std::nullopt,false},{ids[3],std::nullopt,false}}};
+    EXPECT_EQ(u::set_layouts(a,updates),3u);
+    for(auto& v:updates){if(v.spec)u::set(b,v.node,*v.spec);if(v.shown)u::set_shown(b,v.node,*v.shown);}
+    EXPECT_EQ(u::stats(a).layout_passes,initial.layout_passes);
+    EXPECT_THROW(u::rect(a,ids[3]),std::runtime_error);
+    ASSERT_TRUE(u::layout(a,240,120));ASSERT_TRUE(u::layout(b,240,120));
+    for(auto id:ids)EXPECT_EQ(u::rect(a,id),u::rect(b,id));
+    EXPECT_EQ(u::focused(a),u::no_node);
+    EXPECT_TRUE(u::checked(a,ids[1]));EXPECT_EQ(u::number(a,ids[2]),750);
+    EXPECT_EQ(u::stats(a).capacity_bytes,initial.capacity_bytes);
+    const std::array<u::LayoutUpdate,2> invalid{{{ids[3],std::nullopt,true},{0,u::Spec{D::Leaf},std::nullopt}}};
+    EXPECT_THROW(u::set_layouts(a,invalid),std::runtime_error);
+    EXPECT_FALSE(u::shown(a,ids[3]));EXPECT_FALSE(u::layout(a,240,120));EXPECT_EQ(u::set_layouts(a,updates),0u);
+    EXPECT_FALSE(u::layout(a,240,120));
+    auto ca=gfx::canvas(240,120),cb=gfx::canvas(240,120);u::render(a,ca,true);u::render(b,cb,true);
+    for(int y=0;y<120;++y)for(int x=0;x<240;++x)ASSERT_EQ(gfx::get_pixel(ca,x,y),gfx::get_pixel(cb,x,y));
+    const std::array<u::LayoutUpdate,3> again{{{ids[3],std::nullopt,true},{ids[3],std::nullopt,false},{ids[3],std::nullopt,true}}};
+    EXPECT_EQ(u::set_layouts(a,again),3u);ASSERT_TRUE(u::layout(a,240,120));EXPECT_TRUE(u::shown(a,ids[3]));
+    u::close(a);u::close(b);gfx::close(ca);gfx::close(cb);
+}
+
+TEST(GraphicsTest, ResponsiveLayoutBatchScriptMatchesSerializedVM){
+    const std::string src=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);let a=gfx_ui_add(t,0,["leaf",0,20,1,0,0]);let b=gfx_ui_add(t,0,["leaf",0,20,1,0,0]);
+        gfx_ui_widget(t,a,["switch","Keep",true,true]);gfx_ui_widget(t,b,["button","Hide",true,false]);gfx_ui_layout(t,100,60);
+        println(gfx_ui_set_layouts(t,[[0,["row",0,0,0,0,0],nil],[b,nil,false],[a,nil,true]]));
+        gfx_ui_layout(t,100,60);println(gfx_ui_rect(t,a),gfx_ui_shown(t,b),gfx_ui_checked(t,a));
+        println(gfx_ui_set_layouts(t,[[b,nil,false]]),gfx_ui_layout(t,100,60));gfx_ui_close(t);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"2\n[0, 0, 100, 60] false true\n0 false\n");EXPECT_EQ(ast.str(),vmout.str());
+}

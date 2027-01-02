@@ -968,3 +968,18 @@ validate all targets and input before mutation, accept at most 8192
 assignments, and return the number of changed assignments. Duplicates apply
 in order; unchanged assignments do not repaint. Both operate under one
 retained-tree lock and use paint-only damage without adding retained storage.
+
+
+### Responsive layout transactions
+
+`gfx_ui_set_layouts(tree,[[node,spec-or-nil,shown-or-nil],...])` applies
+up to 8192 ordered node assignments under one retained-tree lock. Nil leaves
+the corresponding spec or own-visibility unchanged. It validates every
+target and complete spec against the existing topology, widget and scroll
+model before changing any node. Duplicate targets apply in input order and
+the returned count is the number of rows that changed either property.
+No layout occurs in the batch; call `gfx_ui_layout` once with the new
+viewport before geometry or rendering. Widget values, styles, IDs and
+topology are retained. Hidden focus is cleared by layout as usual. Use
+this to switch an editor between narrow column and wide row layouts or
+filter panels while preserving their state.

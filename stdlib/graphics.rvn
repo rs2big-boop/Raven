@@ -88,6 +88,7 @@ fn graphics_ui_layout(tree,width,height) { return gfx_ui_layout(tree,width,heigh
 fn graphics_ui_rect(tree,node) { return gfx_ui_rect(tree,node); }
 fn graphics_ui_shown(tree,node) { return gfx_ui_shown(tree,node); }
 fn graphics_ui_set_shown(tree,node,shown) { return gfx_ui_set_shown(tree,node,shown); }
+fn graphics_ui_set_layouts(tree,updates) { return gfx_ui_set_layouts(tree,updates); }
 fn graphics_ui_clicked(tree,node,input) {
     return input.mouse_pressed%2==1 && gfx_ui_hit(tree,input.left_press_x,input.left_press_y)==node;
 }
@@ -317,8 +318,7 @@ fn graphics_ui_tabs_select(tabs,index) {
     if type(index)!="number"||index!=index||floor(index)!=index||index<0||index>=len(tabs.pages) {panic("Invalid tab index");}
     if tabs.active==index {return false;}
     gfx_ui_set_checked(tabs.tree,tabs.buttons[index],true);
-    gfx_ui_set_shown(tabs.tree,tabs.pages[tabs.active],false);
-    gfx_ui_set_shown(tabs.tree,tabs.pages[index],true);
+    gfx_ui_set_layouts(tabs.tree,[[tabs.pages[tabs.active],nil,false],[tabs.pages[index],nil,true]]);
     tabs.active=index;return true;
 }
 fn graphics_ui_tabs_dispatch(tabs,event) {

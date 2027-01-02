@@ -359,7 +359,7 @@ struct Tree {
     auto widget_at(NodeId id) {
         return std::lower_bound(widgets.begin(),widgets.end(),id,[](const Widget& w,NodeId key){return w.id<key;});
     }
-    void set(NodeId id,Spec s){
+    void validate_set(NodeId id,Spec s){
         validate(s);
         auto& node=get(id);
         if(s.direction!=Direction::Column&&scroll_state(id))throw std::runtime_error("Disable scrolling before changing a column direction.");
@@ -369,19 +369,24 @@ struct Tree {
             throw std::runtime_error("Only panels can be container widgets.");
         if(s.direction==Direction::Leaf&&node.children)
             throw std::runtime_error("A node with children cannot become a leaf.");
-        if(node.spec!=s){
-            if(aligned(node.spec)&&!aligned(s))--aligned_count;
-            if(!aligned(node.spec)&&aligned(s))++aligned_count;
-            node.spec=s;dirty=true;
-        }
+    }
+    bool apply_set(Node& node,Spec s){
+        if(node.spec==s)return false;
+        if(aligned(node.spec)&&!aligned(s))--aligned_count;
+        if(!aligned(node.spec)&&aligned(s))++aligned_count;
+        node.spec=s;dirty=true;
+        return true;
+    }
+    void set(NodeId id,Spec s){
+        validate_set(id,s);apply_set(nodes[id],s);
     }
     bool set_alignment(NodeId id,Alignment x,Alignment y){
         auto s=get(id).spec;const auto old=s;
         s.align_x=Spec::alignment_bits(x);s.align_y=Spec::alignment_bits(y);
         set(id,s);return s!=old;
     }
-    bool set_shown(NodeId id,bool shown){
-        auto& n=get(id);
+    bool set_shown(NodeId id,bool shown){return set_shown(get(id),shown);}
+    bool set_shown(Node& n,bool shown){
         if(n.own_hidden()==!shown)return false;
         n.set_own_hidden(!shown);
         if(shown)--hidden_count;else ++hidden_count;
@@ -1963,6 +1968,26 @@ NodeId add(TreeHandle h,NodeId parent,Spec s){
     ++r.total_nodes;return id;
 }
 void set(TreeHandle h,NodeId id,Spec s){auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).set(id,s);}
+std::size_t set_layouts(TreeHandle h,std::span<const LayoutUpdate> updates){
+    if(updates.size()>max_nodes)throw std::runtime_error("UI layout batch exceeds 8192 updates.");
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    // Spec validity depends on the retained topology, widgets and scroll
+    // model, none of which layout assignment changes. Validate the entire
+    // request before changing any own visibility or geometry.
+    for(const auto& update:updates){
+        t.get(update.node);
+        if(update.spec)t.validate_set(update.node,*update.spec);
+    }
+    std::size_t changed=0;
+    for(const auto& update:updates){
+        auto& n=t.nodes[update.node];
+        bool different=false;
+        if(update.spec)different=t.apply_set(n,*update.spec);
+        if(update.shown)different=t.set_shown(n,*update.shown)||different;
+        changed+=different;
+    }
+    return changed;
+}
 bool set_alignment(TreeHandle h,NodeId id,Alignment x,Alignment y){auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_alignment(id,x,y);}
 bool reorder(TreeHandle h,NodeId id,NodeId before){auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).reorder(id,before);}
 bool tab_order(TreeHandle h,std::span<const NodeId> order){auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_tab_order(order);}
