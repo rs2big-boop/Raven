@@ -5039,3 +5039,45 @@ TEST(GraphicsTest, RetainedLitInstanceBatchesScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[50, 25, 15]\n[90, 150, 220]\n[50, 25, 15]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+
+TEST(GraphicsTest, Dense4DCullingPreservesPixelsDepthValidationAndScratch){
+    std::vector<gfx::Vec4> points;
+    std::vector<gfx::MeshFace> faces;
+    constexpr int n=12;
+    for(int y=0;y<n;++y)for(int x=0;x<n;++x)
+        points.push_back({(x-(n-1)*.5)*.18,(y-(n-1)*.5)*.18,.1*std::sin(x*.6+y),.5*std::cos(x*.2-y*.3)});
+    for(int y=0;y<n-1;++y)for(int x=0;x<n-1;++x){
+        const auto a=std::size_t(y*n+x),b=a+1,c=a+n,d=c+1;
+        const gfx::Color color{std::uint8_t(65+x*8),std::uint8_t(80+y*7),170};
+        faces.push_back({{a,b,d},color});faces.push_back({{a,d,c},color});
+    }
+    const auto before=gfx::mesh_resources();auto mesh=gfx::create_mesh4(points,faces);
+    auto a=gfx::canvas(72,60),b=gfx::canvas(72,60);
+    const gfx::Vec4 one{1,1,1,1};
+    auto revision=gfx::canvas_revision(a);
+    gfx::draw_mesh4(a,mesh,one,{},{100,0,0,0},4);
+    gfx::draw_mesh4_lit(a,mesh,one,{},{0,0,0,100},4,{0,0,1},.25);
+    std::vector<gfx::MeshInstance4> hidden{{one,{},{100,0,0,0}},{one,{},{0,0,0,100}}};
+    gfx::draw_mesh4_batch(a,mesh,hidden,4);
+    gfx::draw_mesh4_batch_lit(a,mesh,hidden,4,{0,0,1},.25);
+    EXPECT_EQ(gfx::mesh_resources().scratch_bytes,before.scratch_bytes);
+    EXPECT_EQ(gfx::canvas_revision(a),revision+4);
+    hidden.push_back({{1e9,1,1,1},{},{1e9,0,0,0}});
+    revision=gfx::canvas_revision(a);
+    EXPECT_THROW(gfx::draw_mesh4_batch(a,mesh,hidden,4),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(a),revision);
+    EXPECT_EQ(gfx::mesh_resources().scratch_bytes,before.scratch_bytes);
+    const std::array<gfx::Vec4,6> shifts{{{100,0,0,0},{0,0,0,100},{0,0,0,0},{0,0,0,1.45},{-4,0,0,0},{0,0,-10,0}}};
+    for(double span:{0.,4.}){
+        const gfx::Camera camera{{.3,1,-5},{0,0,0},{0,1,0},56,.05,55,span};gfx::set_camera(a,camera);gfx::set_camera(b,camera);
+        for(double distance:{1.5,4.})for(auto shift:shifts){
+            const gfx::Vec4 scale{-.8,1.2,1,.9};const std::array<double,6> angles{.1,.2,-.2,.3,-.1,.15};
+            gfx::clear(a,{1,2,3});gfx::clear(b,{1,2,3});gfx::draw_mesh4(a,mesh,scale,angles,shift,distance);
+            gfx::mesh4(b,gfx::transform4(points,scale,angles,shift),faces,distance);
+            for(int y=0;y<60;y++)for(int x=0;x<72;x++){ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));ASSERT_EQ(gfx::depth_at(a,x,y),gfx::depth_at(b,x,y));}
+        }
+    }
+    gfx::close_mesh4(mesh);gfx::close(a);gfx::close(b);const auto after=gfx::mesh_resources();
+    EXPECT_EQ(after.count,before.count);EXPECT_EQ(after.storage_bytes,before.storage_bytes);EXPECT_EQ(after.scratch_bytes,before.scratch_bytes);
+}

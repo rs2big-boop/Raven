@@ -386,11 +386,23 @@ struct RetainedMesh3 {
     }
 };
 
+struct MeshBounds4 {Vec4 lo,hi;};
 struct RetainedMesh4 {
     std::vector<Vec4> vertices;
     std::vector<CompactMeshFace> faces;
+    std::optional<MeshBounds4> bounds;
+    void prepare_bounds(std::size_t face_count){
+        // Dense geometry amortizes sixteen transformed corner checks.
+        if(vertices.size()<64||face_count<64)return;
+        MeshBounds4 b{vertices.front(),vertices.front()};
+        for(const auto p:vertices){
+            b.lo={std::min(b.lo.x,p.x),std::min(b.lo.y,p.y),std::min(b.lo.z,p.z),std::min(b.lo.w,p.w)};
+            b.hi={std::max(b.hi.x,p.x),std::max(b.hi.y,p.y),std::max(b.hi.z,p.z),std::max(b.hi.w,p.w)};
+        }
+        bounds=b;
+    }
     std::size_t bytes() const {
-        return vertices.capacity()*sizeof(Vec4)+faces.capacity()*sizeof(CompactMeshFace);
+        return vertices.capacity()*sizeof(Vec4)+faces.capacity()*sizeof(CompactMeshFace)+(bounds?sizeof(MeshBounds4):0);
     }
 };
 
@@ -2506,7 +2518,7 @@ std::vector<Vec4> transform4(std::span<const Vec4> vertices,Vec4 scales,
 Handle create_mesh4(std::vector<Vec4> vertices,std::vector<MeshFace> faces){
     validate_mesh(std::span<const Vec4>(vertices),std::span<const MeshFace>(faces));
     limit_vertex_capacity(vertices);
-    RetainedMesh4 mesh;mesh.vertices=std::move(vertices);mesh.faces.reserve(faces.size());
+    RetainedMesh4 mesh;mesh.vertices=std::move(vertices);mesh.prepare_bounds(faces.size());mesh.faces.reserve(faces.size());
     for(const auto& f:faces)mesh.faces.push_back({compact_indices(f.indices),f.color});
     return store_mesh(std::move(mesh));
 }
@@ -2520,6 +2532,67 @@ Mesh4Stats mesh4_stats(Handle id){
     return {mesh.vertices.size(),mesh.faces.size(),mesh.bytes()};
 }
 namespace {
+// Conservative object-level rejection. The 4D affine model maps a local
+// hyperrectangle into a convex hull of its sixteen transformed corners.
+// If all corners are beyond the W plane, no face survives. Otherwise,
+// only use the projected frustum proof when every corner has a positive,
+// well-conditioned projection denominator. Each homogeneous 3D plane
+// numerator is affine in the transformed 4D point, so a strict negative
+// bound at all corners proves no triangle can enter that plane.
+bool mesh4_outside_view(const Canvas& canvas,const RetainedMesh4& mesh,Vec4 scales,
+                        const std::array<PlaneRotation,6>& rotations,Vec4 translation,
+                        double distance,double max_w){
+    if(!mesh.bounds)return false;
+    const auto& local=*mesh.bounds;
+    std::array<Vec4,16> corners{};
+    double min_w=1e9,max_corner_w=-1e9;
+    try{
+        for(unsigned i=0;i<corners.size();++i){
+            const Vec4 p{i&1?local.hi.x:local.lo.x,i&2?local.hi.y:local.lo.y,
+                         i&4?local.hi.z:local.lo.z,i&8?local.hi.w:local.lo.w};
+            const auto world=model4_point(p,scales,rotations,translation);
+            // Reject the optimization, not the draw, near world validation
+            // limits or for hypothetical corners outside the valid domain.
+            if(std::max({std::abs(world.x),std::abs(world.y),std::abs(world.z),std::abs(world.w)})>1e9-1)return false;
+            corners[i]=world;min_w=std::min(min_w,world.w);max_corner_w=std::max(max_corner_w,world.w);
+        }
+    }catch(const std::runtime_error&){return false;}
+    // Absolute world-space slack avoids false rejection due to transform
+    // cancellation. Near W or a crossing always falls back to clipping.
+    constexpr double w_slack=1e-4;
+    if(min_w>max_w+w_slack)return true;
+    if(max_corner_w>max_w-w_slack)return false;
+    std::array<bool,6> outside{true,true,true,true,true,true};
+    const auto& view=canvas.view;const long double aspect=static_cast<long double>(canvas.width)/canvas.height;
+    const long double plane_factor=std::max({1.L,static_cast<long double>(view.tan_y)*aspect,static_cast<long double>(view.tan_y),aspect,
+        static_cast<long double>(view.ortho_half_height)*aspect,static_cast<long double>(view.ortho_half_height),
+        std::abs(static_cast<long double>(view.eye.x)),std::abs(static_cast<long double>(view.eye.y)),std::abs(static_cast<long double>(view.eye.z)),
+        static_cast<long double>(view.far_plane),static_cast<long double>(distance)});
+    for(const auto p:corners){
+        const long double q=static_cast<long double>(distance)-p.w;
+        if(q<=0)return false;
+        const long double factor=distance;
+        const long double x=factor*p.x-q*view.eye.x,
+                          y=factor*p.y-q*view.eye.y,
+                          z=factor*p.z-q*view.eye.z;
+        const auto dot_h=[&](Vec3 v){return x*v.x+y*v.y+z*v.z;};
+        const long double vx=dot_h(view.right),vy=dot_h(view.up),vz=dot_h(view.forward);
+        const long double hy=view.ortho_half_height>0?q*view.ortho_half_height:vz*view.tan_y;
+        const long double hx=hy*aspect;
+        const std::array<long double,6> numerator{vz-q*view.near_plane,q*view.far_plane-vz,hx+vx,hx-vx,hy+vy,hy-vy};
+        // Include both raw terms before cancellation and a world error
+        // allowance. The conservative margin intentionally loses culling
+        // near grazing faces, short distances and extreme coordinates.
+        const long double raw=std::max({1.L,std::abs(factor*p.x),std::abs(factor*p.y),std::abs(factor*p.z),
+            std::abs(q*view.eye.x),std::abs(q*view.eye.y),std::abs(q*view.eye.z),
+            std::abs(q*view.near_plane),std::abs(q*view.far_plane),std::abs(hx),std::abs(hy)});
+        const long double margin=raw*1e-8L+w_slack*plane_factor*16.L;
+        bool any=false;
+        for(std::size_t i=0;i<outside.size();++i){outside[i]=outside[i]&&numerator[i]<-margin;any|=outside[i];}
+        if(!any)return false;
+    }
+    return std::any_of(outside.begin(),outside.end(),[](bool v){return v;});
+}
 bool prepare_mesh4(Engine& e,const RetainedMesh4& mesh,Vec4 scales,const std::array<PlaneRotation,6>& rotations,Vec4 translation,double max_w){
     auto& scratch=e.mesh4_scratch;scratch.resize(mesh.vertices.size());
     // Sparse meshes may have very many unused vertices. Only do the cached
@@ -2555,30 +2628,38 @@ void render_mesh4(Canvas& canvas,const RetainedMesh4& mesh,std::vector<Vec4>& sc
 void draw_mesh4(Handle destination,Handle id,Vec4 scales,const std::array<double,6>& radians,Vec4 translation,double distance){
     const double max_w=distance-near4(distance);const auto rotations=model4_rotations(scales,radians,translation);
     auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
+    if(mesh4_outside_view(canvas,mesh,scales,rotations,translation,distance,max_w)){canvas.mark_external();return;}
     const bool cached=prepare_mesh4(e,mesh,scales,rotations,translation,max_w);canvas.mark_external();
     render_mesh4(canvas,mesh,e.mesh4_scratch,distance,max_w,cached);
 }
 namespace {
 template<class Render>
-void draw_mesh4_instances(Engine& e,Canvas& canvas,const RetainedMesh4& mesh,std::span<const MeshInstance4> instances,double max_w,Render render){
+void draw_mesh4_instances(Engine& e,Canvas& canvas,const RetainedMesh4& mesh,std::span<const MeshInstance4> instances,double distance,double max_w,Render render){
     const auto work=std::max(mesh.vertices.size(),mesh.faces.size());
     if(instances.size()>max_mesh_instances||(work&&instances.size()>max_mesh_instance_work/work))
         throw std::runtime_error("Retained 4D mesh instance batch exceeds work capacity.");
     if(instances.empty())return;
     Vec4 magnitude{};
-    for(auto p:mesh.vertices)magnitude={std::max(magnitude.x,std::abs(p.x)),std::max(magnitude.y,std::abs(p.y)),std::max(magnitude.z,std::abs(p.z)),std::max(magnitude.w,std::abs(p.w))};
-    std::vector<std::array<PlaneRotation,6>> plan;plan.reserve(instances.size());
+    if(mesh.bounds){
+        const auto& b=*mesh.bounds;
+        magnitude={std::max(std::abs(b.lo.x),std::abs(b.hi.x)),std::max(std::abs(b.lo.y),std::abs(b.hi.y)),
+                   std::max(std::abs(b.lo.z),std::abs(b.hi.z)),std::max(std::abs(b.lo.w),std::abs(b.hi.w))};
+    }else for(auto p:mesh.vertices)magnitude={std::max(magnitude.x,std::abs(p.x)),std::max(magnitude.y,std::abs(p.y)),std::max(magnitude.z,std::abs(p.z)),std::max(magnitude.w,std::abs(p.w))};
+    struct Plan {std::array<PlaneRotation,6> rotations;bool culled;};
+    std::vector<Plan> plan;plan.reserve(instances.size());bool visible=false;
     for(const auto& i:instances){
         auto rotations=model4_rotations(i.scale,i.radians,i.translation);
         const double bound=magnitude.x*std::abs(i.scale.x)+magnitude.y*std::abs(i.scale.y)+magnitude.z*std::abs(i.scale.z)+magnitude.w*std::abs(i.scale.w)+
             std::max({std::abs(i.translation.x),std::abs(i.translation.y),std::abs(i.translation.z),std::abs(i.translation.w)});
-        if(bound>1e9-1)for(auto p:mesh.vertices)(void)model4_point(p,i.scale,rotations,i.translation);
-        plan.push_back(rotations);
+        const bool culled=mesh4_outside_view(canvas,mesh,i.scale,rotations,i.translation,distance,max_w);
+        if(!culled&&bound>1e9-1)for(auto p:mesh.vertices)(void)model4_point(p,i.scale,rotations,i.translation);
+        plan.push_back({rotations,culled});visible|=!culled;
     }
-    if(e.mesh4_scratch.capacity()<mesh.vertices.size())e.mesh4_scratch.reserve(mesh.vertices.size());
+    if(visible&&e.mesh4_scratch.capacity()<mesh.vertices.size())e.mesh4_scratch.reserve(mesh.vertices.size());
     canvas.mark_external();
     for(std::size_t n=0;n<instances.size();++n){
-        const auto& i=instances[n];const bool cached=prepare_mesh4(e,mesh,i.scale,plan[n],i.translation,max_w);
+        if(plan[n].culled)continue;
+        const auto& i=instances[n];const bool cached=prepare_mesh4(e,mesh,i.scale,plan[n].rotations,i.translation,max_w);
         render(e.mesh4_scratch,cached);
     }
 }
@@ -2616,7 +2697,7 @@ void render_mesh4_lit(Canvas& canvas,const RetainedMesh4& mesh,std::vector<Vec4>
 void draw_mesh4_batch(Handle destination,Handle id,std::span<const MeshInstance4> instances,double distance){
     const double max_w=distance-near4(distance);
     auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
-    draw_mesh4_instances(e,canvas,mesh,instances,max_w,[&](auto& scratch,bool cached){
+    draw_mesh4_instances(e,canvas,mesh,instances,distance,max_w,[&](auto& scratch,bool cached){
         render_mesh4(canvas,mesh,scratch,distance,max_w,cached);
     });
 }
@@ -2626,7 +2707,7 @@ void draw_mesh4_batch_lit(Handle destination,Handle id,std::span<const MeshInsta
     const double max_w=distance-near4(distance);
     auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
     const auto view_light=light_in_view(canvas.view,light);
-    draw_mesh4_instances(e,canvas,mesh,instances,max_w,[&](auto& scratch,bool cached){
+    draw_mesh4_instances(e,canvas,mesh,instances,distance,max_w,[&](auto& scratch,bool cached){
         render_mesh4_lit(canvas,mesh,scratch,distance,max_w,cached,view_light,ambient);
     });
 }
@@ -2638,6 +2719,7 @@ void draw_mesh4_lit(Handle destination,Handle id,Vec4 scales,const std::array<do
     const auto rotations=model4_rotations(scales,radians,translation);
     auto& e=engine();std::lock_guard lock(e.mutex);
     auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
+    if(mesh4_outside_view(canvas,mesh,scales,rotations,translation,distance,max_w)){canvas.mark_external();return;}
     const auto cached=prepare_mesh4(e,mesh,scales,rotations,translation,max_w);
     const auto view_light=light_in_view(canvas.view,light);canvas.mark_external();
     render_mesh4_lit(canvas,mesh,e.mesh4_scratch,distance,max_w,cached,view_light,ambient);
