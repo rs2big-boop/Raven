@@ -371,3 +371,8 @@ fn graphics_mesh_tex3_draw_batch_lit(canvas,texture,mesh,instances,light,ambient
 fn graphics_mesh4_draw_batch_lit(canvas,mesh,instances,distance,light,ambient) { gfx_mesh4_draw_batch_lit(canvas,mesh,instances,distance,light,ambient); }
 
 fn graphics_ui_spinbox(tree,node,label,enabled) { gfx_ui_widget(tree,node,["spinbox",label,enabled,false,"center"]); }
+
+fn graphics_mesh3_draw_wireframe(canvas,mesh,scale,angles,translation,color) { gfx_mesh3_draw_wireframe(canvas,mesh,scale,angles,translation,color[0],color[1],color[2]); }
+fn graphics_mesh3_draw_batch_wireframe(canvas,mesh,instances,color) { gfx_mesh3_draw_batch_wireframe(canvas,mesh,instances,color[0],color[1],color[2]); }
+fn graphics_mesh4_draw_wireframe(canvas,mesh,scale,angles,translation,distance,color) { gfx_mesh4_draw_wireframe(canvas,mesh,scale,angles,translation,distance,color[0],color[1],color[2]); }
+fn graphics_mesh4_draw_batch_wireframe(canvas,mesh,instances,distance,color) { gfx_mesh4_draw_batch_wireframe(canvas,mesh,instances,distance,color[0],color[1],color[2]); }

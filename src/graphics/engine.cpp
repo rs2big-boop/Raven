@@ -657,8 +657,7 @@ bool bounded_screen(const Canvas& c,Vec3& p) {
     p.y=std::clamp(p.y,0.0,static_cast<double>(c.height));
     return true;
 }
-void draw_line3(Canvas& c,Vec3 a,Vec3 b,Color color) {
-    a=view_space(c.view,a);b=view_space(c.view,b);
+void draw_line_view(Canvas& c,Vec3 a,Vec3 b,Color color) {
     if(!clip3(c.view,aspect(c),a,b))return;
     if(!bounded_screen(c,a)||!bounded_screen(c,b))return;
     c.ensure_depth();
@@ -675,6 +674,9 @@ void draw_line3(Canvas& c,Vec3 a,Vec3 b,Color color) {
     };
     if(c.view.ortho_half_height>0)raster.template operator()<true>();
     else raster.template operator()<false>();
+}
+void draw_line3(Canvas& c,Vec3 a,Vec3 b,Color color) {
+    draw_line_view(c,view_space(c.view,a),view_space(c.view,b),color);
 }
 double edge(Vec3 a,Vec3 b,double x,double y) {
     return (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x);
@@ -774,6 +776,12 @@ Vec4 intersect4(Vec4 a,Vec4 b,double max_w) {
     auto point=interpolate(a,b,std::clamp((max_w-a.w)/(b.w-a.w),0.,1.));
     point.w=max_w; // avoid roundoff crossing the projection singularity
     return point;
+}
+void draw_line4(Canvas& canvas,Vec4 a,Vec4 b,double distance,double max_w,Color color){
+    if(a.w>max_w&&b.w>max_w)return;
+    if(a.w>max_w)a=intersect4(a,b,max_w);
+    else if(b.w>max_w)b=intersect4(b,a,max_w);
+    draw_line3(canvas,project4_unchecked(a,distance),project4_unchecked(b,distance),color);
 }
 void draw_triangle4(Canvas& canvas,Vec4 a,Vec4 b,Vec4 c,double distance,double max_w,Color color) {
     // Sutherland-Hodgman clipping against a single 4D near plane produces
@@ -2505,6 +2513,20 @@ void draw_textured_mesh3_batch(Handle dst,Handle texture_id,Handle id,std::span<
                            {points[f.indices[2]],textured->uvs[f.uv_indices[2]]},f.tint,&texture);
     });
 }
+void draw_mesh3_batch_wireframe(Handle dst,Handle id,std::span<const MeshInstance3> instances,Color color){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+    const auto draw=[&](const auto& points,const auto& f){
+        const auto a=points[f.indices[0]],b=points[f.indices[1]],c=points[f.indices[2]];
+        draw_line_view(canvas,a,b,color);draw_line_view(canvas,b,c,color);draw_line_view(canvas,c,a,color);
+    };
+    if(const auto* faces=std::get_if<std::vector<CompactMeshFace>>(&mesh.geometry))
+        draw_mesh_instances(e,canvas,mesh,*faces,instances,draw);
+    else
+        draw_mesh_instances(e,canvas,mesh,std::get<RetainedTextureGeometry>(mesh.geometry).faces,instances,draw);
+}
+void draw_mesh3_wireframe(Handle dst,Handle id,Vec3 scale,Vec3 radians,Vec3 translation,Color color){
+    const MeshInstance3 i{scale,radians,translation};draw_mesh3_batch_wireframe(dst,id,std::span<const MeshInstance3>(&i,1),color);
+}
 void draw_mesh3_batch_lit(Handle dst,Handle id,std::span<const MeshInstance3> instances,Vec3 direction,double ambient){
     const auto light=checked_light(direction,ambient);
     if(ambient==1){draw_mesh3_batch(dst,id,instances);return;}
@@ -2704,6 +2726,19 @@ void draw_mesh4_instances(Engine& e,Canvas& canvas,const RetainedMesh4& mesh,std
         render(e.mesh4_scratch,cached);
     }
 }
+void render_mesh4_wireframe(Canvas& canvas,const RetainedMesh4& mesh,std::vector<Vec4>& scratch,double distance,double max_w,bool cached,Color color){
+    if(cached){
+        for(auto& p:scratch){const auto v=view_space(canvas.view,project4_unchecked(p,distance));p.x=v.x;p.y=v.y;p.z=v.z;}
+        const auto point=[&](std::size_t idx){const auto& p=scratch[idx];return Vec3{p.x,p.y,p.z};};
+        for(const auto& f:mesh.faces){
+            const auto a=point(f.indices[0]),b=point(f.indices[1]),c=point(f.indices[2]);
+            draw_line_view(canvas,a,b,color);draw_line_view(canvas,b,c,color);draw_line_view(canvas,c,a,color);
+        }
+    }else for(const auto& f:mesh.faces){
+        const auto a=scratch[f.indices[0]],b=scratch[f.indices[1]],c=scratch[f.indices[2]];
+        draw_line4(canvas,a,b,distance,max_w,color);draw_line4(canvas,b,c,distance,max_w,color);draw_line4(canvas,c,a,distance,max_w,color);
+    }
+}
 void render_mesh4_lit(Canvas& canvas,const RetainedMesh4& mesh,std::vector<Vec4>& scratch,double distance,double max_w,bool cache_view,Vec3 view_light,double ambient){
     const auto draw_lit=[&](Vec3 a,Vec3 b,Vec3 c,Color color){
         draw_triangle_view(canvas,{a},{b},{c},shade_face(a,b,c,view_light,ambient,color));
@@ -2741,6 +2776,16 @@ void draw_mesh4_batch(Handle destination,Handle id,std::span<const MeshInstance4
     draw_mesh4_instances(e,canvas,mesh,instances,distance,max_w,[&](auto& scratch,bool cached){
         render_mesh4(canvas,mesh,scratch,distance,max_w,cached);
     });
+}
+void draw_mesh4_batch_wireframe(Handle destination,Handle id,std::span<const MeshInstance4> instances,double distance,Color color){
+    const double max_w=distance-near4(distance);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
+    draw_mesh4_instances(e,canvas,mesh,instances,distance,max_w,[&](auto& scratch,bool cached){
+        render_mesh4_wireframe(canvas,mesh,scratch,distance,max_w,cached,color);
+    });
+}
+void draw_mesh4_wireframe(Handle destination,Handle id,Vec4 scale,const std::array<double,6>& radians,Vec4 translation,double distance,Color color){
+    const MeshInstance4 i{scale,radians,translation};draw_mesh4_batch_wireframe(destination,id,std::span<const MeshInstance4>(&i,1),distance,color);
 }
 void draw_mesh4_batch_lit(Handle destination,Handle id,std::span<const MeshInstance4> instances,double distance,Vec3 direction,double ambient){
     const auto light=checked_light(direction,ambient);
@@ -2917,10 +2962,7 @@ void line4(Handle id,Vec4 a,Vec4 b,double distance,Color color) {
     validate(a);validate(b);
     const double max_w=distance-near4(distance);
     auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get_write(id);
-    if(a.w>max_w&&b.w>max_w)return;
-    if(a.w>max_w)a=intersect4(a,b,max_w);
-    else if(b.w>max_w)b=intersect4(b,a,max_w);
-    draw_line3(canvas,project4_unchecked(a,distance),project4_unchecked(b,distance),color);
+    draw_line4(canvas,a,b,distance,max_w,color);
 }
 
 void triangle4(Handle id,Vec4 a,Vec4 b,Vec4 c,double distance,Color color) {

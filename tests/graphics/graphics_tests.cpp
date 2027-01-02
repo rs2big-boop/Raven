@@ -5116,3 +5116,49 @@ TEST(GraphicsTest, SpinBoxScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"20 3\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+
+TEST(GraphicsTest, RetainedWireframesMatchExplicitOrderedEdgesAndDepth){
+    auto a=gfx::canvas(96,72),b=gfx::canvas(96,72);
+    const gfx::Color color{207,142,61};
+    std::vector<gfx::Vec3> v{{-1,-1,0},{1,-1,0},{0,1,.3},{0,0,1}};
+    std::vector<gfx::MeshFace> f{{{0,1,2},{1,2,3}},{{0,2,3},{1,2,3}}};
+    auto m=gfx::create_mesh3(v,f);
+    std::vector<gfx::Vec2> uv{{0,0},{1,0},{.5,1},{.5,.5}};
+    std::vector<gfx::TexturedMeshFace> tf;for(auto face:f)tf.push_back({face.indices,face.indices,face.color});
+    auto tm=gfx::create_textured_mesh3(v,uv,tf);
+    std::vector<gfx::Vec4> v4;for(auto p:v)v4.push_back({p.x,p.y,p.z,p.x*.7+p.z*.4});
+    auto m4=gfx::create_mesh4(v4,f);
+    auto compare=[&]{for(int y=0;y<72;++y)for(int x=0;x<96;++x){ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));ASSERT_EQ(gfx::depth_at(a,x,y),gfx::depth_at(b,x,y));}};
+    gfx::MeshInstance3 i{{-1,.7,1},{.3,-.4,.2},{-.5,0,.2}},j{{.8,.8,1},{},{1,0,0}};
+    gfx::MeshInstance4 i4{{-1,.8,1,1},{.3,-.4,.2,0,.1,.2},{-.5,0,.2,1}},j4{{.8,.8,1,1},{},{1,0,0,0}};
+    auto immediate3=[&](const auto& inst){auto p=gfx::transform3(v,inst.scale,inst.radians,inst.translation);for(auto face:f){auto x=p[face.indices[0]],y=p[face.indices[1]],z=p[face.indices[2]];gfx::line3(b,x,y,color);gfx::line3(b,y,z,color);gfx::line3(b,z,x,color);}};
+    auto immediate4=[&](const auto& inst,double d){auto p=gfx::transform4(v4,inst.scale,inst.radians,inst.translation);for(auto face:f){auto x=p[face.indices[0]],y=p[face.indices[1]],z=p[face.indices[2]];gfx::line4(b,x,y,d,color);gfx::line4(b,y,z,d,color);gfx::line4(b,z,x,d,color);}};
+    for(double span:{0.,4.}){
+        gfx::Camera cam{{.5,1,-5},{0,0,0},{0,1,0},55,.05,55,span};gfx::set_camera(a,cam);gfx::set_camera(b,cam);
+        for(auto id:{m,tm}){
+            gfx::clear(a,{1,2,3});gfx::clear(b,{1,2,3});gfx::draw_mesh3_wireframe(a,id,i.scale,i.radians,i.translation,color);immediate3(i);compare();
+            gfx::clear(a,{1,2,3});gfx::clear(b,{1,2,3});std::array ins{i,j};gfx::draw_mesh3_batch_wireframe(a,id,ins,color);immediate3(i);immediate3(j);compare();
+        }
+        for(double d:{1.2,4.}){
+            gfx::clear(a,{1,2,3});gfx::clear(b,{1,2,3});gfx::draw_mesh4_wireframe(a,m4,i4.scale,i4.radians,i4.translation,d,color);immediate4(i4,d);compare();
+            gfx::clear(a,{1,2,3});gfx::clear(b,{1,2,3});std::array ins{i4,j4};gfx::draw_mesh4_batch_wireframe(a,m4,ins,d,color);immediate4(i4,d);immediate4(j4,d);compare();
+        }
+    }
+    auto rev=gfx::canvas_revision(a);
+    gfx::draw_mesh3_batch_wireframe(a,m,{},color);gfx::draw_mesh4_batch_wireframe(a,m4,{},4,color);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    std::array<gfx::MeshInstance3,2> bad{{i,{{1e9,1,1},{},{1e9,0,0}}}};
+    EXPECT_THROW(gfx::draw_mesh3_batch_wireframe(a,m,bad,color),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    std::array<gfx::MeshInstance4,2> bad4{{i4,{{1e9,1,1,1},{},{1e9,0,0,0}}}};
+    EXPECT_THROW(gfx::draw_mesh4_batch_wireframe(a,m4,bad4,4,color),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    gfx::close_mesh3(m);gfx::close_mesh3(tm);gfx::close_mesh4(m4);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, RetainedWireframeScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let c=gfx_canvas(80,80);let m=gfx_mesh3_create([[-1,-1,0],[1,-1,0],[0,1,0]],[[0,1,2,200,100,60]]);
+        gfx_mesh3_draw_wireframe(c,m,[1,1,1],[0,0,0],[0,0,0],170,120,80);println(gfx_get_pixel(c,40,40),gfx_get_pixel(c,40,53));
+        let m4=gfx_mesh4_create([[-1,-1,0,0],[1,-1,0,0],[0,1,0,0]],[[0,1,2,200,100,60]]);
+        let i4=[[[1,1,1,1],[0,0,0,0,0,0],[0,0,0,0]]];gfx_clear(c,0,0,0);gfx_mesh4_draw_batch_wireframe(c,m4,i4,4,170,120,80);println(gfx_get_pixel(c,40,40),gfx_get_pixel(c,40,53));gfx_mesh3_close(m);gfx_mesh4_close(m4);gfx_close(c);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[0, 0, 0] [170, 120, 80]\n[0, 0, 0] [170, 120, 80]\n");EXPECT_EQ(ast.str(),out.str());
+}

@@ -1650,6 +1650,12 @@ void Interpreter::register_builtins() {
     def("gfx_mesh_tex3_draw_batch",4,[gfx_handle,gfx_mesh_instances](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::draw_textured_mesh3_batch(gfx_handle(a[0]),gfx_handle(a[1]),gfx_handle(a[2]),gfx_mesh_instances(a[3]));return Value();
     });
+    def("gfx_mesh3_draw_wireframe",8,[gfx_handle,gfx_vec3,gfx_color](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_mesh3_wireframe(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]),gfx_color(a,5));return Value();
+    });
+    def("gfx_mesh3_draw_batch_wireframe",6,[gfx_handle,gfx_mesh_instances,gfx_color](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_mesh3_batch_wireframe(gfx_handle(a[0]),gfx_handle(a[1]),gfx_mesh_instances(a[2]),gfx_color(a,3));return Value();
+    });
     def("gfx_mesh3_draw_batch_lit",5,[gfx_handle,gfx_mesh_instances,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::draw_mesh3_batch_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_mesh_instances(a[2]),gfx_vec3(a[3]),gfx_number(a[4]));return Value();
     });
@@ -1765,6 +1771,13 @@ void Interpreter::register_builtins() {
     };
     def("gfx_mesh4_draw_batch",4,[gfx_handle,gfx_mesh4_instances,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::draw_mesh4_batch(gfx_handle(a[0]),gfx_handle(a[1]),gfx_mesh4_instances(a[2]),gfx_number(a[3]));return Value();
+    });
+    def("gfx_mesh4_draw_wireframe",9,[gfx_handle,gfx_vec4,gfx_number,gfx_color](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto angles=graphics::script_input::components<6>(a[3],"4D transform expects six rotation angles.");
+        graphics::draw_mesh4_wireframe(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec4(a[2]),angles,gfx_vec4(a[4]),gfx_number(a[5]),gfx_color(a,6));return Value();
+    });
+    def("gfx_mesh4_draw_batch_wireframe",7,[gfx_handle,gfx_mesh4_instances,gfx_number,gfx_color](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_mesh4_batch_wireframe(gfx_handle(a[0]),gfx_handle(a[1]),gfx_mesh4_instances(a[2]),gfx_number(a[3]),gfx_color(a,4));return Value();
     });
     def("gfx_mesh4_draw_batch_lit",6,[gfx_handle,gfx_mesh4_instances,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::draw_mesh4_batch_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_mesh4_instances(a[2]),gfx_number(a[3]),gfx_vec3(a[4]),gfx_number(a[5]));return Value();

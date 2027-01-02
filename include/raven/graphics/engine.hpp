@@ -256,6 +256,10 @@ inline constexpr std::size_t max_mesh_instance_work=4194304;
 void draw_mesh3_batch(Handle destination,Handle mesh,std::span<const MeshInstance3>);
 void draw_textured_mesh3_batch(Handle destination,Handle texture,Handle mesh,std::span<const MeshInstance3>);
 void draw_mesh3_batch_lit(Handle destination,Handle mesh,std::span<const MeshInstance3>,Vec3 direction,double ambient);
+// Depth-tested triangle-edge wireframe using a caller-selected color.
+// Both solid and textured retained geometry can use the same debug draw.
+void draw_mesh3_wireframe(Handle destination,Handle mesh,Vec3 scale,Vec3 radians,Vec3 translation,Color);
+void draw_mesh3_batch_wireframe(Handle destination,Handle mesh,std::span<const MeshInstance3>,Color);
 void draw_textured_mesh3_batch_lit(Handle destination,Handle texture,Handle mesh,std::span<const MeshInstance3>,Vec3 direction,double ambient);
 
 // Flat directional Lambert lighting in world space; normals follow the
@@ -315,6 +319,8 @@ void draw_mesh4(Handle destination,Handle mesh,Vec4 scale,const std::array<doubl
 struct MeshInstance4 {Vec4 scale;std::array<double,6> radians;Vec4 translation;};
 void draw_mesh4_batch(Handle destination,Handle mesh,std::span<const MeshInstance4>,double distance);
 void draw_mesh4_batch_lit(Handle destination,Handle mesh,std::span<const MeshInstance4>,double distance,Vec3 direction,double ambient);
+void draw_mesh4_wireframe(Handle destination,Handle mesh,Vec4 scale,const std::array<double,6>& radians,Vec4 translation,double distance,Color);
+void draw_mesh4_batch_wireframe(Handle destination,Handle mesh,std::span<const MeshInstance4>,double distance,Color);
 
 // Flat Lambert light in projected 3D, after 4D near-W clipping.
 void draw_mesh4_lit(Handle destination,Handle mesh,Vec4 scale,const std::array<double,6>& radians,

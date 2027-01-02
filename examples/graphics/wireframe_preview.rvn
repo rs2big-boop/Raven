@@ -1,0 +1,15 @@
+// Retained wireframe debug view for 3D and projected 4D triangle meshes.
+let c=gfx_canvas(720,420);gfx_clear(c,12,21,35);gfx_camera_ortho(c,[0,1.2,-8],[0,0,0],[0,1,0],6,0.1,100);
+let cube=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+let quads=[[0,1,2,3],[4,7,6,5],[0,4,5,1],[3,2,6,7],[0,3,7,4],[1,5,6,2]];
+let faces=[];
+for q in quads{push(faces,[q[0],q[1],q[2],180,180,180]);push(faces,[q[0],q[2],q[3],180,180,180]);}
+let m3=gfx_mesh3_create(cube,faces);
+gfx_mesh3_draw_wireframe(c,m3,[1,1,1],[0.4,0.35,0.1],[-2.1,0,0],100,224,211);
+let v4=[];for i in range(0,16){push(v4,[2*(i%2)-1,2*(int(i/2)%2)-1,2*(int(i/4)%2)-1,2*(int(i/8)%2)-1]);}
+let f4=[];let steps=[1,2,4,8];for a in range(0,4){for b in range(a+1,4){let da=steps[a];let db=steps[b];for i in range(0,16){if int(i/da)%2==0&&int(i/db)%2==0{push(f4,[i,i+da,i+da+db,200,200,200]);push(f4,[i,i+da+db,i+db,200,200,200]);}}}}
+let m4=gfx_mesh4_create(v4,f4);
+gfx_mesh4_draw_batch_wireframe(c,m4,[[[0.9,0.9,0.9,0.8],[0.2,0.3,0.5,0.2,0.4,0.1],[2.1,0,0,0]]],4.4,251,169,98);
+gfx_text(c,24,18,"RAVEN / WIREFRAME",3,130,218,219);gfx_text(c,24,52,"Depth-tested retained triangle edges",2,183,199,220);
+gfx_text(c,98,370,"3D CUBE",2,100,224,211);gfx_text(c,455,370,"4D PROJECTION",2,251,169,98);
+println(gfx_mesh3_stats(m3).faces,gfx_mesh4_stats(m4).faces);println(gfx_save_ppm(c,"raven-wireframe.ppm"));gfx_mesh3_close(m3);gfx_mesh4_close(m4);gfx_close(c);
