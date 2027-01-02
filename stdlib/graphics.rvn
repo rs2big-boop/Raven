@@ -493,3 +493,7 @@ fn graphics_draw_nine_slice(canvas,atlas,source,destination,borders,opacity=255)
 fn graphics_fill_rounded_rect(canvas,x,y,width,height,radius,rgba) {
     gfx_rounded_rect_rgba(canvas,x,y,width,height,radius,rgba[0],rgba[1],rgba[2],rgba[3]);
 }
+
+fn graphics_fill_ellipse(canvas,x,y,width,height,rgba) {
+    gfx_ellipse_rgba(canvas,x,y,width,height,rgba[0],rgba[1],rgba[2],rgba[3]);
+}

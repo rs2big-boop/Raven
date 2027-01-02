@@ -1047,6 +1047,36 @@ void rounded_rectangle(Handle id,int x,int y,int w,int h,int radius,Color color)
     }
     if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
 }
+void ellipse(Handle id,int x,int y,int w,int h,Color color) {
+    if(w<1||h<1||w>4096||h>4096)throw std::runtime_error("Ellipse dimensions must be 1..4096.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    const auto right=static_cast<std::int64_t>(x)+w,bottom=static_cast<std::int64_t>(y)+h;
+    const int y0=std::max(y,0),y1=static_cast<int>(std::min<std::int64_t>(c.height,bottom));
+    if(y0>=y1||right<=0||x>=c.width)return;
+    // (2*x+1-w)^2*h^2 + (2*y+1-h)^2*w^2 <= w^2*h^2.
+    // All intermediate values are bounded below 2^50 at the size limit.
+    const auto ww=static_cast<std::int64_t>(w)*w,hh=static_cast<std::int64_t>(h)*h,limit=ww*hh;
+    int min_x=c.width,max_x=0,min_y=c.height,max_y=0;
+    for(int yy=y0;yy<y1;++yy){
+        const auto dy=static_cast<std::int64_t>(2*(yy-y)+1-h);
+        const auto remaining=limit-dy*dy*ww;
+        int lo=0,hi=(w+1)/2;
+        while(lo<hi){
+            const int mid=lo+(hi-lo)/2;
+            const auto dx=static_cast<std::int64_t>(w-(2*mid+1));
+            if(dx*dx*hh<=remaining)hi=mid;else lo=mid+1;
+        }
+        if(2*lo>=w)continue;
+        const int begin=static_cast<int>(std::max<std::int64_t>(0,static_cast<std::int64_t>(x)+lo));
+        const int finish=static_cast<int>(std::min<std::int64_t>(c.width,right-lo));
+        if(begin>=finish)continue;
+        auto row=c.pixels.begin()+static_cast<std::size_t>(yy)*c.width;
+        std::fill(row+begin,row+finish,color);
+        min_x=std::min(min_x,begin);max_x=std::max(max_x,finish);
+        min_y=std::min(min_y,yy);max_y=std::max(max_y,yy+1);
+    }
+    if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
+}
 void line(Handle id,int ax,int ay,int bx,int by,Color color) {
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     double x0=ax,y0=ay,x1=bx,y1=by;

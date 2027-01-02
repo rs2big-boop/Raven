@@ -1066,3 +1066,12 @@ does not change the canvas revision. Retained UI rendering continues
 using its own damage plan; its inner text raster path does not
 perform duplicate damage bookkeeping. This changes transfers,
 not glyph pixels or text layout.
+
+`gfx_ellipse_rgba(canvas,x,y,width,height,r,g,b,a)` and
+`graphics_fill_ellipse(canvas,x,y,width,height,[r,g,b,a])` fill an
+ellipse inside the integer bounding rectangle (equal dimensions give a
+circle). Width/height are 1..4096. Exact integer pixel-center tests and
+clipped scanline spans avoid per-pixel script calls; visible ink marks
+one bounding damage region, empty/clipped writes do not change revision.
+Like the rounded rectangle, this replaces RGBA pixels without AA or
+source-over blending. Draw into a transparent canvas for reusable sprites.

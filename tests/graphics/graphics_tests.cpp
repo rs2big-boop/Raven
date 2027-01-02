@@ -5939,3 +5939,30 @@ TEST(GraphicsTest, DirectBitmapTextDamageIgnoresBlankClippedAndInvalidWrites){
     gfx::text(c,0,0,"Raven",2,{255,255,255});EXPECT_EQ(gfx::canvas_revision(c),before+1);
     gfx::close(c);
 }
+
+TEST(GraphicsTest, EllipseRgbaMatchesIndependentPixelCenters){
+    auto c=gfx::canvas(33,29);gfx::Color bg{0,0,0,0},color{70,130,190,120};
+    for(const auto a:std::array<std::array<int,4>,7>{{{{-3,2,30,17}},{{5,-6,9,23}},{{0,0,1,1}},{{2,2,1,21}},{{1,3,22,1}},{{-50,0,20,12}},{{18,15,19,18}}}}){
+        gfx::clear(c,bg);const auto before=gfx::canvas_revision(c);gfx::ellipse(c,a[0],a[1],a[2],a[3],color);bool any=false;
+        auto ww=static_cast<std::int64_t>(a[2])*a[2],hh=static_cast<std::int64_t>(a[3])*a[3];
+        for(int y=0;y<29;++y)for(int x=0;x<33;++x){
+            int u=x-a[0],v=y-a[1];auto dx=static_cast<std::int64_t>(2*u+1-a[2]),dy=static_cast<std::int64_t>(2*v+1-a[3]);
+            bool inside=u>=0&&u<a[2]&&v>=0&&v<a[3]&&dx*dx*hh+dy*dy*ww<=ww*hh;any|=inside;
+            EXPECT_EQ(gfx::get_pixel(c,x,y),inside?color:bg);
+        }
+        EXPECT_EQ(gfx::canvas_revision(c),before+(any?1:0));
+    }
+    const auto rev=gfx::canvas_revision(c);gfx::ellipse(c,std::numeric_limits<int>::max(),0,4096,4096,color);
+    EXPECT_THROW(gfx::ellipse(c,0,0,0,1,color),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(c),rev);gfx::close(c);
+}
+TEST(GraphicsTest, EllipseRgbaBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let c=gfx_canvas(9,7);gfx_clear_rgba(c,0,0,0,0);gfx_ellipse_rgba(c,0,0,9,7,70,130,190,120);
+        println(gfx_get_pixel_rgba(c,0,0),gfx_get_pixel_rgba(c,4,3),gfx_get_pixel_rgba(c,8,6));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[0, 0, 0, 0] [70, 130, 190, 120] [0, 0, 0, 0]\n");EXPECT_EQ(ast.str(),out.str());
+}
