@@ -194,7 +194,7 @@ struct Tree {
     int width=-1,height=-1;
     std::uint64_t passes=0,hits=0,paint_passes=0,paint_hits=0;
 
-    explicit Tree(Spec root){validate(root);nodes.push_back(Node{root});aligned_count=aligned(root)?1:0;}
+    explicit Tree(Spec root){validate(root);nodes.reserve(1);nodes.push_back(Node{root});aligned_count=aligned(root)?1:0;}
     Rect visible_bounds(NodeId id) const {return visible.empty()?nodes[id].bounds:visible[id];}
     auto scroll_at(NodeId id){
         return std::lower_bound(scroll_states.begin(),scroll_states.end(),id,[](const ScrollState& s,NodeId key){return s.id<key;});
@@ -316,6 +316,12 @@ struct Tree {
             throw std::runtime_error("A leaf cannot contain UI nodes.");
         if(nodes.size()>=max_nodes)throw std::runtime_error("UI tree node capacity exceeded.");
         const auto child=static_cast<NodeId>(nodes.size());
+        // Reserve explicitly before insertion instead of relying on the
+        // standard library's implicit growth (e.g. MSVC can grow past the
+        // logical 8192-node limit). Preserve geometric growth and stable
+        // IDs, while limiting the requested retained node storage.
+        if(nodes.size()==nodes.capacity())
+            nodes.reserve(std::min(max_nodes,nodes.capacity()*2));
         nodes.push_back(Node{s});
         nodes.back().parent_flags=static_cast<std::uint16_t>(parent);
         auto& p=nodes[parent];

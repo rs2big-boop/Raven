@@ -2,7 +2,7 @@
 """Small deterministic release archive regression, without building Raven."""
 import importlib.util
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import struct
 import sys
 import tarfile
@@ -21,6 +21,42 @@ spec.loader.exec_module(package_release)
 
 
 class PackageArchiveTest(unittest.TestCase):
+    def test_windows_install_report(self):
+        expected_bin = PureWindowsPath(r"C:\Users\RunnerAdmin\AppData\Local\Temp\installed Raven\bin")
+        expected_stdlib = expected_bin.parent / "stdlib"
+        # Simulate provider-resolved short-name aliases and console coloring;
+        # actual Windows package verification uses the real filesystem.
+        reported_bin = PureWindowsPath(r"c:\Users\RUNNER~1\AppData\Local\Temp\installed Raven\bin")
+        reported_stdlib = reported_bin.parent / "stdlib"
+        report = (f"Raven 1.4.0\r\n\x1b[32mRaven installed to {reported_bin}. "
+                  f"Standard library: {reported_stdlib}\x1b[0m\r\n")
+        self.assertNotIn(f"Raven installed to {expected_bin}.", report)
+        with mock.patch.object(package_release.os.path, "samefile", side_effect=[True, True]) as identity:
+            package_release.verify_windows_install_report(report, expected_bin, expected_stdlib)
+            self.assertEqual(identity.call_args_list,
+                             [mock.call(reported_bin, expected_bin), mock.call(reported_stdlib, expected_stdlib)])
+        for bad in ("Raven 1.4.0", report + report,
+                    r"Raven installed to ..\installed Raven\bin. Standard library: C:\Raven\stdlib",
+                    r"Raven installed to C:bin. Standard library: C:\Raven\stdlib",
+                    r"Raven installed to C:\Raven\bin. Standard library: \Raven\stdlib"):
+            with self.subTest(bad=bad), mock.patch.object(package_release.os.path, "samefile", return_value=True):
+                with self.assertRaises(RuntimeError):
+                    package_release.verify_windows_install_report(bad, expected_bin, expected_stdlib)
+        for checks in ([False], [True, False], [OSError("missing")]):
+            with self.subTest(checks=checks), mock.patch.object(package_release.os.path, "samefile", side_effect=checks):
+                with self.assertRaises(RuntimeError):
+                    package_release.verify_windows_install_report(report, expected_bin, expected_stdlib)
+        if os.name == "nt":
+            # This block uses the actual Windows filesystem when CI runs it.
+            with tempfile.TemporaryDirectory() as tmp:
+                bin_dir, stdlib_dir = Path(tmp) / "bin", Path(tmp) / "stdlib"
+                bin_dir.mkdir()
+                stdlib_dir.mkdir()
+                actual = f"Raven installed to {bin_dir}. Standard library: {stdlib_dir}"
+                package_release.verify_windows_install_report(actual, bin_dir, stdlib_dir)
+                with self.assertRaises(RuntimeError):
+                    package_release.verify_windows_install_report(actual, stdlib_dir, bin_dir)
+
     def stage(self, parent, timestamp, reverse):
         package = parent / "raven-v1.2.3-example"
         paths = [("bin/tool", b"binary\x00\xff", 0o755),

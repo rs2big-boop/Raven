@@ -109,7 +109,7 @@ try {
             if ($LASTEXITCODE -ne 0) { Write-Warning "Editor integration skipped." }
         } catch { Write-Warning "Editor integration skipped: $_" }
     }
-    Write-Host "Raven installed to $BinDir. Standard library: $StdlibDir" -ForegroundColor Green
+    Write-Output "Raven installed to $BinDir. Standard library: $StdlibDir"
 } finally {
     if ($TempRoot -and (Test-Path $TempRoot)) { Remove-Item -LiteralPath $TempRoot -Recurse -Force }
 }

@@ -98,6 +98,9 @@ TEST(GraphicsSDL2ABI, ActualHeaderEventsPreserveEdgesAndClickCoordinates) {
     ASSERT_TRUE(gfx::window_available());
     const auto window=gfx::open_window("Raven SDL2 ABI test",32,24);
     struct WindowGuard {gfx::Handle handle; ~WindowGuard(){gfx::close(handle);}} guard{window};
+    ASSERT_STREQ(SDL_GetCurrentVideoDriver(),"dummy")
+        << "The header-linked SDL2 and Raven's dynamic loader must share the initialized video subsystem/event queue; SDL error: "
+        << SDL_GetError();
     gfx::poll(window);
     const auto key=[&](Uint32 type,SDL_Scancode scancode,bool repeat=false){
         SDL_Event event{};

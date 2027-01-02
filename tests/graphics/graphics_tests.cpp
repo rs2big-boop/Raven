@@ -7389,3 +7389,30 @@ TEST(GraphicsTest, RectangleBatchDenseLocalizedOverlapPreservesUnwrittenAndClipp
         gfx::close(a);gfx::close(b);
     }
 }
+
+TEST(GraphicsTest, RetainedUINodeCapacityGrowthIsBoundedAndPredictable){
+    namespace u=gfx::ui;using D=u::Direction;
+    const auto before=u::resources();
+    const auto t=u::create({D::Column,0,0,0,0,0});
+    struct Guard{u::TreeHandle t;~Guard(){if(t)u::close(t);}} guard{t};
+    std::size_t capacity=1;
+    EXPECT_EQ(u::stats(t).capacity_bytes,64u);
+    // Test every growth point, not just the final count. The explicit
+    // doubling requests retain 1,2,4,...,8192 contiguous 64-byte nodes.
+    for(std::size_t n=2;n<=u::max_nodes;++n){
+        const auto id=u::add(t,0,{D::Leaf,0,1,0,0,0});
+        ASSERT_EQ(id,n-1);
+        if(n>capacity)capacity*=2;
+        const auto stats=u::stats(t);
+        ASSERT_EQ(stats.nodes,n);
+        ASSERT_EQ(stats.capacity_bytes,capacity*64);
+        ASSERT_LE(stats.capacity_bytes,u::max_nodes*64);
+    }
+    const auto full=u::resources();
+    EXPECT_EQ(full.nodes,before.nodes+u::max_nodes);
+    EXPECT_EQ(full.vector_capacity_bytes,before.vector_capacity_bytes+u::max_nodes*64);
+    EXPECT_THROW(u::add(t,0,{D::Leaf,0,1,0,0,0}),std::runtime_error);
+    EXPECT_EQ(u::resources(),full);
+    u::close(t);guard.t=0;
+    EXPECT_EQ(u::resources(),before);
+}

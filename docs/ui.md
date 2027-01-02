@@ -69,7 +69,9 @@ no-op. Ordinary layouts without hidden nodes keep their separate fast path.
 Rect and hit queries reject dirty layout. viewport width/height can be
 0–4096; up to 8,192 nodes per tree, 64 trees and 32,768 live nodes across
 trees. Explicitly close trees when the application no longer needs them.
-`capacity_bytes` measures the reserved contiguous node storage, not
+Node storage grows explicitly by doubling from one node to at most the
+8192-node per-tree limit, avoiding standard-library implicit growth beyond
+that limit. `capacity_bytes` measures the reserved contiguous node storage, not
 total process memory, allocator metadata, canvas storage or other objects.
 
 `gfx_ui_resources()` checks retained UI storage across all live trees in one

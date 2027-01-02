@@ -291,6 +291,37 @@ target_link_libraries(rvm PRIVATE raven_core)
 add_executable(rvndb src/cmd/rvndb/main.cpp)
 target_link_libraries(rvndb PRIVATE raven_core)
 
+# Make build-tree tools runnable from an unrelated project directory, including
+# multi-config outputs such as build/Release/raven.exe. The runtime already
+# looks in the executable's directory and its parent; stage a single stdlib
+# in the build root instead of broadening module search into arbitrary ancestors.
+if(NOT CMAKE_CURRENT_BINARY_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    file(GLOB_RECURSE RAVEN_STDLIB_SOURCE_FILES CONFIGURE_DEPENDS
+        LIST_DIRECTORIES false "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/*")
+    set(RAVEN_STDLIB_STAGED_FILES "")
+    foreach(module IN LISTS RAVEN_STDLIB_SOURCE_FILES)
+        file(RELATIVE_PATH module_relative "${CMAKE_CURRENT_SOURCE_DIR}/stdlib" "${module}")
+        list(APPEND RAVEN_STDLIB_STAGED_FILES "${CMAKE_CURRENT_BINARY_DIR}/stdlib/${module_relative}")
+    endforeach()
+    # GLOB reconfigures when modules are added/removed. The manifest changes
+    # in that case, so even removal of a dependency forces a fresh stage.
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/raven-stdlib-manifest.txt"
+        CONTENT "${RAVEN_STDLIB_SOURCE_FILES}\n")
+    add_custom_command(
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/raven-stdlib.stamp" ${RAVEN_STDLIB_STAGED_FILES}
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_CURRENT_BINARY_DIR}/stdlib"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/stdlib" "${CMAKE_CURRENT_BINARY_DIR}/stdlib"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/raven-stdlib.stamp"
+        DEPENDS ${RAVEN_STDLIB_SOURCE_FILES} "${CMAKE_CURRENT_BINARY_DIR}/raven-stdlib-manifest.txt"
+        COMMENT "Staging Raven standard library for build-tree tools"
+        VERBATIM)
+    add_custom_target(raven_stdlib DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/raven-stdlib.stamp" ${RAVEN_STDLIB_STAGED_FILES})
+    foreach(tool raven ravenc rvm rvndb)
+        add_dependencies(${tool} raven_stdlib)
+    endforeach()
+endif()
+
 # Optional standalone benchmark, independent of GoogleTest.
 add_executable(native_loops EXCLUDE_FROM_ALL tests/benchmark/native_loops.cpp)
 add_executable(corvus_loops EXCLUDE_FROM_ALL tests/benchmark/corvus_loops.cpp)
@@ -467,9 +498,17 @@ if(RAVEN_BUILD_TESTS)
             target_link_libraries(graphics_sdl2_abi_tests PRIVATE SDL3::Headers ${CMAKE_DL_LIBS})
             set(sdl3_test_env ";RAVEN_TEST_SDL3_LIBRARY=$<TARGET_FILE:SDL3::SDL3-shared>")
         endif()
+        # Windows imports vcpkg's app-local SDL2 DLL before main(). Loading
+        # the original absolute vcpkg path can load a second DLL with an
+        # independent event queue. Resolve the imported module by its file
+        # name; keep the explicit development library path elsewhere.
+        set(sdl2_test_library "$<TARGET_FILE:SDL2::SDL2>")
+        if(WIN32)
+            set(sdl2_test_library "$<TARGET_FILE_NAME:SDL2::SDL2>")
+        endif()
         add_test(NAME Graphics.SDL2HeaderABI COMMAND graphics_sdl2_abi_tests)
         set_tests_properties(Graphics.SDL2HeaderABI PROPERTIES
-            ENVIRONMENT "SDL_AUDIODRIVER=dummy;SDL_VIDEODRIVER=dummy;SDL_RENDER_DRIVER=software;RAVEN_SDL2_LIBRARY=$<TARGET_FILE:SDL2::SDL2>${sdl3_test_env}")
+            ENVIRONMENT "SDL_AUDIODRIVER=dummy;SDL_VIDEODRIVER=dummy;SDL_RENDER_DRIVER=software;RAVEN_SDL2_LIBRARY=${sdl2_test_library}${sdl3_test_env}")
     endif()
 
     add_executable(physics_tests tests/physics/physics_tests.cpp)

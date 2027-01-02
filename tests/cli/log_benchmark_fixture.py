@@ -9,7 +9,12 @@ import tempfile
 
 driver = Path(__file__).resolve().parents[1] / "benchmark" / "logs" / "compare.py"
 with tempfile.TemporaryDirectory(prefix="raven log benchmark fixture ") as folder:
-    root = Path(folder)
+    # Exercise macOS-style aliased temporary directories on every UNIX
+    # runner: the driver intentionally reports canonical executable paths.
+    real_root = Path(folder) / "real"
+    real_root.mkdir()
+    root = Path(folder) / "alias"
+    root.symlink_to(real_root, target_is_directory=True)
     helper = root / "implementation.py"
     trace = root / "trace.log"
     helper.write_text(
@@ -56,12 +61,12 @@ with tempfile.TemporaryDirectory(prefix="raven log benchmark fixture ") as folde
     assert report["input_bytes"] == 1328932 and report["output_bytes"] == 1236094
     assert report["output_sha256"] == "dee4fece70a44b3c3690016f236cbfafb50fc88711186cfcb41cd3bf3513a897"
     for path, implementation in zip(bins[:3], report["implementations"]):
-        assert Path(implementation["command"][0]) == path
+        assert Path(implementation["command"][0]) == path.resolve()
         assert len(implementation["samples_ms"]) == 6
         assert implementation["min_ms"] <= implementation["median_ms"] <= implementation["max_ms"]
 
     plain = run("--warmup", 0, "--runs", 1, *bins[:2])
-    assert str(bins[0]) in plain.stdout and str(bins[1]) in plain.stdout
+    assert str(bins[0].resolve()) in plain.stdout and str(bins[1].resolve()) in plain.stdout
     for i, diagnostic in ((3, "output mismatch"), (4, "output mismatch"), (5, "input fixture modified")):
         failure = run("--warmup", 0, "--runs", 1, bins[0], bins[i], success=False)
         assert diagnostic in failure.stderr

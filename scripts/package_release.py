@@ -8,7 +8,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import platform
 import re
 import shutil
@@ -33,6 +33,31 @@ def run(argv, *, cwd, env=None, expected=None):
     if expected is not None and output != expected:
         raise RuntimeError(f"{argv}: expected {expected!r}, got {output!r}\n{result.stderr}")
     return output
+
+
+
+def verify_windows_install_report(output, expected_bin, expected_stdlib):
+    """Require an absolute, filesystem-identical report for both directories."""
+    # PowerShell hosts may decorate redirected output with ANSI CSI sequences.
+    plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+    lines = [match for line in plain.splitlines()
+             if (match := re.fullmatch(
+                 r"Raven installed to (.+)\. Standard library: (.+)", line.strip()))]
+    if len(lines) != 1:
+        raise RuntimeError(f"Expected one Windows installer directory report, got {output!r}")
+    actual_paths = [PureWindowsPath(value) for value in lines[0].groups()]
+    expected_paths = [expected_bin, expected_stdlib]
+    for actual, expected in zip(actual_paths, expected_paths):
+        if not actual.is_absolute():
+            raise RuntimeError(f"Installer reported a non-absolute Windows path: {actual!s}; output={output!r}")
+        try:
+            # Compare the actual filesystem objects, not the spelling of a
+            # path (case, short vs long names, or a provider-resolved alias).
+            identical = os.path.samefile(actual, expected)
+        except OSError as error:
+            raise RuntimeError(f"Cannot verify installed directory {actual!s} against {expected!s}; output={output!r}") from error
+        if not identical:
+            raise RuntimeError(f"Installer reported the wrong directory {actual!s}; expected {expected!s}; output={output!r}")
 
 
 def isolated_env(home):
@@ -781,8 +806,7 @@ def main():
             # Never change a runner's real Windows User PATH.
             install_output = run([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                                   extracted / name / "install.ps1"], cwd=work, env=installer_env)
-            if f"Raven installed to {install_prefix / 'bin'}." not in install_output:
-                raise RuntimeError("Installer did not report an absolute Windows bin directory")
+            verify_windows_install_report(install_output, install_prefix / "bin", install_prefix / "stdlib")
             # Reject a non-filesystem provider before accessing package files
             # or changing the real user environment.
             invalid_prefix_env = dict(installer_env, RAVEN_INSTALL_PREFIX="Env:RAVEN_TEST_INVALID_PREFIX")

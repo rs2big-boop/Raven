@@ -6,11 +6,17 @@ function(raven_native_crypto_dependencies output)
         if(dep STREQUAL OPENSSL_CRYPTO_LIBRARY OR dep STREQUAL "OpenSSL::Crypto" OR dep IN_LIST CMAKE_DL_LIBS)
             continue()
         endif()
-        if(IS_ABSOLUTE "${dep}" OR dep MATCHES "^-")
+        # pkg-config's -l:filename is reported by FindOpenSSL as :filename.
+        # Classify this syntax before IS_ABSOLUTE: on Windows CMake can
+        # classify malformed names like ::libbad.so as absolute paths.
+        if(dep MATCHES "^:")
+            if(NOT dep MATCHES "^:[A-Za-z0-9_.+-]+$")
+                continue()
+            endif()
+            set(arg "-l${dep}")
+        elseif(IS_ABSOLUTE "${dep}" OR dep MATCHES "^-")
             set(arg "${dep}")
-        # pkg-config's -l:filename is reported by FindOpenSSL as :filename,
-        # e.g. a versioned libjitterentropy shared library without -dev symlink.
-        elseif(dep MATCHES "^:?[A-Za-z0-9_.+-]+$")
+        elseif(dep MATCHES "^[A-Za-z0-9_.+-]+$")
             set(arg "-l${dep}")
         else()
             continue()
