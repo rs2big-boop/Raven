@@ -1075,3 +1075,13 @@ clipped scanline spans avoid per-pixel script calls; visible ink marks
 one bounding damage region, empty/clipped writes do not change revision.
 Like the rounded rectangle, this replaces RGBA pixels without AA or
 source-over blending. Draw into a transparent canvas for reusable sprites.
+
+`gfx_ellipse_aa_rgba(canvas,x,y,width,height,r,g,b,a)` (helper
+`graphics_blend_ellipse`) provides deterministic 4x4 subpixel coverage
+and straight-alpha source-over blending. It derives four symmetric
+integer sample intervals per row; fully covered interior pixels bypass
+the boundary coverage calculation. This is a software antialiased
+ellipse/circle, not GPU multisampling. Coverage scales the source
+alpha, preserving destination alpha when compositing. Zero-alpha and
+fully clipped draws do not advance the revision. Dimensions are
+1..4096. The non-AA replacement primitive remains unchanged.

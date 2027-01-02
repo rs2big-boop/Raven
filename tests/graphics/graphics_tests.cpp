@@ -5966,3 +5966,24 @@ TEST(GraphicsTest, EllipseRgbaBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[0, 0, 0, 0] [70, 130, 190, 120] [0, 0, 0, 0]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, AntialiasedEllipseUsesExactCoverageAndStraightAlpha){
+    auto c=gfx::canvas(3,3);gfx::clear(c,{0,0,0,0});auto rev=gfx::canvas_revision(c);
+    gfx::ellipse_aa(c,1,1,1,1,{80,160,240,255});
+    EXPECT_EQ(gfx::get_pixel(c,1,1),(gfx::Color{80,160,240,191}));EXPECT_EQ(gfx::canvas_revision(c),rev+1);
+    gfx::ellipse_aa(c,1,1,1,1,{80,160,240,255});EXPECT_EQ(gfx::get_pixel(c,1,1),(gfx::Color{80,160,240,239}));
+    rev=gfx::canvas_revision(c);gfx::ellipse_aa(c,0,0,3,3,{20,30,40,0});
+    gfx::ellipse_aa(c,std::numeric_limits<int>::min(),0,4096,30,{20,30,40,200});
+    EXPECT_THROW(gfx::ellipse_aa(c,0,0,0,1,{20,30,40,200}),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(c),rev);gfx::close(c);
+}
+TEST(GraphicsTest, AntialiasedEllipseBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let c=gfx_canvas(3,3);gfx_clear_rgba(c,0,0,0,0);gfx_ellipse_aa_rgba(c,1,1,1,1,80,160,240,255);
+      println(gfx_get_pixel_rgba(c,1,1),gfx_get_pixel_rgba(c,0,0));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[80, 160, 240, 191] [0, 0, 0, 0]\n");EXPECT_EQ(ast.str(),out.str());
+}

@@ -2302,6 +2302,58 @@ void raster_sprite(Canvas& d,const Canvas& source,const Sprite& s,SpriteClip cli
         }
 }
 }
+void ellipse_aa(Handle id,int x,int y,int w,int h,Color color){
+    if(w<1||h<1||w>4096||h>4096)throw std::runtime_error("Ellipse dimensions must be 1..4096.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    const auto right=static_cast<std::int64_t>(x)+w,bottom=static_cast<std::int64_t>(y)+h;
+    const int top=std::max(y,0),end_y=static_cast<int>(std::min<std::int64_t>(c.height,bottom));
+    if(!color.a||top>=end_y||right<=0||x>=c.width)return;
+    const int sw=4*w,sh=4*h;
+    const auto ww=static_cast<std::int64_t>(w)*w,hh=static_cast<std::int64_t>(h)*h,limit=16*ww*hh;
+    int min_x=c.width,max_x=0,min_y=c.height,max_y=0;
+    for(int yy=top;yy<end_y;++yy){
+        // Four exact subpixel scanline intervals, symmetric across X.
+        // Their intersection identifies full-coverage interior pixels;
+        // only boundary pixels need sample coverage calculation.
+        std::array<int,4> lefts{};int outer=sw/2,inner=0;
+        for(int sub=0;sub<4;++sub){
+            const auto dy=static_cast<std::int64_t>(2*(4*(yy-y)+sub)+1-sh);
+            const auto remaining=limit-dy*dy*ww;
+            int lo=0,hi=sw/2;
+            while(lo<hi){
+                const int mid=lo+(hi-lo)/2;const auto dx=static_cast<std::int64_t>(sw-(2*mid+1));
+                if(dx*dx*hh<=remaining)hi=mid;else lo=mid+1;
+            }
+            lefts[static_cast<std::size_t>(sub)]=lo;outer=std::min(outer,lo);inner=std::max(inner,lo);
+        }
+        if(2*outer>=sw)continue;
+        const int first=static_cast<int>(std::max<std::int64_t>(outer/4,-static_cast<std::int64_t>(x)));
+        const int last=static_cast<int>(std::min<std::int64_t>((sw-outer+3)/4,static_cast<std::int64_t>(c.width)-x));
+        if(first>=last)continue;
+        const int middle_first=std::clamp((inner+3)/4,first,last);
+        const int middle_last=std::max(middle_first,std::clamp((sw-inner)/4,first,last));
+        auto* row=c.pixels.data()+static_cast<std::size_t>(yy)*c.width;
+        int row_first=c.width,row_last=0;
+        const auto mark=[&](int a,int b){row_first=std::min(row_first,x+a);row_last=std::max(row_last,x+b);};
+        const auto edge=[&](int a,int b){
+            for(int xx=a;xx<b;++xx){
+                int coverage=0;
+                for(const int left:lefts)coverage+=std::max(0,std::min(4*(xx+1),sw-left)-std::max(4*xx,left));
+                auto source=color;source.a=static_cast<std::uint8_t>((static_cast<int>(color.a)*coverage+8)/16);
+                if(source.a){sprite_over(source,row[x+xx],255);mark(xx,xx+1);}
+            }
+        };
+        edge(first,middle_first);
+        if(middle_first<middle_last){
+            if(color.a==255)std::fill(row+(x+middle_first),row+(x+middle_last),color);
+            else for(int xx=middle_first;xx<middle_last;++xx)sprite_over(color,row[x+xx],255);
+            mark(middle_first,middle_last);
+        }
+        edge(middle_last,last);
+        if(row_first<row_last){min_x=std::min(min_x,row_first);max_x=std::max(max_x,row_last);min_y=std::min(min_y,yy);max_y=std::max(max_y,yy+1);}
+    }
+    if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
+}
 void blit_sprites(Handle dst,Handle src,std::span<const Sprite> sprites){
     if(sprites.size()>max_sprite_commands)throw std::runtime_error("Sprite batch capacity exceeded.");
     auto& e=engine();std::lock_guard lock(e.mutex);

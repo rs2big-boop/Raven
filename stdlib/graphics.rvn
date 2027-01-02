@@ -497,3 +497,7 @@ fn graphics_fill_rounded_rect(canvas,x,y,width,height,radius,rgba) {
 fn graphics_fill_ellipse(canvas,x,y,width,height,rgba) {
     gfx_ellipse_rgba(canvas,x,y,width,height,rgba[0],rgba[1],rgba[2],rgba[3]);
 }
+
+fn graphics_blend_ellipse(canvas,x,y,width,height,rgba) {
+    gfx_ellipse_aa_rgba(canvas,x,y,width,height,rgba[0],rgba[1],rgba[2],rgba[3]);
+}

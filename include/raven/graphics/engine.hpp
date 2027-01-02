@@ -131,6 +131,8 @@ void rectangle(Handle, int x, int y, int width, int height, Color);
 void rounded_rectangle(Handle,int x,int y,int width,int height,int radius,Color);
 // Filled ellipse in its width/height bounding rectangle, exact pixel centers.
 void ellipse(Handle,int x,int y,int width,int height,Color);
+// Deterministic 4x4 sampled ellipse, straight-alpha source-over.
+void ellipse_aa(Handle,int x,int y,int width,int height,Color);
 void line(Handle, int x0, int y0, int x1, int y1, Color);
 void present(Handle);
 struct PresentStats {std::uint64_t frames,full_uploads,partial_uploads,skipped_uploads,uploaded_pixels,last_upload_pixels,last_upload_rectangles;};
