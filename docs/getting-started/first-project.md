@@ -16,8 +16,11 @@ This creates:
 ```
 my_service/
 ├── raven.json      # Project manifest & dependencies
-└── src/
-    └── main.rvn    # Application entry point
+├── .gitignore
+├── src/
+│   └── main.rvn    # Application entry point
+└── tests/
+    └── main_test.rvn # Starter assertion
 ```
 
 The generated `raven.json`:
@@ -25,12 +28,15 @@ The generated `raven.json`:
 {
   "name": "my_service",
   "version": "1.0.0",
+  "description": "Raven project",
   "entry": "src/main.rvn",
   "dependencies": {}
 }
 ```
 
 ---
+
+Initialization refuses to replace an existing manifest or entry source. Existing regular .gitignore and starter test files are preserved. Run `raven run src/main.rvn` and `raven test` from the project directory. For new nested projects, create the parent directory first.
 
 ## 2. Writing Concurrent Application Code
 

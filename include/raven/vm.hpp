@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -7,6 +8,7 @@
 #include <vector>
 
 #include "raven/bytecode.hpp"
+#include "raven/runtime/builtin_kind.hpp"
 #include "raven/value.hpp"
 
 namespace raven {
@@ -24,6 +26,7 @@ enum class InterpretResult {
 struct CallFrame {
     size_t return_ip;
     size_t slots;
+    const BytecodeFunction* function=nullptr; // live for the complete frame (stack or callback owner)
 };
 
 class VM {
@@ -45,11 +48,13 @@ public:
     }
 
 private:
-    InterpretResult run_chunk(const Chunk& chunk, size_t initial_ip, size_t target_frame_depth);
+    InterpretResult run_chunk(const Chunk& chunk, size_t initial_ip, bool propagate_errors);
 
     std::ostream& out_;
     std::vector<Value> stack_;
     std::unordered_map<std::string, Value> globals_;
+    // Retain original identities, even if Raven code replaces a global.
+    std::array<std::shared_ptr<Callable>,core_builtin_count> original_core_builtins_{};
     std::vector<CallFrame> frames_;
     // Lazily-created interpreter bridge used to execute native/builtin callables.
     // Reused across native calls within a single run() invocation.

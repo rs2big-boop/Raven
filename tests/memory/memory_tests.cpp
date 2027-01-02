@@ -1,8 +1,13 @@
 #include <gtest/gtest.h>
 #include <atomic>
+#include <algorithm>
+#include <unordered_set>
 #include <barrier>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <thread>
+#include <sstream>
 #include <vector>
 #include "raven/runtime/memory/managed_object.hpp"
 #include "raven/runtime/memory/reference_counter.hpp"
@@ -19,6 +24,7 @@
 #include "raven/runtime/memory/card_table.hpp"
 #include "raven/interpreter.hpp"
 #include "raven/compiler.hpp"
+#include "raven/vm.hpp"
 #include "raven/lexer.hpp"
 #include "raven/parser.hpp"
 
@@ -432,12 +438,22 @@ TEST(MemoryTest, ArcRootRegistryConcurrentMultiThreadMutations) {
 
     std::atomic<bool> stop_flag{false};
     std::atomic<uint64_t> total_snapshots{0};
+    std::mutex observed_mutex;
+    std::condition_variable observed_cv;
+    bool observed_live_root=false;
 
     // Background GC scanner thread taking snapshots
     std::thread gc_scanner([&]() {
         while (!stop_flag.load(std::memory_order_relaxed)) {
             auto roots = reg.snapshot_roots();
             total_snapshots.fetch_add(1, std::memory_order_relaxed);
+            if (!roots.empty()) {
+                std::lock_guard lock(observed_mutex);
+                if (!observed_live_root) {
+                    observed_live_root=true;
+                    observed_cv.notify_one();
+                }
+            }
             std::this_thread::yield();
         }
     });
@@ -455,6 +471,15 @@ TEST(MemoryTest, ArcRootRegistryConcurrentMultiThreadMutations) {
                 raven::Arc<Node> clone = arc;
                 raven::Arc<Node> moved = std::move(clone);
                 EXPECT_TRUE(moved.get() != nullptr);
+                // Keep a real mutator root alive until the scanner has seen
+                // one. On loaded CI, all workers can otherwise finish before
+                // the scanner is ever scheduled. The wait is bounded so a
+                // broken snapshot implementation still fails the test.
+                if (t==0 && i==0) {
+                    std::unique_lock lock(observed_mutex);
+                    EXPECT_TRUE(observed_cv.wait_for(lock,std::chrono::seconds(5),
+                        [&]{return observed_live_root;}));
+                }
             }
         });
     }
@@ -467,6 +492,7 @@ TEST(MemoryTest, ArcRootRegistryConcurrentMultiThreadMutations) {
     gc_scanner.join();
 
     EXPECT_GT(total_snapshots.load(), 0u);
+    EXPECT_TRUE(observed_live_root);
     EXPECT_EQ(reg.root_count(), 0u);
     reg.clear();
 }
@@ -579,8 +605,13 @@ TEST(MemoryTest, SafepointMutatorPollingSuspendsCleanly) {
 
     // Resume mutators
     sp.resume_mutators();
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    // Thread has resumed advancing!
+    // Verify observable progress, not that the OS schedules the worker within
+    // an arbitrary 10 ms interval on a loaded CI machine.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (iteration_count.load() == count_during_pause &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+    }
     EXPECT_GT(iteration_count.load(), count_during_pause);
 
     stop_flag.store(true, std::memory_order_release);
@@ -1430,3 +1461,513 @@ TEST(MemoryTest, SafepointManagerUnregisterDuringActiveSTWDoesNotHang) {
     sp_mgr.reset();
 }
 
+
+
+TEST(MemoryTest, SafepointNestedRegistrationRestoresOuterState) {
+    auto& sm = raven::SafepointManager::instance();
+    sm.reset();
+    const auto tid = std::this_thread::get_id();
+    sm.register_thread();
+    sm.enter_native();
+    sm.register_thread(); // VM re-entry from a native callback
+    EXPECT_EQ(sm.registered_thread_count(), 1u);
+    EXPECT_EQ(sm.get_thread_state(tid), raven::MutatorState::Running);
+    sm.register_thread();
+    sm.unregister_thread();
+    EXPECT_EQ(sm.registered_thread_count(), 1u);
+    EXPECT_EQ(sm.get_thread_state(tid), raven::MutatorState::Running);
+    sm.unregister_thread();
+    EXPECT_EQ(sm.registered_thread_count(), 1u);
+    EXPECT_EQ(sm.get_thread_state(tid), raven::MutatorState::InNativeBlocked);
+    sm.exit_native();
+    EXPECT_EQ(sm.get_thread_state(tid), raven::MutatorState::Running);
+    sm.unregister_thread();
+    EXPECT_EQ(sm.registered_thread_count(), 0u);
+    sm.reset();
+}
+
+TEST(MemoryTest, SafepointNestedUnregisterParksBeforeReturningToOuterMutator) {
+    auto& sm = raven::SafepointManager::instance();
+    sm.reset();
+    std::atomic<bool> ready{false}, returned{false}, cancelled{false};
+    std::thread worker([&]() {
+        sm.register_thread();
+        sm.register_thread();
+        ready.store(true, std::memory_order_release);
+        while (!sm.is_safepoint_requested() && !cancelled.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        sm.unregister_thread();
+        returned.store(true, std::memory_order_release);
+        sm.unregister_thread();
+    });
+    while (!ready.load(std::memory_order_acquire)) std::this_thread::yield();
+    bool acquired = false;
+    try {
+        sm.request_safepoint(std::chrono::seconds(2));
+        acquired = true;
+        EXPECT_EQ(sm.registered_thread_count(), 1u);
+        EXPECT_EQ(sm.get_thread_state(worker.get_id()), raven::MutatorState::AtSafepoint);
+        EXPECT_FALSE(returned.load(std::memory_order_acquire));
+    } catch (const std::exception& e) {
+        ADD_FAILURE() << e.what();
+    }
+    if (acquired) sm.resume_mutators();
+    cancelled.store(true, std::memory_order_release);
+    worker.join();
+    EXPECT_TRUE(returned.load(std::memory_order_acquire));
+    EXPECT_EQ(sm.registered_thread_count(), 0u);
+    sm.reset();
+}
+
+TEST(MemoryTest, RegisteredMutatorCanCoordinateGCWithoutSelfWaiting) {
+    auto& sm = raven::SafepointManager::instance();
+    sm.reset();
+    const auto tid = std::this_thread::get_id();
+    for (auto previous : {raven::MutatorState::Running, raven::MutatorState::InNativeBlocked}) {
+        sm.register_thread();
+        if (previous == raven::MutatorState::InNativeBlocked) sm.enter_native();
+        bool acquired = false;
+        try {
+            sm.request_safepoint(std::chrono::milliseconds(500));
+            acquired = true;
+            EXPECT_EQ(sm.get_thread_state(tid), raven::MutatorState::AtSafepoint);
+            EXPECT_THROW(sm.request_safepoint(std::chrono::milliseconds(500)), std::runtime_error);
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << e.what();
+        }
+        if (acquired) sm.resume_mutators();
+        EXPECT_EQ(sm.get_thread_state(tid), previous);
+        if (previous == raven::MutatorState::InNativeBlocked) sm.exit_native();
+        sm.unregister_thread();
+    }
+    EXPECT_EQ(sm.registered_thread_count(), 0u);
+    sm.reset();
+}
+
+TEST(MemoryTest, RegisteredConcurrentCoordinatorsParkWhileWaitingForOwnership) {
+    auto& sm = raven::SafepointManager::instance();
+    sm.reset();
+    std::barrier both_registered(2);
+    std::atomic<int> completed{0}, failed{0};
+    auto coordinator = [&]() {
+        sm.register_thread();
+        both_registered.arrive_and_wait();
+        try {
+            sm.request_safepoint(std::chrono::seconds(2));
+            sm.resume_mutators();
+            ++completed;
+        } catch (...) {
+            ++failed;
+        }
+        sm.unregister_thread();
+    };
+    std::thread first(coordinator), second(coordinator);
+    first.join();
+    second.join();
+    EXPECT_EQ(completed.load(), 2);
+    EXPECT_EQ(failed.load(), 0);
+    EXPECT_EQ(sm.registered_thread_count(), 0u);
+    sm.reset();
+}
+
+TEST(MemoryTest, SafepointTimeoutRestoresRegisteredOwner) {
+    auto& sm = raven::SafepointManager::instance();
+    sm.reset();
+    std::atomic<bool> ready{false}, stop{false};
+    std::thread worker([&]() {
+        sm.register_thread();
+        ready.store(true, std::memory_order_release);
+        while (!stop.load(std::memory_order_acquire)) std::this_thread::yield();
+        sm.unregister_thread();
+    });
+    while (!ready.load(std::memory_order_acquire)) std::this_thread::yield();
+    sm.register_thread();
+    EXPECT_THROW(sm.request_safepoint(std::chrono::milliseconds(20)), std::runtime_error);
+    EXPECT_FALSE(sm.is_safepoint_requested());
+    EXPECT_EQ(sm.get_thread_state(std::this_thread::get_id()), raven::MutatorState::Running);
+    sm.unregister_thread();
+    stop.store(true, std::memory_order_release);
+    worker.join();
+    sm.reset();
+}
+
+TEST(MemoryTest, VMRemainsRegisteredAfterHigherOrderCallbacks) {
+    auto& sm = raven::SafepointManager::instance();
+    sm.reset();
+    struct Probe : raven::Callable {
+        int arity() const override { return 0; }
+        std::string to_string() const override { return "<registration probe>"; }
+        raven::Value call(raven::Interpreter&, const std::vector<raven::Value>&) override {
+            return raven::Value(static_cast<double>(raven::SafepointManager::instance().registered_thread_count()));
+        }
+    };
+    raven::Lexer lexer("fn twice(x) { return x * 2; } "
+                       "println(map([1, 2], twice)); println(probe());");
+    raven::Parser parser(lexer.tokenize());
+    auto statements = parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    raven::Chunk chunk;
+    raven::Compiler compiler(chunk);
+    ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream output;
+    raven::VM vm(output);
+    vm.globals()["probe"] = raven::Value(std::make_shared<Probe>());
+    EXPECT_EQ(vm.run(chunk), raven::InterpretResult::Ok);
+    EXPECT_EQ(output.str(), "[2, 4]\n1\n");
+    EXPECT_EQ(sm.registered_thread_count(), 0u);
+    sm.reset();
+}
+
+
+TEST(MemoryTest, GCStartsSafepointEvenBeforeAnyMutatorRegisters) {
+    auto& sm = raven::SafepointManager::instance();
+    auto& gc = raven::gc::GCRegistry::instance();
+    sm.reset();
+    bool barrier_seen = false;
+    int scanner_key = 0;
+    gc.register_root_scanner(&scanner_key, [&](auto) {
+        barrier_seen = sm.is_safepoint_requested();
+    });
+    gc.collect();
+    gc.unregister_root_scanner(&scanner_key);
+    EXPECT_TRUE(barrier_seen);
+    EXPECT_FALSE(sm.is_safepoint_requested());
+    sm.reset();
+}
+
+TEST(MemoryTest, GCCollectionFromRegisteredMutatorActuallyRuns) {
+    auto& sm = raven::SafepointManager::instance();
+    auto& gc = raven::gc::GCRegistry::instance();
+    sm.reset();
+    gc.reset_stats();
+    sm.register_thread();
+    gc.collect();
+    EXPECT_EQ(gc.stats().total_collections, 1u);
+    EXPECT_EQ(sm.get_thread_state(std::this_thread::get_id()), raven::MutatorState::Running);
+    sm.unregister_thread();
+    sm.reset();
+}
+
+TEST(MemoryTest, ArcRootSnapshotReusesStorageAndPreservesMembership) {
+    auto& reg = raven::ArcRootRegistry::instance();
+    reg.clear();
+    std::vector<int> nodes(4096);
+    std::vector<raven::Arc<int>> stable;
+    stable.reserve(nodes.size());
+    for (auto& node : nodes) stable.emplace_back(&node);
+    // Duplicate Arc registrations must not create duplicate root entries.
+    raven::Arc<int> duplicate = stable.front();
+    std::vector<void*> scratch{nullptr};
+    reg.snapshot_roots_into(scratch);
+    ASSERT_EQ(scratch.size(), nodes.size());
+    const auto capacity = scratch.capacity();
+    const auto* storage = scratch.data();
+    std::unordered_set<void*> unique(scratch.begin(),scratch.end());
+    EXPECT_EQ(unique.size(),nodes.size());
+    for (auto& node : nodes) EXPECT_TRUE(unique.contains(&node));
+    for (int i=0;i<20;++i) {
+        reg.snapshot_roots_into(scratch);
+        EXPECT_EQ(scratch.data(),storage);
+        EXPECT_EQ(scratch.capacity(),capacity);
+        EXPECT_EQ(scratch.size(),nodes.size());
+    }
+    duplicate = raven::Arc<int>();
+    stable.resize(20);
+    reg.snapshot_roots_into(scratch);
+    EXPECT_EQ(scratch.size(),20u);
+    EXPECT_EQ(scratch.capacity(),capacity);
+    for (std::size_t i=0;i<20;++i) EXPECT_NE(std::find(scratch.begin(),scratch.end(),&nodes[i]),scratch.end());
+    stable.clear();
+    reg.snapshot_roots_into(scratch);
+    EXPECT_TRUE(scratch.empty());EXPECT_EQ(scratch.capacity(),capacity);
+    reg.clear();
+}
+
+TEST(MemoryTest, ArcRootSnapshotRetainsStableRootsUnderConcurrentChurn) {
+    auto& reg=raven::ArcRootRegistry::instance();reg.clear();
+    std::vector<int> pool(1024);
+    std::vector<raven::Arc<int>> stable;
+    for(int k=0;k<64;++k)stable.emplace_back(&pool[k]);
+    std::atomic<bool> start{false};
+    std::vector<std::thread> workers;
+    for(int w=0;w<4;++w)workers.emplace_back([&,w]{
+        while(!start.load(std::memory_order_acquire))std::this_thread::yield();
+        for(int i=0;i<5000;++i){
+            raven::Arc<int> a(&pool[64+(w*17+i)%960]);auto b=a;
+        }
+    });
+    start.store(true,std::memory_order_release);
+    std::vector<void*> scratch;
+    for(int i=0;i<200;++i){
+        reg.snapshot_roots_into(scratch);
+        std::unordered_set<void*> roots(scratch.begin(),scratch.end());
+        EXPECT_EQ(roots.size(),scratch.size());
+        for(int k=0;k<64;++k)EXPECT_TRUE(roots.contains(&pool[k]));
+        for(auto* root:scratch){
+            auto address=reinterpret_cast<std::uintptr_t>(root);
+            auto base=reinterpret_cast<std::uintptr_t>(pool.data());
+            EXPECT_GE(address,base);
+            EXPECT_LT(address,base+pool.size()*sizeof(int));
+            EXPECT_EQ((address-base)%sizeof(int),0u);
+        }
+    }
+    for(auto& worker:workers)worker.join();
+    reg.snapshot_roots_into(scratch);EXPECT_EQ(scratch.size(),64u);
+    stable.clear();reg.snapshot_roots_into(scratch);EXPECT_TRUE(scratch.empty());
+    reg.clear();
+}
+
+TEST(MemoryTest, GCDeepMixedGraphPreservesDynamicRoot) {
+    using namespace raven;
+    // Keep separate handles and clear edges before releasing them so this
+    // exercises graph marking, not recursive shared_ptr destruction.
+    constexpr size_t depth = 25000;
+    std::vector<ArrayPtr> arrays(depth);
+    std::vector<MapPtr> maps(depth);
+    for (size_t i = 0; i < depth; ++i) {
+        arrays[i] = std::make_shared<std::vector<Value>>();
+        maps[i] = std::make_shared<std::unordered_map<std::string, Value>>();
+        arrays[i]->emplace_back(maps[i]);
+    }
+    for (size_t i = 0; i < depth; ++i) {
+        maps[i]->emplace("next", Value(arrays[(i + 1) % depth]));
+        maps[i]->emplace("scalar", Value(42));
+    }
+    Value root(arrays.front());
+    auto& gc = gc::GCRegistry::instance();
+    {
+        gc::ScopedRoot registered(root);
+        EXPECT_EQ(gc.collect(), 0u);
+    }
+    gc.register_root_scanner(&root, [&](const auto& visit) {
+        Value temporary = root;
+        visit(temporary);
+    });
+    EXPECT_EQ(gc.collect(), 0u);
+    gc.unregister_root_scanner(&root);
+    for (size_t i = 0; i < depth; ++i) {
+        EXPECT_EQ(arrays[i]->size(), 1u);
+        EXPECT_EQ(maps[i]->size(), 2u);
+        arrays[i]->clear();
+        maps[i]->clear();
+    }
+}
+
+TEST(MemoryTest, GCDeepCycleSearchAndNonCyclicSharedEdges) {
+    using namespace raven;
+    constexpr size_t depth = 2500;
+    std::vector<ArrayPtr> chain(depth);
+    for (auto& node : chain) node = std::make_shared<std::vector<Value>>();
+    Value first(chain.front()); // Track this candidate first.
+    for (size_t i = 1; i < depth; ++i) {
+        chain[i - 1]->emplace_back(chain[i]);
+    }
+    chain.back()->push_back(first);
+    auto safe = std::make_shared<std::vector<Value>>();
+    Value safe_value(safe);
+    auto leaf = std::make_shared<std::vector<Value>>();
+    leaf->emplace_back(123);
+    Value leaf_value(leaf);
+    safe->resize(10000, leaf_value);
+    auto& gc = gc::GCRegistry::instance();
+    EXPECT_GE(gc.collect(), 1u);
+    EXPECT_TRUE(chain.front()->empty());
+    EXPECT_EQ(safe->size(), 10000u);
+    EXPECT_EQ(leaf->size(), 1u);
+    for (auto& node : chain) node->clear();
+}
+
+TEST(MemoryTest, GCNullContainerHandlesDoNotInterruptMarking) {
+    using namespace raven;
+    auto arr = std::make_shared<std::vector<Value>>();
+    arr->emplace_back(ArrayPtr{});
+    arr->emplace_back(MapPtr{});
+    arr->emplace_back(arr);
+    Value root(arr);
+    gc::ScopedRoot registered(root);
+    EXPECT_EQ(gc::GCRegistry::instance().collect(), 0u);
+    EXPECT_EQ(arr->size(), 3u);
+    arr->clear();
+}
+
+TEST(MemoryTest, GCDeepMixedCallableEnvironmentGraphAndTemporaryTraceValues) {
+    using namespace raven;
+    struct Capture : Callable {
+        std::shared_ptr<Environment> env;
+        Value explicit_edge;
+        int arity() const override { return 0; }
+        std::string to_string() const override { return "<capture>"; }
+        Value call(Interpreter&, const std::vector<Value>&) override { return {}; }
+        void trace_gc_references(const ValueTracer& visit, const EnvironmentTracer& environment) const override {
+            // The Value object goes away before the collector drains its worklist.
+            // It must copy the reference, rather than queue its address.
+            visit(Value(explicit_edge));
+            if (env) environment(*env);
+        }
+    };
+
+    constexpr size_t depth = 20000;
+    std::vector<ArrayPtr> arrays(depth);
+    std::vector<Value> nodes;
+    nodes.reserve(depth);
+    std::vector<std::shared_ptr<Capture>> captures;
+    captures.reserve(depth);
+    std::vector<std::shared_ptr<Environment>> envs;
+    envs.reserve(depth);
+    for (auto& array : arrays) {
+        array = std::make_shared<std::vector<Value>>();
+        nodes.emplace_back(array);
+        captures.push_back(std::make_shared<Capture>());
+        envs.push_back(std::make_shared<Environment>());
+    }
+    for (size_t i = 0; i < depth; ++i) {
+        captures[i]->env = envs[i];
+        envs[i]->define("next", nodes[(i + 1) % depth]);
+        // Self-reference makes a missed node a collection candidate.
+        arrays[i]->push_back(nodes[i]);
+        arrays[i]->emplace_back(std::static_pointer_cast<Callable>(captures[i]));
+    }
+
+    auto leaf = std::make_shared<std::unordered_map<std::string, Value>>();
+    Value leaf_root(leaf);
+    leaf->emplace("self", leaf_root);
+    captures.front()->explicit_edge = leaf_root;
+    auto& collector = gc::GCRegistry::instance();
+    collector.register_root_scanner(&nodes, [&](const auto& visit) {
+        visit(Value(nodes.front()));
+    });
+    EXPECT_EQ(collector.collect(), 0u);
+    collector.unregister_root_scanner(&nodes);
+    for (const auto& array : arrays) EXPECT_EQ(array->size(), 2u);
+    EXPECT_EQ(leaf->size(), 1u);
+
+    // Avoid recursive reference-count destruction: the test covers tracing.
+    leaf->clear();
+    for (size_t i = 0; i < depth; ++i) {
+        arrays[i]->clear();
+        captures[i]->explicit_edge = {};
+        captures[i]->env.reset();
+        envs[i]->define("next", {});
+    }
+}
+
+TEST(MemoryTest, GCDeepCapturedEnvironmentParentChain) {
+    using namespace raven;
+    struct Capture : Callable {
+        std::shared_ptr<Environment> env;
+        int arity() const override { return 0; }
+        std::string to_string() const override { return "<capture>"; }
+        Value call(Interpreter&, const std::vector<Value>&) override { return {}; }
+        void trace_gc_references(const ValueTracer&, const EnvironmentTracer& environment) const override {
+            environment(*env);
+        }
+    };
+
+    auto leaf = std::make_shared<std::vector<Value>>();
+    Value leaf_root(leaf);
+    leaf->push_back(leaf_root);
+    std::vector<std::shared_ptr<Environment>> envs;
+    envs.emplace_back(std::make_shared<Environment>());
+    envs.front()->define("leaf", leaf_root);
+    for (size_t i = 0; i < 20000; ++i)
+        envs.emplace_back(std::make_shared<Environment>(envs.back()));
+    auto capture = std::make_shared<Capture>();
+    capture->env = envs.back();
+    Value root(std::static_pointer_cast<Callable>(capture));
+    {
+        gc::ScopedRoot registered(root);
+        EXPECT_EQ(gc::GCRegistry::instance().collect(), 0u);
+    }
+    EXPECT_EQ(leaf->size(), 1u);
+    leaf->clear();
+    capture->env.reset();
+    while (!envs.empty()) envs.pop_back();
+}
+
+TEST(MemoryTest, GCCyclesThroughCallableCapturesAndEnvironmentsAreReclaimed) {
+    using namespace raven;
+    struct Capture : Callable {
+        Value edge;
+        std::shared_ptr<Environment> env;
+        int arity()const override{return 0;}
+        std::string to_string()const override{return "<capture>";}
+        Value call(Interpreter&,const std::vector<Value>&)override{return {};}
+        void trace_gc_references(const ValueTracer& visit,const EnvironmentTracer& visit_env)const override{
+            visit(Value(edge)); // ephemeral trace value must be owned
+            if(env)visit_env(*env);
+        }
+    };
+    auto& gc=gc::GCRegistry::instance();gc.collect();
+    std::weak_ptr<std::vector<Value>> weak_array;
+    std::weak_ptr<std::unordered_map<std::string,Value>> weak_map;
+    std::weak_ptr<Environment> weak_env;
+    std::weak_ptr<Capture> weak_first,weak_second;
+    {
+        auto array=std::make_shared<std::vector<Value>>();Value array_value(array);weak_array=array;
+        auto map=std::make_shared<std::unordered_map<std::string,Value>>();Value map_value(map);weak_map=map;
+        auto a=std::make_shared<Capture>(),b=std::make_shared<Capture>();weak_first=a;weak_second=b;
+        auto env=std::make_shared<Environment>();weak_env=env;env->define("array",array_value);
+        a->edge=map_value;b->env=env;
+        array->emplace_back(std::static_pointer_cast<Callable>(a));
+        (*map)["callback"]=Value(std::static_pointer_cast<Callable>(b));
+        gc::ScopedRoot root(array_value);
+        EXPECT_EQ(gc.collect(),0u);
+        EXPECT_EQ(array->size(),1u);EXPECT_EQ(map->size(),1u);
+    }
+    EXPECT_GE(gc.collect(),1u);
+    EXPECT_TRUE(weak_array.expired());EXPECT_TRUE(weak_map.expired());
+    EXPECT_TRUE(weak_env.expired());EXPECT_TRUE(weak_first.expired());EXPECT_TRUE(weak_second.expired());
+}
+
+TEST(MemoryTest, GCCandidateTraversalPrunesRootedClosureAndPreservesAcyclicValues) {
+    using namespace raven;
+    struct Capture : Callable {
+        std::shared_ptr<Environment> env;
+        int arity()const override{return 0;}
+        std::string to_string()const override{return "<capture>";}
+        Value call(Interpreter&,const std::vector<Value>&)override{return {};}
+        void trace_gc_references(const ValueTracer&,const EnvironmentTracer& visit)const override{if(env)visit(*env);}
+    };
+    auto rooted=std::make_shared<std::vector<Value>>();Value rooted_value(rooted);rooted->push_back(rooted_value);
+    auto env=std::make_shared<Environment>();env->define("root",rooted_value);
+    auto fn=std::make_shared<Capture>();fn->env=env;
+    Value root(std::static_pointer_cast<Callable>(fn));gc::ScopedRoot registered(root);
+    auto safe=std::make_shared<std::vector<Value>>();Value safe_value(safe);
+    safe->push_back(root);safe->emplace_back(42);
+    EXPECT_EQ(gc::GCRegistry::instance().collect(),0u);
+    EXPECT_EQ(safe->size(),2u);EXPECT_EQ(rooted->size(),1u);
+    safe->clear();rooted->clear();
+}
+
+TEST(MemoryTest, VMDynamicallyReturnedCallableRemainsRootedWhileInvokingGC) {
+    using namespace raven;
+    struct Capture:Callable {
+        Value data;
+        explicit Capture(Value val):data(std::move(val)){}
+        int arity()const override{return 0;}
+        bool requires_active_mutator()const override{return true;}
+        std::string to_string()const override{return "<capture>";}
+        Value call(Interpreter&,const std::vector<Value>&)override{
+            gc::GCRegistry::instance().collect();
+            return Value(static_cast<double>(data.as_array()->size()));
+        }
+        void trace_gc_references(const ValueTracer& visit,const EnvironmentTracer&)const override{visit(data);}
+    };
+    struct Factory:Callable {
+        int arity()const override{return 0;}
+        bool requires_active_mutator()const override{return true;}
+        std::string to_string()const override{return "<factory>";}
+        Value call(Interpreter&,const std::vector<Value>&)override{
+            auto arr=std::make_shared<std::vector<Value>>();Value val(arr);arr->push_back(val);
+            return Value(std::make_shared<Capture>(std::move(val)));
+        }
+    };
+    Lexer lexer("println(make_capture()());");
+    Parser parser(lexer.tokenize());auto stmts=parser.parse();ASSERT_FALSE(parser.has_error());
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));
+    std::ostringstream out;VM vm(out);vm.globals()["make_capture"]=Value(std::make_shared<Factory>());
+    EXPECT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(out.str(),"1\n");
+    gc::GCRegistry::instance().collect();
+}

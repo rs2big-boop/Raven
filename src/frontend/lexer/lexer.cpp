@@ -42,7 +42,7 @@ bool Lexer::is_at_end() const {
     return position_ >= source_.size();
 }
 
-void Lexer::skip_whitespace_and_comments() {
+void Lexer::skip_whitespace_and_comments(std::vector<ProtectedSpan>* protected_spans) {
     while (!is_at_end()) {
         char c = peek();
         if (c == ' ' || c == '\t' || c == '\r') {
@@ -52,12 +52,15 @@ void Lexer::skip_whitespace_and_comments() {
             line_++;
             column_ = 1;
         } else if (c == '/' && peek_next() == '/') {
+            const auto begin=position_;
             advance();
             advance();
             while (!is_at_end() && peek() != '\n') {
                 advance();
             }
+            if(protected_spans)protected_spans->push_back({begin,position_});
         } else if (c == '/' && peek_next() == '*') {
+            const auto begin=position_;
             advance();
             advance();
             while (!is_at_end()) {
@@ -74,6 +77,7 @@ void Lexer::skip_whitespace_and_comments() {
                     advance();
                 }
             }
+            if(protected_spans)protected_spans->push_back({begin,position_});
         } else {
             break;
         }
@@ -81,23 +85,31 @@ void Lexer::skip_whitespace_and_comments() {
 }
 
 Token Lexer::scan_number() {
-    int start_line = line_;
-    int start_col = column_;
-    std::size_t start_pos = position_;
-
-    while (!is_at_end() && std::isdigit(static_cast<unsigned char>(peek()))) {
-        advance();
-    }
-
-    if (peek() == '.' && std::isdigit(static_cast<unsigned char>(peek_next()))) {
-        advance();
-        while (!is_at_end() && std::isdigit(static_cast<unsigned char>(peek()))) {
+    const int start_line=line_,start_col=column_;
+    const std::size_t start_pos=position_;
+    bool valid=true;
+    const auto digit=[](char c){return c>='0'&&c<='9';};
+    const auto scan_digits=[&]{
+        bool any=false,previous_digit=false;
+        while(!is_at_end()&&(digit(peek())||peek()=='_')){
+            if(digit(peek())){any=true;previous_digit=true;}
+            else {
+                if(!previous_digit||!digit(peek_next()))valid=false;
+                previous_digit=false;
+            }
             advance();
         }
+        if(!any)valid=false;
+    };
+    scan_digits();
+    if(peek()=='.'&&digit(peek_next())){advance();scan_digits();}
+    if(peek()=='e'||peek()=='E'){
+        advance();
+        if(peek()=='+'||peek()=='-')advance();
+        scan_digits();
     }
-
-    std::string lexeme = source_.substr(start_pos, position_ - start_pos);
-    return Token{TokenType::Number, std::move(lexeme), start_line, start_col};
+    auto lexeme=source_.substr(start_pos,position_-start_pos);
+    return Token{valid?TokenType::Number:TokenType::Invalid,std::move(lexeme),start_line,start_col};
 }
 
 Token Lexer::scan_identifier_or_keyword() {
@@ -331,11 +343,15 @@ std::vector<Token> Lexer::scan_format_string() {
     return result;
 }
 
-std::vector<Token> Lexer::tokenize() {
+std::vector<Token> Lexer::tokenize(){return tokenize_impl(nullptr);}
+std::vector<Token> Lexer::tokenize(std::vector<ProtectedSpan>& protected_spans){
+    protected_spans.clear();return tokenize_impl(&protected_spans);
+}
+std::vector<Token> Lexer::tokenize_impl(std::vector<ProtectedSpan>* protected_spans) {
     std::vector<Token> tokens;
 
     while (true) {
-        skip_whitespace_and_comments();
+        skip_whitespace_and_comments(protected_spans);
 
         if (is_at_end()) {
             tokens.push_back(Token{TokenType::EndOfFile, "", line_, column_});
@@ -347,14 +363,18 @@ std::vector<Token> Lexer::tokenize() {
         char c = peek();
 
         if (c == 'f' && peek_next() == '"') {
+            const auto begin=position_;
             auto f_tokens = scan_format_string();
+            if(protected_spans)protected_spans->push_back({begin,position_});
             tokens.insert(tokens.end(), f_tokens.begin(), f_tokens.end());
         } else if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
             tokens.push_back(scan_identifier_or_keyword());
         } else if (std::isdigit(static_cast<unsigned char>(c))) {
             tokens.push_back(scan_number());
         } else if (c == '"') {
+            const auto begin=position_;
             tokens.push_back(scan_string());
+            if(protected_spans)protected_spans->push_back({begin,position_});
         } else {
             advance();
             switch (c) {

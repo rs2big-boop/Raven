@@ -1,34 +1,64 @@
-// stdlib/event.rvn — Event Emitter / Pub-Sub pattern for Raven
-
+// Synchronous event emitter with stable registration order and subscriptions.
+// Each emission captures its starting listener array and length. Additions
+// become visible to later (including nested) emissions, removals take effect
+// immediately, and once-listeners retire before their callback runs.
 fn create_emitter() {
-    let listeners = {};
-    let em = {};
-
-    em.on = fn(event, callback) {
-        if (!map_has_key(listeners, event)) {
-            listeners[event] = [];
-        }
-        push(listeners[event], callback);
-    };
-
-    em.emit = fn(event, data) {
-        if (!map_has_key(listeners, event)) { return nil; }
-        let cbs = listeners[event];
-        for (let cb in cbs) {
-            cb(data);
+    let listeners={};let next_id=1;let em={};
+    let compact=fn(event,bucket) {
+        if bucket.count==0 {
+            map_delete(listeners,event);
+        } else if len(bucket.items)>2*bucket.count+32 {
+            let kept=[];
+            for let item in bucket.items { if item.active { push(kept,item); } }
+            bucket.items=kept;
         }
     };
-
-    em.off = fn(event) {
-        if (map_has_key(listeners, event)) {
-            map_delete(listeners, event);
+    let subscribe=fn(event,callback,once) {
+        if type(callback)!="function" { panic("Event listener must be a function"); }
+        if next_id>=9007199254740991 { panic("Event subscription identifiers exhausted"); }
+        if !map_has_key(listeners,event) { listeners[event]={items:[],by_id:{},count:0}; }
+        let bucket=listeners[event];let id=next_id;next_id+=1;
+        let entry={id:id,callback:callback,once:once,active:true};
+        push(bucket.items,entry);bucket.by_id[str(id)]=entry;bucket.count+=1;
+        return id;
+    };
+    let retire=fn(event,bucket,entry) {
+        if !entry.active { return false; }
+        entry.active=false;entry.callback=nil;
+        map_delete(bucket.by_id,str(entry.id));bucket.count-=1;
+        compact(event,bucket);
+        return true;
+    };
+    em.on=fn(event,callback) { return subscribe(event,callback,false); };
+    em.once=fn(event,callback) { return subscribe(event,callback,true); };
+    em.unsubscribe=fn(event,id) {
+        if type(id)!="number" || id<1 || id>=next_id || floor(id)!=id || !map_has_key(listeners,event) { return false; }
+        let bucket=listeners[event];let k=str(id);
+        if !map_has_key(bucket.by_id,k) { return false; }
+        return retire(event,bucket,bucket.by_id[k]);
+    };
+    em.emit=fn(event,data) {
+        if !map_has_key(listeners,event) { return nil; }
+        let bucket=listeners[event];let snapshot=bucket.items;let n=len(snapshot);let i=0;
+        while i<n {
+            let entry=snapshot[i];i+=1;
+            if entry.active {
+                let callback=entry.callback;
+                if entry.once { retire(event,bucket,entry); }
+                callback(data);
+            }
         }
     };
-
-    em.listener_count = fn(event) {
-        if (!map_has_key(listeners, event)) { return 0; }
-        return len(listeners[event]);
+    em.off=fn(event) {
+        if map_has_key(listeners,event) {
+            let bucket=listeners[event];
+            for let entry in bucket.items { entry.active=false;entry.callback=nil; }
+            bucket.items=[];bucket.by_id={};bucket.count=0;map_delete(listeners,event);
+        }
     };
-
+    em.listener_count=fn(event) {
+        if !map_has_key(listeners,event) { return 0; }
+        return listeners[event].count;
+    };
     return em;
 }

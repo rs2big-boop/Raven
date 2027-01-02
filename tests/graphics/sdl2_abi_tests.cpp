@@ -22,6 +22,7 @@
 #include "raven/vm.hpp"
 
 #include "raven/graphics/engine.hpp"
+#include "raven/audio/device.hpp"
 #include "raven/graphics/ui.hpp"
 #include "raven/graphics/sdl2_events.hpp"
 
@@ -960,6 +961,32 @@ TEST(GraphicsSDL2ABI, SpriteBatchUsesExactPartialPresentationWithoutNoopDamage) 
     const auto revision=gfx::canvas_revision(w);
     gfx::blit_sprites(w,src,std::array{gfx::Sprite{0,0,2,2,0,0,4,4,0}});gfx::present(w);
     EXPECT_EQ(gfx::canvas_revision(w),revision);EXPECT_EQ(gfx::present_stats(w).skipped_uploads,after.skipped_uploads+1);
+}
+
+TEST(GraphicsSDL2ABI, BoundedAudioQueueRunsAlongsideWindow){
+    namespace a=raven::audio;
+    using S=a::detail::SdlAudioSpec;
+    static_assert(sizeof(S)==sizeof(SDL_AudioSpec));
+    static_assert(alignof(S)==alignof(SDL_AudioSpec));
+    static_assert(offsetof(S,freq)==offsetof(SDL_AudioSpec,freq));
+    static_assert(offsetof(S,samples)==offsetof(SDL_AudioSpec,samples));
+    static_assert(offsetof(S,callback)==offsetof(SDL_AudioSpec,callback));
+    static_assert(offsetof(S,userdata)==offsetof(SDL_AudioSpec,userdata));
+    ASSERT_TRUE(a::device_available());auto window=gfx::open_window("SDL dummy audio test",32,24);
+    struct Guard{gfx::Handle h;~Guard(){gfx::close(h);}} guard{window};
+    const auto audio=a::open(true);struct AudioGuard{a::Handle h;~AudioGuard(){a::close(h);}} close{audio};
+    EXPECT_TRUE(a::stats(audio).native);EXPECT_EQ(a::pump(audio),0);
+    auto c=a::add_clip(audio,{48000,1,{0,100,0,-100}});auto v=a::play(audio,c,1000,0,true);
+    EXPECT_EQ(a::pump(audio),a::device_queue_frames);EXPECT_LE(a::stats(audio).queued_frames,a::device_queue_frames);
+    for(int i=0;i<20;++i){a::pump(audio);EXPECT_LE(a::stats(audio).queued_frames,a::device_queue_frames);gfx::poll(window);}
+    EXPECT_TRUE(a::stop(audio,v));EXPECT_EQ(a::pump(audio),0);EXPECT_THROW(a::render(audio,2),std::runtime_error);
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    while(a::stats(audio).running&&std::chrono::steady_clock::now()<deadline){
+        a::pump(audio);std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_FALSE(a::stats(audio).running);EXPECT_EQ(a::stats(audio).queued_frames,0);
+    auto next=a::play(audio,c,1000,0,true);EXPECT_EQ(a::pump(audio),a::device_queue_frames);
+    EXPECT_TRUE(a::stats(audio).running);EXPECT_TRUE(a::stop(audio,next));
 }
 
 TEST(GraphicsSDL2ABI, VirtualGamepadsPreserveWindowEventsAndStableHotplugIdentity) {

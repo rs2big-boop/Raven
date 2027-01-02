@@ -34,10 +34,12 @@
     "onLanguage:raven"
   ],
   "main": "./out/extension.js",
+  "capabilities": { "untrustedWorkspaces": { "supported": false } },
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "vscode:prepublish": "npm run compile"
+    "vscode:prepublish": "npm run compile",
+    "test:protocol": "npm run compile && node --test tests/rpcFraming.test.js tests/lspLifecycle.test.js tests/lspIntegration.test.js"
   },
   "devDependencies": {
     "@types/node": "^20.11.30",

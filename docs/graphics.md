@@ -5,8 +5,9 @@ primitives, retained 2D assets and animation, software 3D/4D projection,
 and optional SDL2 window presentation. Its companion [retained UI
 toolkit](ui.md) supports headless images and native desktop forms.
 It is an early engine, not a complete commercial game or application
-framework: GPU rendering, sound, full rigid-body physics, OS accessibility
-integration and editor tooling remain future milestones.
+framework: GPU rasterization, full rigid-body physics, OS accessibility
+integration and editor tooling remain future milestones. Optional SDL2
+PCM/WAV game effects are covered in the [audio guide](audio.md).
 
 ## Run
 
@@ -47,7 +48,10 @@ raven build examples/graphics/paddle.rvn -o paddle
 ```
 
 The standalone executable uses Raven's built-in interpreter/Corvus runtime.
-The optional host C++ AOT backend does not yet expose graphics builtins.
+The optional source-built host C++ AOT backend supports the shared graphics
+and retained UI subset described [below](#optional-native-c-backend-graphics-and-ui).
+It requires the matching Raven C++ core and toolchain; portable standalone
+interpreted builds do not require a host compiler.
 Window calls must run on the main OS thread. Up to eight fixed-size or
 resizable native windows can coexist with headless canvases, subject to the
 existing total canvas and pixel limits. Poll each live window independently.
@@ -74,6 +78,19 @@ structures and queues synthetic events under the dummy video driver. The
 ordinary runtime build still has no SDL2 development-header dependency,
 and dummy tests do not validate a visible desktop window or physical input.
 
+If the installed SDL2 provides its separate offscreen video driver, this
+small smoke can exercise software presentation, a native resize event and
+a one-pixel damage upload without a display server:
+
+```sh
+SDL_VIDEODRIVER=offscreen SDL_RENDER_DRIVER=software raven run examples/graphics/offscreen_window_smoke.rvn
+```
+
+It reports renderer availability, resized dimensions, uploaded rectangle/
+pixel counts and remaining canvases. It is still a virtual video backend,
+not physical desktop, GPU-rasterization or input-latency validation.
+
+
 ## Builtins
 
 | Function | Meaning |
@@ -98,7 +115,8 @@ and dummy tests do not validate a visible desktop window or physical input.
 Coordinates start at the top-left. RGB components are integers 0–255.
 Dimensions must be 1–4096; the engine bounds aggregate framebuffer
 allocation. Draw calls clip to the framebuffer and closed handles error.
-Pixels are currently opaque; sprite blits support global opacity.
+Legacy RGB clears and pixels write opaque colors; RGBA primitives and
+source-over sprite compositing are described in the 2D API below.
 The renderer tries hardware-accelerated SDL2 presentation with vsync,
 then falls back to software presentation. Drawing itself is software.
 
@@ -329,8 +347,10 @@ presses in one poll are summarized by the last press; this is not a
 complete chronological event stream.
 Headless canvases always report no input. For a tiny immediate-mode
 button, see the helper in `stdlib/graphics.rvn` and the button example.
-The helper can be imported in interpreter mode; Corvus currently requires
-using the low-level builtins directly (imports are interpreter-only).
+The helper can be imported in source-interpreter and portable source-bundle
+builds. Raw Corvus bytecode compilation does not resolve source imports;
+use low-level builtins directly there. The optional C++ backend supports
+a bounded subset of static imports.
 
 ```sh
 raven --vm examples/graphics/button.rvn
@@ -636,6 +656,37 @@ polling and native retained-UI polling on a single tree.
 Try `raven --vm examples/graphics/ui_responsive_window.rvn`. This is
 logical-pixel software rendering; high-DPI rendering is not yet exposed.
 
+### Optional native C++ backend: graphics and UI
+
+Source-built Raven's optional `ravenc -O --c-backend` supports the fixed-arity
+headless canvas, raster drawing, projection/mesh, asset loading and
+collision builtins through the same native implementations used by
+the interpreter and VM. Referenced functions can be assigned to variables
+or passed as arguments; generated programs bind only referenced shared
+builtins at startup. For example:
+
+```rvn
+let canvas = gfx_canvas(20,20);
+gfx_clear(canvas,3,5,7);
+gfx_rect(canvas,2,3,8,9,60,100,140);
+println(gfx_get_pixel(canvas,4,5));
+gfx_close(canvas);
+```
+
+This optional source-build backend still requires a matching C++ compiler,
+Raven core library and headers. Headless retained UI and synthetic input,
+including resizable canvases, as well as fixed and responsive SDL2 window
+creation, size requests, presentation, keyboard/input events and
+bounded retained UI polling/wait, use the same runtime implementations.
+The SDL2 runtime is optional and must be present for real windows.
+Optional scalable fonts, Unicode shaping, visual caret metrics and retained
+UI font binding are also shared with AST/VM. The same optional FreeType,
+HarfBuzz and FriBidi availability probes and bitmap fallback apply; no
+new mandatory runtime libraries. Clipboard bindings are not part of this
+C++ backend capability. Compile trusted source; the optional C++ backend is not a
+sandboxed execution environment. Use `-O` to optimize the host C++ output
+for release builds; the default unoptimized backend is intended for
+development.
 
 ### Screen-to-world coordinates
 
@@ -1071,9 +1122,9 @@ progress, a small reusable row pool, custom colors and event-driven
 waiting. Add, finish and remove tasks, then Save or Load local data.
 The default path is `raven-focus.focus`; set `RAVEN_FOCUS_FILE` to choose
 a different trusted local path. No file is read or written until its
-button is activated. The demo uses a simple bounded line format and
+button is activated. The demo reads at most 16 KiB of a regular file, uses a simple bounded line format, and
 validates the entire loaded model before replacing the current board.
-Save is a direct write (not crash-safe production persistence).
+Save uses same-directory staged replacement (not a power-loss durability guarantee).
 Use Escape to close. Task names are 1–128 bytes of text without tabs
 or line breaks, and the board supports six tasks.
 

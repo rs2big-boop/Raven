@@ -69,7 +69,7 @@ angular inertia and contact manifolds for full rigid-body simulation.
 Run `raven --vm examples/graphics/physics_broadphase_preview.rvn` for
 a visual example (red boxes overlap; blue are isolated).
 The builtins work in the interpreter, Corvus and embedded standalone
-runtime; the optional C++ AOT backend does not yet expose these builtins.
+runtime, as well as the optional source-built C++ AOT backend.
 
 
 Swept balls report initial strict overlap at time zero, with penetration

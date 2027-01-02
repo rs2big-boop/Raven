@@ -49,7 +49,7 @@ fn create_set() {
         data: {},
         add(val) { this.data[str(val)] = true; },
         has(val) { return contains(this.data, str(val)); },
-        remove(val) { this.data[str(val)] = nil; },
+        remove(val) { map_delete(this.data,str(val)); },
         size() {
             let count = 0;
             for (let k in keys(this.data)) {

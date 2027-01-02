@@ -24,22 +24,9 @@ fn min(a, b) {
     return b;
 }
 
-fn pow(base, exp) {
-    let res = 1;
-    let i = 0;
-    while (i < exp) {
-        res = res * base;
-        i = i + 1;
-    }
-    return res;
-}
+fn pow(base, exp) { return math_pow(base, exp); }
 
-fn factorial(n) {
-    if (n <= 1) {
-        return 1;
-    }
-    return n * factorial(n - 1);
-}
+fn factorial(n) { return math_factorial(n); }
 
 fn clamp(x, lo, hi) {
     if (x < lo) {
@@ -59,9 +46,7 @@ fn rad_to_deg(rad) {
     return rad * (180.0 / PI);
 }
 
-fn hypot(a, b) {
-    return sqrt(a * a + b * b);
-}
+fn hypot(a, b) { return math_hypot(a,b); }
 
 fn sum(arr) {
     let s = 0;
@@ -71,28 +56,40 @@ fn sum(arr) {
     return s;
 }
 
-fn mean(arr) {
-    let n = len(arr);
-    if (n == 0) {
-        return 0;
-    }
-    return sum(arr) / n;
-}
+fn sum_exact(arr){return math_sum_exact(arr);}
 
-fn variance(arr) {
-    let n = len(arr);
-    if (n <= 1) {
-        return 0;
-    }
-    let m = mean(arr);
-    let s = 0;
-    for (let x in arr) {
-        let diff = x - m;
-        s = s + diff * diff;
-    }
-    return s / n;
-}
+fn mean(arr) { return math_mean(arr); }
 
-fn std_dev(arr) {
-    return sqrt(variance(arr));
-}
+fn variance(arr) { return math_variance(arr); }
+
+fn std_dev(arr) { return math_stddev(arr); }
+
+// Single coherent numeric pass group: [mean, population variance, stddev].
+fn statistics(arr) { return math_statistics(arr); }
+
+// Finite interpolation helpers for animations, games and numerical work.
+fn lerp(a,b,t){return math_lerp(a,b,t);}
+fn inverse_lerp(a,b,x){return math_inverse_lerp(a,b,x);}
+fn smoothstep(a,b,x){return math_smoothstep(a,b,x);}
+
+// R7 quantiles: positions in [0,1]; nil values for an empty sample.
+fn quantiles(arr,positions){return math_quantiles(arr,positions);}
+fn quantile(arr,p){return math_quantiles(arr,[p])[0];}
+fn median(arr){return quantile(arr,0.5);}
+
+// Flat row-major dense matrix A(rows×inner) multiplied by B(inner×cols).
+fn matrix_multiply(a,rows,inner,b,cols){return math_matmul(a,rows,inner,b,cols);}
+fn matrix_multiply_exact(a,rows,inner,b,cols){return math_matmul_exact(a,rows,inner,b,cols);}
+
+fn matrix_transpose(a,rows,cols){return math_matrix_transpose(a,rows,cols);}
+fn matrix_identity(n){return math_matrix_identity(n);}
+fn matrix_vector_multiply(a,rows,cols,v){return math_matmul(a,rows,cols,v,1);}
+
+fn vector_norm(v){return math_vector_norm(v);}
+fn vector_normalize(v){return math_vector_normalize(v);}
+
+// Exactly accumulated binary64 products, rounded once to nearest-even.
+fn vector_dot(a,b){return math_vector_dot(a,b);}
+
+fn vector_distance(a,b){return math_vector_distance(a,b);}
+fn vector_cross3(a,b){return math_vector_cross3(a,b);}

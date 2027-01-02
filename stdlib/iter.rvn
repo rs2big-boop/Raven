@@ -2,6 +2,7 @@
 import "stdlib/math";
 
 fn zip(a, b) {
+    if type(a)=="array" && type(b)=="array" { return arr_zip(a,b); }
     let limit = min(len(a), len(b));
     let res = [];
     let i = 0;
@@ -12,46 +13,21 @@ fn zip(a, b) {
     return res;
 }
 
-fn take(arr, count) {
-    let limit = min(len(arr), count);
-    let res = [];
-    let i = 0;
-    while (i < limit) {
-        push(res, arr[i]);
-        i = i + 1;
-    }
-    return res;
+fn _iter_count(n,positive) {
+    if type(n)!="number" || n<0 || n>9007199254740991 || floor(n)!=n || (positive && n==0) { panic("Invalid iterator count or chunk size"); }
 }
-
-fn drop(arr, count) {
-    let res = [];
-    let i = count;
-    while (i < len(arr)) {
-        push(res, arr[i]);
-        i = i + 1;
-    }
-    return res;
+fn take(arr,count) {
+    if type(arr)!="array" { panic("Expected an array"); }
+    _iter_count(count,false);return slice(arr,0,min(len(arr),count));
 }
-
-fn chunk(arr, size) {
-    let res = [];
-    let cur = [];
-    let i = 0;
-    while (i < len(arr)) {
-        push(cur, arr[i]);
-        if (len(cur) == size) {
-            push(res, cur);
-            cur = [];
-        }
-        i = i + 1;
-    }
-    if (len(cur) > 0) {
-        push(res, cur);
-    }
-    return res;
+fn drop(arr,count) {
+    if type(arr)!="array" { panic("Expected an array"); }
+    _iter_count(count,false);return slice(arr,min(len(arr),count),len(arr));
 }
+fn chunk(arr,size) {return arr_chunk(arr,size);}
 
 fn flatten(matrix) {
+    if type(matrix)=="array" { return arr_flatten_one(matrix); }
     let res = [];
     for (let sub in matrix) {
         if (type(sub) == "array") {
@@ -93,6 +69,7 @@ fn find(arr, pred) {
 }
 
 fn reversed(arr) {
+    if type(arr)=="array" { return arr_reverse(arr); }
     let res = [];
     let i = len(arr) - 1;
     while (i >= 0) {

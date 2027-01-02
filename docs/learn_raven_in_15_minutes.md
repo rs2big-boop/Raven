@@ -179,23 +179,22 @@ print("Has prefix 'rav':", trie.starts_with("rav"))
 
 ## 7. Networking & HTTP
 
-Build web servers and clients effortlessly:
+Build local HTTP services and clients:
 
 ```raven
-import "stdlib/net/http"
+import "stdlib/net/http";
 
-// HTTP Server
-let server = new_http_server()
-
+let server = new_http_server();
 server.get("/", fn(req, res) {
-    res.json({"status": "ok", "language": "Raven"})
-})
-
-server.get("/greet/:name", fn(req, res) {
-    res.send("Hello, " + req.params["name"])
-})
-
-// server.listen("127.0.0.1", 8080)
+    res.json({"status": "ok", "language": "Raven"});
+});
+server.get("/greet", fn(req, res) {
+    res.send("Hello, Raven!");
+});
+if (server.listen("127.0.0.1", 8080)) {
+    server.accept_one(); // One request for this example.
+    server.close();
+}
 ```
 
 ---

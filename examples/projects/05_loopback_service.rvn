@@ -1,0 +1,49 @@
+// A bounded local service demonstration, not a public-facing HTTP server:
+// exactly three line requests on 127.0.0.1, an OS-assigned port and clean close.
+// RAVEN_LOOPBACK_PORT_FILE is a path selected by the launching test/client.
+// Direct TCP builtins keep the smoke compatible with serialized Corvus bytecode.
+
+fn read_request(fd) {
+    let buf = "";
+    let attempts = 0;
+    while (len(buf) < 64 && !contains(buf, "\n") && attempts < 20) {
+        if (net_tcp_poll_read(fd, 100)) {
+            let part = net_tcp_recv(fd, 64 - len(buf));
+            if (part == "") { break; }
+            buf = buf + part;
+        }
+        attempts += 1;
+    }
+    return buf;
+}
+
+let fd = net_tcp_listen("127.0.0.1", 0);
+assert(fd >= 0, "could not start loopback listener");
+let port = net_tcp_local_port(fd);
+assert(port > 0, "could not obtain local port");
+assert(write_file(get_env("RAVEN_LOOPBACK_PORT_FILE"), "PORT " + str(port) + "\n"), "could not publish local port");
+let completed = 0;
+let requests = 0;
+while (requests < 3) {
+    assert(net_tcp_poll_read(fd, 5000), "loopback listener timed out");
+    let conn = net_tcp_accept(fd);
+    assert(conn >= 0, "could not accept loopback client");
+    let request = read_request(conn);
+    let response = "ERROR\n";
+    if (request == "STATUS\n") {
+        response = "STATUS " + str(completed) + "\n";
+    } else if (request == "WORK\n") {
+        // Bounded deterministic work; no shell, file or network actions.
+        let sum = 0;
+        let i = 1;
+        while (i <= 100) { sum += i; i += 1; }
+        completed += 1;
+        response = "WORK " + str(sum) + "\n";
+    }
+    assert(net_tcp_send(conn, response) == len(response), "short loopback response");
+    net_tcp_close(conn);
+    requests += 1;
+}
+net_tcp_close(fd);
+assert(net_tcp_local_port(fd) == -1, "listener still registered after close");
+println("closed");

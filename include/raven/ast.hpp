@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 
 #include <memory>
 #include <string>
@@ -466,13 +467,17 @@ public:
 
 class ImportStmt : public Stmt {
 public:
-    ImportStmt(Token keyword, std::string module_path)
-        : keyword(std::move(keyword)), module_path(std::move(module_path)) {}
+    ImportStmt(Token keyword, std::string module_path, std::uint32_t source_module = ~std::uint32_t{0},
+               std::string source_dir = {}, std::string root_dir = {})
+        : keyword(std::move(keyword)), module_path(std::move(module_path)), source_module(source_module),
+          source_dir(std::move(source_dir)), root_dir(std::move(root_dir)) {}
 
     void accept(StmtVisitor<void>& visitor) const override { visitor.visit(*this); }
 
     Token keyword;
     std::string module_path;
+    std::uint32_t source_module;
+    std::string source_dir,root_dir;
 };
 
 class StructStmt : public Stmt {

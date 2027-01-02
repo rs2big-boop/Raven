@@ -43,7 +43,13 @@ cmake -S . -B build/jit -DCMAKE_BUILD_TYPE=Release -DRAVEN_LLVM_JIT=ON
 cmake -S . -B build/both -DCMAKE_BUILD_TYPE=Release -DRAVEN_COMPACT_VALUES=ON -DRAVEN_LLVM_JIT=ON
 ```
 
-The compact layout shares immutable strings and move diagnostics. With
+The default layout stores strings shorter than 4,096 bytes directly in
+the value. Larger strings share immutable storage across copies, including
+arguments and globals. This threshold limits the extra allocation to large
+values. Existing native extensions that use Value must be rebuilt because
+the C++ variant has changed. The serialized bytecode format is unchanged.
+
+The compact layout shares all immutable strings and move diagnostics. With
 GCC 14 and libstdc++ on x86-64 a slot occupied 24 bytes versus 40 in the
 default configuration. This excludes string payloads. Constructing many
 distinct short strings can cost more because they now require heap storage.
@@ -53,11 +59,23 @@ library and matching `llvm-config` (17–19). Testing used LLVM 17 on Linux
 x86-64. Supply `-DRAVEN_LLVM_CONFIG=/path/to/llvm-config` if necessary.
 Use the regular build on systems that disallow executable memory.
 
+The optional C++ AOT backend links the matching LLVM library when the
+Raven core was built with JIT support. For a relocated source-built
+toolchain, set `RAVEN_LLVM_LIB` to the matching shared library (or its
+Windows import library). On Unix the generated executable also records
+the selected library directory as a runtime search path; moving it to
+another machine still requires a compatible LLVM runtime. Standard
+non-LLVM builds do not acquire this dependency.
+
+
 Loops handled by the default numeric path do not require LLVM.
 After 4,096 consecutive visits to the same loop header, a VM invocation
 attempts one compilation. Eligible loops compare a numeric local to another
 local or a short numeric constant with an ordered comparison and use straight-line
-numeric assignments with addition, subtraction or multiplication. The JIT forwards the last SSA value of a local through
+numeric assignments with addition, subtraction, multiplication, negation,
+division and remainder. A zero divisor exits the trace before any writes
+and replays that iteration in the VM to preserve the error. Numeric equality
+and inequality are also accepted as loop conditions. The JIT forwards the last SSA value of a local through
 the body and writes back only the last assignment. LLVM handles physical
 register allocation. The trace is limited to 256 bytecode bytes. It uses native double operations
 without fast-math, checks local types on entry, and polls for GC after each
@@ -131,3 +149,34 @@ The shared Raven builtins use SSE2 on supported targets for case conversion
 of long strings only when the current locale maps all 256 bytes as expected.
 Other inputs use the scalar implementation. Replacement scans the original
 input from left to right without revisiting inserted text.
+
+## Direct host objects for file transforms
+
+With LLVM enabled, `ravenc --emit-object` emits a relocatable object for the
+host CPU. Link it with the prebuilt text runtime using the C++ linker driver.
+The generated program has no dependency on LLVM or the VM at run time.
+
+```sh
+cmake --build build/jit --target ravenc raven_text
+build/jit/ravenc --emit-object tests/benchmark/logs/normalize.rvn -o build/jit/logs.o
+c++ build/jit/logs.o build/jit/libraven_text.a -o build/jit/raven-native
+python3 tests/benchmark/logs/compare.py build/base/rvm build/base/cpp-logs build/jit/raven-native
+```
+
+The example assumes the C++ log reference from the preceding section was
+built. The driver includes process startup and I/O and excludes ahead-of-time
+compilation for every native executable.
+
+The supported subset consists of top-level text bindings and standalone
+`write_file` calls. Expressions may use `read_file`, `to_lower`, `to_upper`,
+`replace`, parentheses and previously bound text. Paths, search strings and
+replacements must be literal strings without embedded NULs. Files themselves
+may contain arbitrary bytes. Each binding must be used. Types other than
+String, shadowed builtins, control flow and general expressions are outside
+this mode. Unsupported programs are rejected before opening the output.
+Use the default compiler or VM for full language semantics.
+
+The emitter passes ownership to the final use of each text value and copies
+earlier uses. Shrinking replacements compact the buffer in place. I/O failures
+produce a nonzero process exit code. The object is a standalone file tool and
+does not use interpreter sandbox controls. Run only trusted programs.

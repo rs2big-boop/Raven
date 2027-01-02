@@ -15,3 +15,7 @@ fn append_all(path, content) {
 fn read_all_lines(path) {
     return read_lines(path);
 }
+
+fn write_all_atomic(path,content){return write_file_atomic(path,content);}
+
+fn read_all_bounded(path,limit){return read_file_bounded(path,limit);}

@@ -24,6 +24,12 @@ if(NOT result STREQUAL "Build OK")
     message(FATAL_ERROR "Unexpected standalone program output: ${result}")
 endif()
 
+run_checked("${RVM}" --bytecode-version)
+string(STRIP "${command_output}" result)
+if(NOT result STREQUAL "2")
+    message(FATAL_ERROR "Unexpected bytecode format version: ${result}")
+endif()
+
 set(bytecode "${project_dir}/compiled world.rvc")
 run_checked("${RAVEN}" build --bytecode "${source}" -o "${bytecode}")
 run_checked("${RVM}" "${bytecode}")

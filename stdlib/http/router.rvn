@@ -1,21 +1,17 @@
-// Raven Standard Library: HTTP Router
-
+// Simple exact method/path registry (no network operations).
 fn create_router() {
-    let routes = {};
-    let r = {};
-
-    r.add = fn(method, path, handler) {
-        let key = method + " " + path;
-        routes[key] = handler;
+    let routes={};let r={};
+    r.add=fn(method,path,handler){
+        if type(method)!="string"||type(path)!="string"{panic("Route method and path must be strings");}
+        if !map_has_key(routes,method){routes[method]={};}
+        routes[method][path]=handler;
     };
-
-    r.match = fn(method, path) {
-        let key = method + " " + path;
-        if (contains(routes, key)) {
-            return routes[key];
-        }
-        return nil;
+    r.lookup=fn(method,path){
+        if type(method)!="string"||type(path)!="string"{return nil;}
+        if !map_has_key(routes,method){return nil;}
+        return routes[method][path];
     };
-
+    // match is a reserved keyword, so legacy access uses bracket syntax.
+    r["match"]=r.lookup;
     return r;
 }

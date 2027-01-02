@@ -14,7 +14,7 @@ struct VerificationResult {
 
 class BytecodeVerifier {
 public:
-    static VerificationResult verify(const Chunk& chunk) {
+    static VerificationResult verify(const Chunk& chunk,bool allow_guarded_call=true) {
         const auto& code = chunk.code;
         const auto& constants = chunk.constants;
         if (chunk.lines.size() != code.size()) {
@@ -28,7 +28,7 @@ public:
         while (offset < code.size()) {
             boundaries[offset] = true;
             uint8_t raw_op = code[offset];
-            if (raw_op > static_cast<uint8_t>(OpCode::SliceChecked)) {
+            if (raw_op > static_cast<uint8_t>(allow_guarded_call?OpCode::CheckTypeValue:OpCode::SliceChecked)) {
                 return {false, "Invalid opcode byte " + std::to_string(static_cast<int>(raw_op)) + " at offset " + std::to_string(offset)};
             }
 
@@ -80,6 +80,28 @@ public:
                     offset += 4;
                     break;
                 }
+                case OpCode::MakeClosure: {
+                    if(code.size()-offset<7)return {false,"Truncated closure operands"};
+                    const auto index24=[&](size_t start){
+                        return (uint32_t(code[start])<<16)|(uint32_t(code[start+1])<<8)|code[start+2];
+                    };
+                    const auto fn=index24(offset+1),captures=index24(offset+4);
+                    if(fn>=constants.size()||!constants[fn].is_callable()||
+                       !dynamic_cast<BytecodeFunction*>(constants[fn].as_callable().get())||
+                       captures>=constants.size()||!constants[captures].is_string())
+                        return {false,"Invalid closure constant operands"};
+                    const auto& descriptors=constants[captures].as_string();
+                    if(descriptors.size()>510||descriptors.size()%2)
+                        return {false,"Invalid closure capture descriptor length"};
+                    for(size_t i=0;i<descriptors.size();i+=2)
+                        if(static_cast<unsigned char>(descriptors[i])>1)return {false,"Invalid closure capture source"};
+                    offset+=7;break;
+                }
+                case OpCode::CallCore:
+                    if(offset+1>=code.size()||code[offset+1]>=core_builtin_count)
+                        return {false,"Invalid guarded builtin operand at offset "+std::to_string(offset)};
+                    offset+=2;
+                    break;
                 case OpCode::SliceChecked:
                     if (offset + 1 >= code.size() || code[offset + 1] > 3) {
                         return {false, "Invalid slice bounds flags"};
@@ -88,6 +110,9 @@ public:
                     break;
                 case OpCode::GetLocal:
                 case OpCode::SetLocal:
+                case OpCode::GetUpvalue:
+                case OpCode::SetUpvalue:
+                case OpCode::RebindLocal:
                 case OpCode::BuildArray:
                 case OpCode::BuildMap:
                 case OpCode::Call: {

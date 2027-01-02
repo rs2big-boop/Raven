@@ -1,6 +1,10 @@
 #include <gtest/gtest.h>
 #include "raven/lexer.hpp"
 #include "raven/parser.hpp"
+#include "raven/lsp.hpp"
+#include "raven/runtime/json_codec.hpp"
+#include <sstream>
+#include "raven/linter.hpp"
 #include "raven/linter.hpp"
 #include "raven/formatter.hpp"
 #include "raven/doc_generator.hpp"
@@ -242,14 +246,14 @@ TEST(ParserTest, LinterDetectsUnusedVariables) {
 }
 
 TEST(ParserTest, LinterDetectsTypeMismatchInAnnotations) {
-    Lexer lexer("let count: Int = \"invalid_string\"; print(count);");
+    Lexer lexer("let count: Number = \"invalid_string\"; print(count);");
     Parser parser(lexer.tokenize());
     auto stmts = parser.parse();
 
     Linter linter;
     auto issues = linter.analyze(stmts);
     ASSERT_EQ(issues.size(), 1);
-    EXPECT_EQ(issues[0].severity, LintSeverity::Warning);
+    EXPECT_EQ(issues[0].severity, LintSeverity::Error);
     EXPECT_NE(issues[0].message.find("Type mismatch"), std::string::npos);
     EXPECT_NE(issues[0].message.find("count"), std::string::npos);
 }
@@ -285,4 +289,71 @@ TEST(ParserTest, DocGeneratorExtraction) {
     std::string md = DocGenerator::to_markdown("math", items);
     EXPECT_NE(md.find("Module `math`"), std::string::npos);
     EXPECT_NE(md.find("fn add(x, y)"), std::string::npos);
+}
+
+TEST(ParserTest, DecimalLiteralOverflowProducesDiagnostic) {
+    for(const auto* source:{"println(1e999);","println(1e+);","println(1__2);","println(1e_2);"}){
+        Lexer lexer(source);Parser parser(lexer.tokenize());
+        EXPECT_NO_THROW(parser.parse());EXPECT_TRUE(parser.has_error())<<source;
+    }
+}
+
+TEST(LinterTest, LiteralDeclarationDiagnosticsMatchRuntimeRules){
+    Lexer l("let a:Number=nil;let b:Int=\"allowed\";let c:Number=\"bad\";let d:Function=3;println(a,b,c,d);");Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());Linter lint;auto issues=lint.analyze(statements);
+    ASSERT_EQ(issues.size(),2u);for(const auto& i:issues)EXPECT_EQ(i.severity,LintSeverity::Error);EXPECT_NE(issues[0].message.find("'c'"),std::string::npos);EXPECT_NE(issues[1].message.find("'d'"),std::string::npos);
+    Lexer l2("let unused=1;");Parser p2(l2.tokenize());auto i=lint.analyze(p2.parse());ASSERT_EQ(i.size(),1u);EXPECT_EQ(i[0].severity,LintSeverity::Warning);
+}
+
+TEST(LanguageServerTest, FramedJsonRpcPreservesStringIdsAndFullDocumentChanges){
+    const std::vector<std::string> requests={
+        R"({"jsonrpc":"2.0","method":"initialize","id":"init-a","params":{}})",
+        R"({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///a\"b.rvn","text":"fn f(){\r\nlet a=\"\ud83d\ude00\";println(a);\r\n}"}}})",
+        R"({"jsonrpc":"2.0","method":"textDocument/formatting","id":"fmt","params":{"textDocument":{"uri":"file:///a\"b.rvn"}}})",
+        R"({"jsonrpc":"2.0","method":"textDocument/documentSymbol","id":"symbols","params":{"textDocument":{"uri":"file:///a\"b.rvn"}}})",
+        R"({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///a\"b.rvn"},"contentChanges":[{"text":""}]}})",
+        R"({"jsonrpc":"2.0","method":"textDocument/formatting","id":"empty","params":{"textDocument":{"uri":"file:///a\"b.rvn"}}})",
+        R"({"jsonrpc":"2.0","method":"shutdown","id":5})",R"({"jsonrpc":"2.0","method":"exit"})"};
+    std::stringstream input,output;for(const auto& r:requests)input<<"Content-Length: "<<r.size()<<"\r\n\r\n"<<r;
+    LanguageServer::run(input,output);std::vector<Value> replies;std::string header,blank;while(std::getline(output,header)){ASSERT_TRUE(header.starts_with("Content-Length: "));const auto n=std::stoul(header.substr(16));std::getline(output,blank);ASSERT_EQ(blank,"\r");std::string body(n,'\0');output.read(body.data(),static_cast<std::streamsize>(n));ASSERT_EQ(static_cast<std::size_t>(output.gcount()),n);replies.push_back(json::decode(body));}
+    ASSERT_EQ(replies.size(),7u);const auto get=[](const Value& v,const char* k){return v.as_map()->at(k);};
+    EXPECT_EQ(get(replies[0],"id").as_string(),"init-a");EXPECT_EQ(get(get(replies[1],"params"),"uri").as_string(),"file:///a\"b.rvn");
+    const auto edit=get(replies[2],"result").as_array()->at(0);const auto end=get(get(edit,"range"),"end");EXPECT_EQ(get(end,"line").as_number(),2);EXPECT_EQ(get(end,"character").as_number(),1);EXPECT_NE(get(edit,"newText").as_string().find("\r\n    let a="),std::string::npos);
+    EXPECT_EQ(get(get(replies[3],"result").as_array()->at(0),"name").as_string(),"f");EXPECT_TRUE(get(get(replies[4],"params"),"diagnostics").as_array()->empty());EXPECT_TRUE(get(replies[5],"result").as_array()->empty());EXPECT_TRUE(get(replies[6],"result").is_nil());
+    std::istringstream invalid("Content-Length: 123\r\n\r\n{}");std::ostringstream blank_output;LanguageServer::run(invalid,blank_output);EXPECT_TRUE(blank_output.str().empty());
+}
+
+TEST(ParserTest, DocGeneratorUsesParsedTopLevelDeclarationsAndRawSignatures) {
+    const std::string source=R"RVN(
+// A greeting function.
+fn greet(name: String = "a,b)", options = [1, 2],
+    callback = fn(x,y) { return x+y; }): String {
+    fn inner() { return 0; }
+    return name;
+}
+/*
+fn phantom() {}
+*/
+let text = "line
+fn not_real() {}
+";
+// A background task.
+async fn work(...args) { return args; }
+struct Pair { left, right }
+class Example {}
+)RVN";
+    const auto items=DocGenerator::extract(source);
+    ASSERT_EQ(items.size(),4u);
+    EXPECT_EQ(items[0].name,"greet");ASSERT_EQ(items[0].params.size(),3u);
+    EXPECT_EQ(items[0].params[0],"name: String = \"a,b)\"");
+    EXPECT_EQ(items[0].params[1],"options = [1, 2]");
+    EXPECT_EQ(items[0].params[2],"callback = fn(x,y) { return x+y; }");
+    EXPECT_EQ(items[0].return_type,"String");EXPECT_EQ(items[0].comment,"A greeting function.");
+    EXPECT_EQ(items[1].name,"work");EXPECT_TRUE(items[1].is_async);
+    EXPECT_EQ(items[1].params[0],"...args");EXPECT_EQ(items[1].comment,"A background task.");
+    EXPECT_EQ(items[2].kind,"struct");EXPECT_EQ(items[3].kind,"class");
+    const auto md=DocGenerator::to_markdown("example",items);
+    EXPECT_NE(md.find("async fn work(...args)"),std::string::npos);
+    EXPECT_NE(md.find("name=\"fn-greet\""),std::string::npos);
+    EXPECT_EQ(md.find("phantom"),std::string::npos);
+    EXPECT_THROW(DocGenerator::extract("fn incomplete("),std::runtime_error);
 }

@@ -28,6 +28,7 @@ void ensure_wsa_initialized() {
 } // namespace
 
 int tcp_connect(const std::string& host, int port, int timeout_ms) {
+    if (port < 1 || port > 65535 || timeout_ms < 0 || host.find('\0') != std::string::npos) return -1;
     ensure_wsa_initialized();
     struct addrinfo hints{}, *res = nullptr;
     hints.ai_family = AF_UNSPEC;
@@ -82,6 +83,7 @@ int tcp_connect(const std::string& host, int port, int timeout_ms) {
 }
 
 int tcp_listen(const std::string& host, int port, int backlog) {
+    if (port < 0 || port > 65535 || backlog <= 0 || host.find('\0') != std::string::npos) return -1;
     ensure_wsa_initialized();
     SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (sock == INVALID_SOCKET) return -1;
@@ -95,8 +97,9 @@ int tcp_listen(const std::string& host, int port, int backlog) {
 
     if (host == "0.0.0.0" || host.empty()) {
         addr.sin_addr.s_addr = INADDR_ANY;
-    } else {
-        inet_pton(AF_INET, host.c_str(), &addr.sin_addr);
+    } else if (inet_pton(AF_INET, host == "localhost" ? "127.0.0.1" : host.c_str(), &addr.sin_addr) != 1) {
+        closesocket(sock);
+        return -1;
     }
 
     if (bind(sock, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
@@ -118,6 +121,20 @@ int tcp_accept(int server_fd) {
     int len = sizeof(client_addr);
     SOCKET client = accept(static_cast<SOCKET>(server_fd), reinterpret_cast<struct sockaddr*>(&client_addr), &len);
     return client == INVALID_SOCKET ? -1 : static_cast<int>(client);
+}
+
+int tcp_local_port(int fd) {
+    if (fd < 0) return -1;
+    ensure_wsa_initialized();
+    sockaddr_storage addr{};
+    int len = sizeof(addr);
+    if (getsockname(static_cast<SOCKET>(fd), reinterpret_cast<sockaddr*>(&addr), &len) == SOCKET_ERROR)
+        return -1;
+    if (addr.ss_family == AF_INET && len >= static_cast<int>(sizeof(sockaddr_in)))
+        return ntohs(reinterpret_cast<const sockaddr_in*>(&addr)->sin_port);
+    if (addr.ss_family == AF_INET6 && len >= static_cast<int>(sizeof(sockaddr_in6)))
+        return ntohs(reinterpret_cast<const sockaddr_in6*>(&addr)->sin6_port);
+    return -1;
 }
 
 int tcp_send(int fd, const std::string& data) {
@@ -163,6 +180,7 @@ void tcp_close(int fd) {
 }
 
 int udp_bind(const std::string& host, int port) {
+    if (port < 0 || port > 65535 || host.find('\0') != std::string::npos) return -1;
     ensure_wsa_initialized();
     SOCKET sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (sock == INVALID_SOCKET) return -1;
@@ -173,8 +191,9 @@ int udp_bind(const std::string& host, int port) {
 
     if (host == "0.0.0.0" || host.empty()) {
         addr.sin_addr.s_addr = INADDR_ANY;
-    } else {
-        inet_pton(AF_INET, host.c_str(), &addr.sin_addr);
+    } else if (inet_pton(AF_INET, host == "localhost" ? "127.0.0.1" : host.c_str(), &addr.sin_addr) != 1) {
+        closesocket(sock);
+        return -1;
     }
 
     if (bind(sock, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
@@ -245,6 +264,7 @@ void udp_close(int fd) {
 namespace raven::platform {
 
 int tcp_connect(const std::string& host, int port, int timeout_ms) {
+    if (port < 1 || port > 65535 || timeout_ms < 0 || host.find('\0') != std::string::npos) return -1;
     struct addrinfo hints{}, *res = nullptr;
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -294,6 +314,7 @@ int tcp_connect(const std::string& host, int port, int timeout_ms) {
 }
 
 int tcp_listen(const std::string& host, int port, int backlog) {
+    if (port < 0 || port > 65535 || backlog <= 0 || host.find('\0') != std::string::npos) return -1;
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock < 0) return -1;
 
@@ -305,8 +326,9 @@ int tcp_listen(const std::string& host, int port, int backlog) {
     addr.sin_port = htons(port);
     if (host.empty() || host == "0.0.0.0") {
         addr.sin_addr.s_addr = INADDR_ANY;
-    } else {
-        inet_pton(AF_INET, host.c_str(), &addr.sin_addr);
+    } else if (inet_pton(AF_INET, host == "localhost" ? "127.0.0.1" : host.c_str(), &addr.sin_addr) != 1) {
+        close(sock);
+        return -1;
     }
 
     if (bind(sock, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
@@ -326,6 +348,19 @@ int tcp_accept(int server_fd) {
     struct sockaddr_in client_addr{};
     socklen_t len = sizeof(client_addr);
     return accept(server_fd, reinterpret_cast<struct sockaddr*>(&client_addr), &len);
+}
+
+int tcp_local_port(int fd) {
+    if (fd < 0) return -1;
+    sockaddr_storage addr{};
+    socklen_t len = sizeof(addr);
+    if (getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) < 0)
+        return -1;
+    if (addr.ss_family == AF_INET && len >= sizeof(sockaddr_in))
+        return ntohs(reinterpret_cast<const sockaddr_in*>(&addr)->sin_port);
+    if (addr.ss_family == AF_INET6 && len >= sizeof(sockaddr_in6))
+        return ntohs(reinterpret_cast<const sockaddr_in6*>(&addr)->sin6_port);
+    return -1;
 }
 
 int tcp_send(int fd, const std::string& data) {
@@ -366,6 +401,7 @@ void tcp_close(int fd) {
 }
 
 int udp_bind(const std::string& host, int port) {
+    if (port < 0 || port > 65535 || host.find('\0') != std::string::npos) return -1;
     int sock = socket(AF_INET, SOCK_DGRAM, 0);
     if (sock < 0) return -1;
 
@@ -377,8 +413,9 @@ int udp_bind(const std::string& host, int port) {
     addr.sin_port = htons(port);
     if (host.empty() || host == "0.0.0.0") {
         addr.sin_addr.s_addr = INADDR_ANY;
-    } else {
-        inet_pton(AF_INET, host.c_str(), &addr.sin_addr);
+    } else if (inet_pton(AF_INET, host == "localhost" ? "127.0.0.1" : host.c_str(), &addr.sin_addr) != 1) {
+        close(sock);
+        return -1;
     }
 
     if (bind(sock, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {

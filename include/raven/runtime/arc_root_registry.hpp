@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <mutex>
 #include <shared_mutex>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -88,20 +89,41 @@ public:
         }
     }
 
-    // Invoked by the GC coordinator during STW Initial Mark
+    // Invoked by the GC coordinator during STW Initial Mark.
     std::vector<void*> snapshot_roots() {
         std::vector<void*> roots;
+        snapshot_roots_into(roots);
+        return roots;
+    }
+
+    // The caller may retain a scratch vector across collections. Snapshot
+    // semantics and stripe locking are unchanged; no mutator-side counter
+    // or additional lock pass is required.
+    void snapshot_roots_into(std::vector<void*>& roots) {
+        roots.clear();
         for (size_t i = 0; i < kNumStripes; ++i) {
             std::shared_lock<std::shared_mutex> lock(stripes_[i].mtx);
-            if (stripes_[i].active_roots.empty()) continue;
-            roots.reserve(roots.size() + stripes_[i].active_roots.size());
+            const auto incoming = stripes_[i].active_roots.size();
+            if (incoming == 0) continue;
+            if (incoming > roots.max_size() - roots.size())
+                throw std::length_error("Arc root snapshot exceeds vector capacity");
+            const auto required = roots.size() + incoming;
+            if (required > roots.capacity()) {
+                // Reserve a whole stripe at once, but grow geometrically
+                // between stripes. The old exact reserve copied the entire
+                // accumulated prefix for every non-empty stripe.
+                const auto capacity = roots.capacity();
+                const auto extra = capacity / 2;
+                const auto grown = capacity > roots.max_size() - extra
+                    ? roots.max_size() : capacity + extra;
+                roots.reserve(required > grown ? required : grown);
+            }
             for (const auto& [ptr, count] : stripes_[i].active_roots) {
                 if (count > 0 && ptr != nullptr) {
                     roots.push_back(ptr);
                 }
             }
         }
-        return roots;
     }
 
     size_t root_count() const {

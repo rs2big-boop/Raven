@@ -318,3 +318,18 @@ TEST(PhysicsTest, FirstSweepBatchInvalidCaughtByInterpreter){
     Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
     std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);EXPECT_EQ(ast.str(),"1\n");
 }
+
+TEST(PhysicsTest, PhysicsDomainErrorsAreCatchableInInterpreter){
+    const std::string source=R"RVN(
+        let errors=0;
+        try{phys_aabb_overlap([0,0],[0,1],[0,0],[1,1]);}catch(e){errors+=1;}
+        try{phys_aabb_pairs([[[0,0],[0,1]]]);}catch(e){errors+=1;}
+        try{phys_sphere_overlap([0,0],-1,[1,1],1);}catch(e){errors+=1;}
+        try{phys_sweep_sphere([0,0],1,[1],[1,1],1);}catch(e){errors+=1;}
+        try{phys_sweep_aabb([0,0],[1,1],[1,1],[1,1],[0,1]);}catch(e){errors+=1;}
+        try{phys_bounce([1,1],[0,0],1);}catch(e){errors+=1;}
+        println(errors,phys_aabb_overlap([0,0],[2,2],[1,1],[3,3]));
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);EXPECT_EQ(ast.str(),"6 true\n");
+}

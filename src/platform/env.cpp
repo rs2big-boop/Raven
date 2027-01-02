@@ -126,18 +126,31 @@ std::unordered_map<std::string, std::string> get_all_env_vars() {
     return result;
 }
 
-std::string interpolate_env_value(
+// Interpret escapes and interpolation in the same pass. A literal dollar
+// emitted by an escape cannot be mistaken for a variable reference, and an
+// escaped backslash does not hide the next real reference.
+static std::string interpolate_env_impl(
     const std::string& raw_val,
-    const std::unordered_map<std::string, std::string>& context
+    const std::unordered_map<std::string, std::string>& context,
+    bool double_quoted
 ) {
     std::string out;
     out.reserve(raw_val.size());
     size_t i = 0;
     while (i < raw_val.size()) {
-        if (raw_val[i] == '\\' && i + 1 < raw_val.size() && raw_val[i + 1] == '$') {
-            out.push_back('$');
-            i += 2;
-            continue;
+        if(raw_val[i]=='\\'&&i+1<raw_val.size()){
+            const char next=raw_val[i+1];
+            if(next=='$'){out.push_back('$');i+=2;continue;}
+            if(double_quoted){
+                switch(next){
+                    case 'n':out.push_back('\n');i+=2;continue;
+                    case 'r':out.push_back('\r');i+=2;continue;
+                    case 't':out.push_back('\t');i+=2;continue;
+                    case '\\':out.push_back('\\');i+=2;continue;
+                    case '"':out.push_back('"');i+=2;continue;
+                    default:break; // retain unknown escapes
+                }
+            }
         }
 
         if (raw_val[i] == '$') {
@@ -145,6 +158,7 @@ std::string interpolate_env_value(
                 size_t end_brace = raw_val.find('}', i + 2);
                 if (end_brace != std::string::npos) {
                     std::string expr = raw_val.substr(i + 2, end_brace - (i + 2));
+                    if(double_quoted)expr=unescape_double_quoted(expr);
                     std::string var_name = expr;
                     std::string def_val = "";
                     bool has_default = false;
@@ -206,6 +220,13 @@ std::string interpolate_env_value(
     return out;
 }
 
+std::string interpolate_env_value(
+    const std::string& raw_val,
+    const std::unordered_map<std::string,std::string>& context
+) {
+    return interpolate_env_impl(raw_val,context,false);
+}
+
 std::unordered_map<std::string, std::string> parse_env_string(
     const std::string& content,
     const std::unordered_map<std::string, std::string>& base_env
@@ -254,8 +275,7 @@ std::unordered_map<std::string, std::string> parse_env_string(
 
                 std::string final_val;
                 if (quote_char == '"') {
-                    final_val = unescape_double_quoted(current_val);
-                    final_val = interpolate_env_value(final_val, result);
+                    final_val = interpolate_env_impl(current_val,result,true);
                 } else {
                     final_val = current_val; // single quote or backtick: raw
                 }
@@ -316,8 +336,7 @@ std::unordered_map<std::string, std::string> parse_env_string(
                 std::string inside = content_after_quote.substr(0, close_pos);
                 std::string final_val;
                 if (quote_char == '"') {
-                    final_val = unescape_double_quoted(inside);
-                    final_val = interpolate_env_value(final_val, result);
+                    final_val = interpolate_env_impl(inside,result,true);
                 } else {
                     final_val = inside;
                 }
@@ -397,7 +416,9 @@ std::string format_env_string(const std::unordered_map<std::string, std::string>
         bool needs_quotes = false;
         if (v.empty() || v.find(' ') != std::string::npos || v.find('\t') != std::string::npos ||
             v.find('#') != std::string::npos || v.find('\n') != std::string::npos ||
-            v.find('"') != std::string::npos || v.find('$') != std::string::npos) {
+            v.find('"') != std::string::npos || v.find('$') != std::string::npos ||
+            v.find('\r') != std::string::npos || v.find('\\') != std::string::npos ||
+            (!v.empty()&&(v.front()=='\''||v.front()=='`'))) {
             needs_quotes = true;
         }
 

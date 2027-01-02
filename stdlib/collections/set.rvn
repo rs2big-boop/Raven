@@ -1,42 +1,19 @@
-// stdlib/collections/set.rvn - Hash Set data structure
-
+// Hash set for stable scalar keys. Distinct Raven types cannot collide.
 fn new_set() {
-    let items = {};
-    let count = 0;
-    let s = {};
-
-    s.add = fn(val) {
-        let k = str(val);
-        if (!map_has_key(items, k)) {
-            items[k] = val;
-            count = count + 1;
-        }
+    let items={};let s={};
+    let key=fn(val) {
+        let kind=type(val);
+        if kind=="number" {
+            if val!=val {panic("Set keys cannot be NaN");}
+            if val==0 {return "number:0";}
+        } else if kind!="string" && kind!="bool" && kind!="nil" {panic("Set keys require immutable scalar values");}
+        return kind+":"+str(val);
     };
-
-    s.has = fn(val) {
-        return map_has_key(items, str(val));
-    };
-
-    s.remove = fn(val) {
-        let k = str(val);
-        if (map_has_key(items, k)) {
-            map_delete(items, k);
-            count = count - 1;
-        }
-    };
-
-    s.size = fn() {
-        return count;
-    };
-
-    s.to_array = fn() {
-        return values(items);
-    };
-
-    s.clear = fn() {
-        items = {};
-        count = 0;
-    };
-
+    s.add=fn(val) {let k=key(val);if !map_has_key(items,k) {items[k]=val;}};
+    s.has=fn(val) {return map_has_key(items,key(val));};
+    s.remove=fn(val) {let k=key(val);if map_has_key(items,k) {map_delete(items,k);}};
+    s.size=fn(){return len(items);};
+    s.to_array=fn(){return values(items);};
+    s.clear=fn(){items={};};
     return s;
 }

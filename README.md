@@ -54,7 +54,7 @@ Raven provides a complete Go-like developer ecosystem and dual-engine runtime:
 | **`raven build <file> [-o bin]`** | `go build` / `cargo build` | **Standalone executable**: Bundle the Raven runtime with the compiled program, without a host C++ compiler. |
 | **`raven run <file>`** | `go run` / `python` | Execute Raven script with automatic module resolution and instant startup. |
 | **`raven init [name]`** | `go mod init` / `cargo init` | Initialize a new structured Raven project with `raven.json` manifest and `src/main.rvn`. |
-| **`raven fmt [-w] <file>`** | `gofmt` | Canonical code formatter (aesthetically formats indentation, spacing, and braces). |
+| **`raven fmt [-w\|--check] <file>`** | `gofmt` | Lexically safe indentation formatter; supports non-writing CI checks. |
 | **`raven vet <file>`** | `go vet` | Static analyzer / linter detecting unused variables, shadowing, and unreachable code. |
 | **`raven doc <file>`** | `godoc` | Automatic API documentation generator producing GitHub-flavored Markdown. |
 | **`raven bench <file>`** | `go test -bench` | Microsecond-accurate benchmark runner for scripts and modules. |
@@ -114,7 +114,7 @@ Standard Go-style root scripts are provided for fast development:
 ## File Formats
 
 - **`.rvn`** — Human-readable Raven source code.
-- **`.rvc`** — Raven Compiled Bytecode binary (Magic bytes `\x7fRVC`, Constant Pool, OpCode instructions).
+- **`.rvc`** — Raven Compiled Bytecode binary (Magic bytes `\x7fRVC`, Constant Pool, OpCode instructions). Current format is v2; [legacy v1 loading](docs/language-spec.md#file-format) requires explicit compiler provenance.
 
 ---
 
@@ -503,7 +503,18 @@ Raven provides a strictly defined and documented language specification in [**do
 
 ### Optional host-C++ backend
 
-`raven build` packages the runtime without a host compiler; any linked runtime shared libraries must still be available. `ravenc --c-backend` instead emits C++ and invokes an ABI-compatible host compiler. On Windows, build Raven with MSVC and run the optional backend from a matching Visual Studio Developer Command Prompt (x64 for an x64 build). On macOS/Linux, use the compiler that built Raven and its matching OpenSSL library. The backend accepts single-executable `CXX`, `RAVEN_LIB_DIR`, `RAVEN_INCLUDE_DIR`, and `RAVEN_CRYPTO_LIB` overrides when using relocated toolchains. Platform CI results, not the presence of a build target, establish verified support.
+`raven build` packages the runtime without a host compiler; any linked runtime shared libraries must still be available. `ravenc --c-backend` instead emits C++ and invokes an ABI-compatible host compiler. On Windows, build Raven with MSVC and run the optional backend from a matching Visual Studio Developer Command Prompt (x64 for an x64 build). On macOS/Linux, use the compiler that built Raven and its matching OpenSSL library. The backend accepts single-executable `CXX`, `RAVEN_LIB_DIR`, `RAVEN_INCLUDE_DIR`, and `RAVEN_CRYPTO_LIB` overrides when using relocated toolchains. On Unix, the optional backend reuses the configured OpenSSL library’s discovered link dependencies, including compression libraries when required by a static Crypto build. Platform CI results, not the presence of a build target, establish verified support.
+
+The optional C++ backend can resolve unconditional top-level imports of
+declaration-only modules (functions, structs, bounded constant-initialized globals and
+other top-level imports) at build time. Canonical module identities are
+visited once, including import cycles; declarations retain source order.
+Constant initializers include nested arrays, string-keyed maps, arithmetic,
+comparisons, and lazy Boolean/coalescing expressions (up to 65,536 syntax
+nodes and depth 128), but not function calls or ambient variable reads. Conditional/nested imports and
+modules with executable initialization
+statements still require the interpreted bundle route, `raven build`.
+The subset does not implement general dynamic native module loading.
 
 ## Community & Open Source
 

@@ -1,32 +1,23 @@
-// Raven Standard Library: String Builder
-
+// Raven Standard Library: String Builder (byte lengths and bounded chunks).
 fn create_string_builder() {
     let chunks = [];
+    let total = 0;
     let sb = {};
-
-    sb.write = fn(s) {
-        push(chunks, str(s));
+    let append_text = fn(text) {
+        if len(text)>67108864-total { panic("String builder exceeds 64 MiB"); }
+        if len(text)==0 { return nil; }
+        if len(chunks)>=1000000 { panic("String builder exceeds one million chunks"); }
+        push(chunks,text);
+        total+=len(text);
     };
-
+    sb.write = fn(s) { append_text(str(s)); };
     sb.write_line = fn(s) {
-        push(chunks, str(s) + "\n");
+        let text=str(s);
+        if len(text)>=67108864-total { panic("String builder exceeds 64 MiB"); }
+        append_text(text+"\n");
     };
-
-    sb.to_string = fn() {
-        return join(chunks, "");
-    };
-
-    sb.clear = fn() {
-        chunks = [];
-    };
-
-    sb.len = fn() {
-        let total = 0;
-        for (let c in chunks) {
-            total += len(c);
-        }
-        return total;
-    };
-
+    sb.to_string = fn() { return join(chunks,""); };
+    sb.clear = fn() { chunks=[];total=0; };
+    sb.len = fn() { return total; };
     return sb;
 }

@@ -1,6 +1,7 @@
 // stdlib/slices.rvn - Slice/Array algorithms (inspired by Go's slices package)
 
 fn slices_contains(arr, elem) {
+    if type(arr)=="array" { return contains(arr,elem); }
     let i = 0;
     while (i < len(arr)) {
         if (arr[i] == elem) { return true; }
@@ -10,6 +11,7 @@ fn slices_contains(arr, elem) {
 }
 
 fn slices_index(arr, elem) {
+    if type(arr)=="array" { return index_of(arr,elem); }
     let i = 0;
     while (i < len(arr)) {
         if (arr[i] == elem) { return i; }
@@ -19,6 +21,7 @@ fn slices_index(arr, elem) {
 }
 
 fn slices_reverse(arr) {
+    if type(arr)=="array" { return arr_reverse(arr); }
     let res = [];
     let i = len(arr) - 1;
     while (i >= 0) {
@@ -28,20 +31,7 @@ fn slices_reverse(arr) {
     return res;
 }
 
-fn slices_unique(arr) {
-    let res = [];
-    let seen = {};
-    let i = 0;
-    while (i < len(arr)) {
-        let k = str(arr[i]);
-        if (!map_has_key(seen, k)) {
-            seen[k] = true;
-            push(res, arr[i]);
-        }
-        i += 1;
-    }
-    return res;
-}
+fn slices_unique(arr) { return arr_unique(arr); }
 
 fn slices_sum(arr) {
     let total = 0;
@@ -75,43 +65,22 @@ fn slices_max(arr) {
     return m;
 }
 
-fn slices_take(arr, n) {
-    let res = [];
-    let i = 0;
-    while (i < n && i < len(arr)) {
-        push(res, arr[i]);
-        i += 1;
-    }
-    return res;
+// Counts use finite exact nonnegative integers. Clamp to input length.
+fn _slices_count(n,positive) {
+    if type(n)!="number" || n<0 || n>9007199254740991 || floor(n)!=n || (positive && n==0) { panic("Invalid slice count or chunk size"); }
 }
-
-fn slices_drop(arr, n) {
-    let res = [];
-    let i = n;
-    while (i < len(arr)) {
-        push(res, arr[i]);
-        i += 1;
-    }
-    return res;
+fn slices_take(arr,n) {
+    if type(arr)!="array" { panic("Expected an array"); }
+    _slices_count(n,false);return slice(arr,0,min(n,len(arr)));
 }
-
-fn slices_chunk(arr, size) {
-    let res = [];
-    let i = 0;
-    while (i < len(arr)) {
-        let chunk = [];
-        let j = 0;
-        while (j < size && i + j < len(arr)) {
-            push(chunk, arr[i + j]);
-            j += 1;
-        }
-        push(res, chunk);
-        i += size;
-    }
-    return res;
+fn slices_drop(arr,n) {
+    if type(arr)!="array" { panic("Expected an array"); }
+    _slices_count(n,false);return slice(arr,min(n,len(arr)),len(arr));
 }
+fn slices_chunk(arr,size) {return arr_chunk(arr,size);}
 
 fn slices_flatten(arr) {
+    if type(arr)=="array" { return arr_flatten_one(arr); }
     let res = [];
     let i = 0;
     while (i < len(arr)) {
@@ -130,6 +99,7 @@ fn slices_flatten(arr) {
 }
 
 fn slices_zip(a, b) {
+    if type(a)=="array" && type(b)=="array" { return arr_zip(a,b); }
     let res = [];
     let n = len(a);
     if (len(b) < n) { n = len(b); }
@@ -142,6 +112,9 @@ fn slices_zip(a, b) {
 }
 
 fn slices_equal(a, b) {
+    // Shared container equality reads coherent snapshots and handles cycles.
+    if type(a)=="array" && type(b)=="array" {return a==b;}
+    if type(a)=="string" && type(b)=="string" {return a==b;}
     if (len(a) != len(b)) { return false; }
     let i = 0;
     while (i < len(a)) {
@@ -150,3 +123,42 @@ fn slices_equal(a, b) {
     }
     return true;
 }
+
+// Capacity-aware operations preserve the original shared array.
+fn slices_capacity(arr) { return arr_capacity(arr); }
+fn slices_reserve(arr,n) { return arr_reserve(arr,n); }
+fn slices_extend(arr,other) { return arr_extend(arr,other); }
+
+fn slices_sorted_by(arr,key_fn,descending=false){return arr_sorted_by(arr,key_fn,descending);}
+
+// Binary bounds on an ascending homogeneous array. Do not scan the
+// entire input merely to validate sorting: callers own the precondition.
+fn _slices_search_type(target) {
+    let kind=type(target);
+    if kind!="string" && (kind!="number" || target-target!=0) {panic("Binary search key must be a finite number or string");}
+    return kind;
+}
+fn _slices_bound(arr,target,upper) {
+    if upper {return arr_search_bounds(arr,target,"upper");}
+    return arr_search_bounds(arr,target,"lower");
+}
+fn slices_lower_bound(arr,target){return _slices_bound(arr,target,false);}
+fn slices_upper_bound(arr,target){return _slices_bound(arr,target,true);}
+fn slices_binary_search(arr,target){return arr_search_bounds(arr,target,"first");}
+// Return the half-open duplicate range, even when absent; one coherent read.
+fn slices_equal_range(arr,target){return arr_search_bounds(arr,target,"range");}
+
+fn slices_filled(n,value){return arr_filled(n,value);}
+fn slices_resize(arr,n,value){return arr_resize(arr,n,value);}
+
+fn slices_copy_into(dst,dst_start,src,src_start,count){return arr_copy_into(dst,dst_start,src,src_start,count);}
+
+fn slices_fill_range(arr,start,count,value){return arr_fill_range(arr,start,count,value);}
+
+fn slices_splice(arr,start,count,replacements){return arr_splice(arr,start,count,replacements);}
+
+fn slices_swap(arr,i,j){return arr_swap(arr,i,j);}
+fn slices_swap_remove(arr,i){return arr_swap_remove(arr,i);}
+
+fn slices_reverse_range(arr,start,count){return arr_reverse_range(arr,start,count);}
+fn slices_rotate_range(arr,start,count,shift){return arr_rotate_range(arr,start,count,shift);}

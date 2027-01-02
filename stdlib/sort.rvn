@@ -55,3 +55,6 @@ fn max_of_arr(arr) {
     }
     return m;
 }
+
+// Stable decorate-sort-undecorate with one key callback per item.
+fn sort_by_key(arr,key_fn,descending=false){return arr_sorted_by(arr,key_fn,descending);}

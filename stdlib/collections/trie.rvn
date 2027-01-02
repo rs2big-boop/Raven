@@ -1,97 +1,64 @@
-// Raven Collections: Trie (Prefix Tree)
-
-fn _trie_create_node() {
-    return { children: {}, is_end: false };
+// Modular prefix index. Byte strings are preserved exactly, including UTF-8.
+fn _trie_create_node() { return {children:{},is_end:false,count:0}; }
+fn _trie_check_word(word) {
+    if type(word)!="string"||len(word)>4096 {panic("Trie requires strings of at most 4096 bytes");}
 }
-
-fn _trie_collect_words(node, prefix, acc) {
-    if (node == nil) { return; }
-    if (node.is_end) {
-        push(acc, prefix);
-    }
-    let child_keys = keys(node.children);
-    for (let ch in child_keys) {
-        _trie_collect_words(node.children[ch], prefix + ch, acc);
-    }
-}
-
 fn create_trie() {
-    let root = _trie_create_node();
-    let word_count = 0;
-    let trie = {};
-
-    trie.insert = fn(word) {
-        let cur = root;
-        let i = 0;
-        let n = len(word);
-        while (i < n) {
-            let ch = word[i];
-            if (!contains(cur.children, ch)) {
-                cur.children[ch] = _trie_create_node();
-            }
-            cur = cur.children[ch];
-            i += 1;
+    let root=_trie_create_node();let node_count=1;let trie={};
+    let find=fn(word) {
+        _trie_check_word(word);let cur=root;let i=0;
+        while i<len(word) {
+            let ch=word[i];if !map_has_key(cur.children,ch){return nil;}
+            cur=cur.children[ch];i+=1;
         }
-        if (!cur.is_end) {
-            cur.is_end = true;
-            word_count += 1;
-        }
+        return cur;
     };
-
-    trie.contains = fn(word) {
-        let cur = root;
-        let i = 0;
-        let n = len(word);
-        while (i < n) {
-            let ch = word[i];
-            if (!contains(cur.children, ch)) {
-                return false;
-            }
-            cur = cur.children[ch];
-            i += 1;
+    trie.insert=fn(word) {
+        _trie_check_word(word);let cur=root;let path=[root];let i=0;let n=len(word);
+        while i<n {
+            let ch=word[i];if !map_has_key(cur.children,ch){break;}
+            cur=cur.children[ch];push(path,cur);i+=1;
         }
-        return cur.is_end;
+        if i==n&&cur.is_end{return nil;}
+        if root.count>=100000||node_count+n-i>262144{panic("Trie capacity exceeded");}
+        while i<n {
+            let ch=word[i];let next=_trie_create_node();cur.children[ch]=next;cur=next;
+            push(path,cur);i+=1;node_count+=1;
+        }
+        cur.is_end=true;for let item in path {item.count+=1;}
     };
-
-    trie.starts_with = fn(prefix) {
-        let cur = root;
-        let i = 0;
-        let n = len(prefix);
-        while (i < n) {
-            let ch = prefix[i];
-            if (!contains(cur.children, ch)) {
-                return false;
-            }
-            cur = cur.children[ch];
-            i += 1;
+    trie.contains=fn(word) {let node=find(word);return node!=nil&&node.is_end;};
+    trie.starts_with=fn(prefix) {return find(prefix)!=nil;};
+    trie.prefix_count=fn(prefix) {let node=find(prefix);if node==nil{return 0;}return node.count;};
+    trie.remove=fn(word) {
+        _trie_check_word(word);let cur=root;let path=[root];let i=0;let n=len(word);
+        while i<n {
+            let ch=word[i];if !map_has_key(cur.children,ch){return false;}
+            cur=cur.children[ch];push(path,cur);i+=1;
+        }
+        if !cur.is_end{return false;}
+        cur.is_end=false;for let item in path{item.count-=1;}
+        i=n;
+        while i>0&&path[i].count==0 {
+            map_delete(path[i-1].children,word[i-1]);node_count-=1;i-=1;
         }
         return true;
     };
-
-    trie.words_with_prefix = fn(prefix) {
-        let cur = root;
-        let i = 0;
-        let n = len(prefix);
-        while (i < n) {
-            let ch = prefix[i];
-            if (!contains(cur.children, ch)) {
-                return [];
+    trie.words_with_prefix=fn(prefix,limit=100000) {
+        if type(limit)!="number"||limit<0||limit>100000||floor(limit)!=limit {panic("Trie result limit must be 0..100000");}
+        let node=find(prefix);let result=[];if node==nil||limit==0{return result;}
+        let stack=[[node,prefix]];
+        while len(stack)>0&&len(result)<limit {
+            let entry=pop(stack);let item=entry[0];let text=entry[1];
+            if item.is_end{push(result,text);if len(result)==limit{break;}}
+            let child_keys=keys(item.children);sort_arr(child_keys);let i=len(child_keys)-1;
+            while i>=0 {
+                let ch=child_keys[i];push(stack,[item.children[ch],text+ch]);i-=1;
             }
-            cur = cur.children[ch];
-            i += 1;
         }
-        let matches = [];
-        _trie_collect_words(cur, prefix, matches);
-        return matches;
+        return result;
     };
-
-    trie.size = fn() {
-        return word_count;
-    };
-
-    trie.is_empty = fn() {
-        return word_count == 0;
-    };
-
+    trie.size=fn(){return root.count;};trie.is_empty=fn(){return root.count==0;};
+    trie.clear=fn(){root=_trie_create_node();node_count=1;};
     return trie;
 }

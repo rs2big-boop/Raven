@@ -25,6 +25,13 @@ All notable changes to the Raven programming language are documented in this fil
 - Initial Raven Graphics 2D software framebuffer, optional SDL2 window/input presentation, framebuffer export and game/UI examples.
 
 ### Fixed
+- TaskScheduler completion and shutdown update wait predicates under the controlling mutex, drain accepted tasks, reject late submission and propagate task failures on wait_all.
+- Trace live interpreted closures and bound receivers during cycle collection; protect default arguments, temporary receivers, binary operands, and iteration snapshots across explicit collection.
+- Keep temporary collection values reachable during explicit GC calls in later argument evaluation, array/map construction, and higher-order callback snapshots and results.
+- Corvus propagates errors from higher-order callbacks (map/filter/reduce) instead of continuing with corrupted results; unwind callback frames and operands before another execution. Validate callback arity and snapshot arrays before iteration so callbacks can safely mutate the original array.
+- Write bytecode format version 2 so older VMs cannot accidentally execute incompatible opcodes. Version 1 had two incompatible opcode tables; reject it by default, and offer explicit release-1.2.0 and development compatibility modes in `rvm`.
+- Preserve outer GC mutator registration across nested VM callbacks; park registered GC coordinators while waiting for ownership and restore owner state on completion or timeout. Establish the collection barrier even when no threads have registered yet.
+- Native C++ compilation now binds shared file and string builtins as callable values, preserving binary data, argument validation and lexical shadowing.
 - Use checked, finite numeric indices and saturating slice bounds across interpreter, Corvus and C++ backend; reject out-of-bounds reads and assignments instead of silently returning nil or skipping writes.
 - Optional indexing/slicing short-circuits nil receivers without evaluating index expressions; distinguish omitted slice endpoints from explicit nil, and verify encoded slice flags.
 - Large integral numbers outside signed 64-bit range are formatted without an undefined narrowing conversion.

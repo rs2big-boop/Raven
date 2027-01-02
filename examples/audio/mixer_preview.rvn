@@ -1,0 +1,12 @@
+// Deterministic headless sound-effect mixer check; no physical device needed.
+let audio=audio_open(false);
+let clip=audio_pcm(audio,24000,1,[0,1000,-1000]);
+let voice=audio_play(audio,clip,1000,0,false);
+println(audio_render(audio,6));
+println(audio_playing(audio,voice));
+let repeating=audio_play(audio,clip,500,1000,true);
+println(audio_render(audio,7));
+println(audio_stop(audio,repeating));
+audio_unload(audio,clip);
+println(audio_stats(audio).clips,audio_stats(audio).voices,audio_stats(audio).frames_mixed);
+audio_close(audio);

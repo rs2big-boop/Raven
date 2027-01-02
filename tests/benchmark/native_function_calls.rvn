@@ -1,0 +1,3 @@
+fn inc(x){return x+1;}
+let sum=0;let i=0;while i<400000 {sum+=inc(i);i+=1;}
+println(sum);

@@ -7,7 +7,7 @@ import "stdlib/strings";
 fn create_web_app() {
     let srv = create_http_server();
     let static_routes = []; // array of {prefix, dir}
-    let app = {};
+    let app = {running:false,port:0};
 
     app.get = fn(path, handler) {
         srv.route("GET", path, fn(req, res) {
@@ -46,63 +46,99 @@ fn create_web_app() {
         return app;
     };
 
-    app.static = fn(url_prefix, dir_path) {
-        push(static_routes, {
-            prefix: url_prefix,
-            dir: dir_path
-        });
+    app.static_files = fn(url_prefix, dir_path) {
+        if (len(url_prefix)==0 || !has_prefix(url_prefix,"/")) {
+            throw "Static URL prefix must start with /";
+        }
+        while (len(url_prefix)>1 && has_suffix(url_prefix,"/")) {
+            url_prefix=slice(url_prefix,0,len(url_prefix)-1);
+        }
+        push(static_routes,{prefix:url_prefix,dir:dir_path,relative:nil});
         return app;
     };
 
-    // Middleware to serve static files
-    srv.use(fn(req, res) {
-        let path = req.path;
-        let s = 0;
-        while (s < len(static_routes)) {
-            let sr = static_routes[s];
-            if (has_prefix(path, sr.prefix)) {
-                let rel = slice(path, len(sr.prefix), len(path));
-                let filepath = sr.dir + rel;
-                if (file_exists(filepath)) {
-                    let file_content = read_file(filepath);
-                    if (file_content != nil) {
-                        if (has_suffix(filepath, ".css")) {
-                            res.set_header("Content-Type", "text/css");
-                        } else if (has_suffix(filepath, ".js")) {
-                            res.set_header("Content-Type", "application/javascript");
-                        } else if (has_suffix(filepath, ".json")) {
-                            res.set_header("Content-Type", "application/json");
-                        } else if (has_suffix(filepath, ".png")) {
-                            res.set_header("Content-Type", "image/png");
-                        } else if (has_suffix(filepath, ".html")) {
-                            res.set_header("Content-Type", "text/html; charset=utf-8");
-                        } else {
-                            res.set_header("Content-Type", "text/plain");
-                        }
-                        res.status(200).send(file_content);
-                        return false; // stop pipeline
-                    }
+    app.static_file = fn(url_path,dir_path,relative) {
+        if (len(url_path)==0 || !has_prefix(url_path,"/")) {
+            throw "Static URL path must start with /";
+        }
+        push(static_routes,{prefix:url_path,dir:dir_path,relative:relative});
+        return app;
+    };
+
+    app["static"]=app.static_files;
+
+    // Read bounded regular assets from the explicitly registered directory.
+    srv.use(fn(req,res) {
+        if (req.method!="GET") { return true; }
+        let path=req.path;
+        let s=0;
+        while (s<len(static_routes)) {
+            let sr=static_routes[s];
+            let rel=nil;
+            if (sr.relative!=nil) {
+                if (path==sr.prefix) { rel=sr.relative; }
+            } else if (sr.prefix=="/") {
+                rel=slice(path,1,len(path));
+            } else if (has_prefix(path,sr.prefix+"/")) {
+                rel=slice(path,len(sr.prefix)+1,len(path));
+            }
+            if (rel!=nil && len(rel)>0) {
+                let content=read_asset(sr.dir,rel,16777216);
+                if (content!=nil) {
+                    let name=to_lower(rel);
+                    let mime="application/octet-stream";
+                    if (has_suffix(name,".css")) { mime="text/css; charset=utf-8"; }
+                    else if (has_suffix(name,".js")) { mime="application/javascript"; }
+                    else if (has_suffix(name,".json")) { mime="application/json"; }
+                    else if (has_suffix(name,".png")) { mime="image/png"; }
+                    else if (has_suffix(name,".html")) { mime="text/html; charset=utf-8"; }
+                    else if (has_suffix(name,".txt")) { mime="text/plain; charset=utf-8"; }
+                    else if (has_suffix(name,".svg")) { mime="image/svg+xml"; }
+                    else if (has_suffix(name,".jpg") || has_suffix(name,".jpeg")) { mime="image/jpeg"; }
+                    res.set_header("Content-Type",mime);
+                    res.status(200).send(content);
+                    return false;
                 }
             }
-            s = s + 1;
+            s+=1;
         }
-        return true; // continue to route
+        return true;
     });
 
-    app.listen = fn(port) {
-        print("🐦 Raven Web Server listening on http://127.0.0.1:" + str(port));
-        let ok = srv.listen("0.0.0.0", port);
-        if (!ok) {
+    // Nonblocking setup and explicit service lifecycle for embedding.
+    app.start = fn(port, host = "127.0.0.1", timeout_ms = 5000) {
+        if (app.running) { return false; }
+        if (timeout_ms<1 || timeout_ms>60000) { return false; }
+        srv.request_timeout_ms=timeout_ms;
+        if (!srv.listen(host,port)) { return false; }
+        app.running=true;
+        app.port=srv.tcp_server.port;
+        return true;
+    };
+
+    app.accept_one = fn() {
+        if (!app.running) { return false; }
+        return srv.accept_one();
+    };
+
+    app.close = fn() {
+        if (app.running) {
+            app.running=false;
+            srv.close();
+            app.port=0;
+        }
+    };
+
+    app.listen = fn(port, host = "127.0.0.1") {
+        if (!app.start(port,host)) {
             print("Failed to bind port " + str(port));
             return false;
         }
-
-        while (true) {
-            let handled = srv.accept_one();
-            if (!handled) {
-                sleep(10);
-            }
+        println("🐦 Raven Web Server listening on http://" + host + ":" + str(app.port));
+        while (app.running) {
+            if (!app.accept_one() && app.running) { sleep(10); }
         }
+        return true;
     };
 
     return app;

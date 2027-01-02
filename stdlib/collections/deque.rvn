@@ -1,70 +1,49 @@
-// Raven Collections: Double-Ended Queue (Deque)
-
+// Double-ended queue with two private stacks. Move half of the opposite
+// stack only when the requested end is empty, giving amortized O(1) ends.
 fn create_deque() {
-    let items = [];
-    let d = {};
-
-    d.push_back = fn(val) {
-        push(items, val);
+    let front=[];
+    let back=[];
+    let d={};
+    let ensure_front=fn() {
+        if len(front)>0 || len(back)==0 { return nil; }
+        let n=len(back);let k=floor((n+1)/2);let i=k-1;
+        while i>=0 { push(front,back[i]);i-=1; }
+        back=slice(back,k,n);
     };
-
-    d.push_front = fn(val) {
-        let new_items = [val];
-        let i = 0;
-        while (i < len(items)) {
-            push(new_items, items[i]);
-            i += 1;
-        }
-        items = new_items;
+    let ensure_back=fn() {
+        if len(back)>0 || len(front)==0 { return nil; }
+        let n=len(front);let k=floor((n+1)/2);let i=k-1;
+        while i>=0 { push(back,front[i]);i-=1; }
+        front=slice(front,k,n);
     };
-
-    d.pop_back = fn() {
-        if (len(items) == 0) { return nil; }
-        return pop(items);
+    d.push_back=fn(val) { push(back,val); };
+    d.push_front=fn(val) { push(front,val); };
+    d.pop_back=fn() {
+        ensure_back();if len(back)==0 { return nil; }
+        let value=pop(back);if len(back)==0 { back=[]; }return value;
     };
-
-    d.pop_front = fn() {
-        if (len(items) == 0) { return nil; }
-        let front = items[0];
-        let new_items = [];
-        let i = 1;
-        while (i < len(items)) {
-            push(new_items, items[i]);
-            i += 1;
-        }
-        items = new_items;
-        return front;
+    d.pop_front=fn() {
+        ensure_front();if len(front)==0 { return nil; }
+        let value=pop(front);if len(front)==0 { front=[]; }return value;
     };
-
-    d.peek_back = fn() {
-        if (len(items) == 0) { return nil; }
-        return items[len(items) - 1];
+    d.peek_back=fn() {
+        if len(back)>0 { return back[len(back)-1]; }
+        if len(front)>0 { return front[0]; }
+        return nil;
     };
-
-    d.peek_front = fn() {
-        if (len(items) == 0) { return nil; }
-        return items[0];
+    d.peek_front=fn() {
+        if len(front)>0 { return front[len(front)-1]; }
+        if len(back)>0 { return back[0]; }
+        return nil;
     };
-
-    d.size = fn() {
-        return len(items);
-    };
-
-    d.is_empty = fn() {
-        return len(items) == 0;
-    };
-
-    d.clear = fn() {
-        items = [];
-    };
-
-    d.to_array = fn() {
-        let copy = [];
-        for (let item in items) {
-            push(copy, item);
-        }
+    d.size=fn() { return len(front)+len(back); };
+    d.is_empty=fn() { return len(front)==0 && len(back)==0; };
+    d.clear=fn() { front=[];back=[]; };
+    d.to_array=fn() {
+        let copy=[];let i=len(front)-1;
+        while i>=0 { push(copy,front[i]);i-=1; }
+        for let value in back { push(copy,value); }
         return copy;
     };
-
     return d;
 }

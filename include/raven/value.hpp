@@ -1,4 +1,5 @@
 #pragma once
+#include "raven/concurrency/container_lock.hpp"
 
 #include <cmath>
 #include <functional>
@@ -10,10 +11,12 @@
 #include <vector>
 
 #include "raven/gc_hook.hpp"
+#include "raven/runtime/number_display.hpp"
 
 namespace raven {
 
 class Interpreter;
+class Environment;
 
 struct Nil {};
 
@@ -36,6 +39,7 @@ using StringStorage = std::shared_ptr<const std::string>;
 using MovedStorage = std::shared_ptr<const Moved>;
 #else
 using StringStorage = std::string;
+using LargeString = std::shared_ptr<const std::string>;
 using MovedStorage = Moved;
 #endif
 
@@ -48,6 +52,9 @@ using ValueBase = std::variant<
     ArrayPtr,
     MapPtr,
     MovedStorage
+#ifndef RAVEN_COMPACT_VALUES
+    , LargeString
+#endif
 >;
 
 class Value {
@@ -60,7 +67,11 @@ public:
 #ifdef RAVEN_COMPACT_VALUES
     Value(std::string s) : data_(std::make_shared<const std::string>(std::move(s))) {}
 #else
-    Value(std::string s) : data_(std::move(s)) {}
+    // Keep short strings inline. Large immutable payloads can cross VM stack
+    // slots, globals and call boundaries without copying the bytes.
+    Value(std::string s) : data_(s.size() >= 4096
+        ? ValueBase(std::make_shared<const std::string>(std::move(s)))
+        : ValueBase(std::move(s))) {}
 #endif
     Value(const char* s) : Value(std::string(s)) {}
     Value(std::shared_ptr<Callable> c) : data_(std::move(c)) {}
@@ -84,7 +95,12 @@ public:
     bool is_nil() const { return std::holds_alternative<Nil>(data_); }
     bool is_bool() const { return std::holds_alternative<bool>(data_); }
     bool is_number() const { return std::holds_alternative<double>(data_); }
-    bool is_string() const { return std::holds_alternative<StringStorage>(data_); }
+    bool is_string() const {
+#ifndef RAVEN_COMPACT_VALUES
+        if (std::holds_alternative<LargeString>(data_)) return true;
+#endif
+        return std::holds_alternative<StringStorage>(data_);
+    }
     bool is_callable() const { return std::holds_alternative<std::shared_ptr<Callable>>(data_); }
     bool is_array() const { return std::holds_alternative<ArrayPtr>(data_); }
     bool is_map() const { return std::holds_alternative<MapPtr>(data_); }
@@ -103,7 +119,12 @@ public:
     }
 #else
     const Moved& as_moved() const { return std::get<Moved>(data_); }
-    const std::string& as_string() const { return std::get<std::string>(data_); }
+    const std::string& as_string() const {
+        if (auto* direct = std::get_if<std::string>(&data_)) return *direct;
+        const auto& value = std::get<LargeString>(data_);
+        if (!value) throw std::bad_variant_access();
+        return *value;
+    }
 #endif
 
     bool as_bool() const { return std::get<bool>(data_); }
@@ -130,59 +151,18 @@ public:
         if (is_bool()) return as_bool();
         if (is_number()) return as_number() != 0.0;
         if (is_string()) return !as_string().empty();
-        if (is_array()) return !as_array()->empty();
-        if (is_map()) return !as_map()->empty();
+        if (is_array()) {auto a=as_array();if(!a)return false;std::lock_guard lock(concurrency::ContainerLock::get_mutex(a.get()));return !a->empty();}
+        if (is_map()) {auto m=as_map();if(!m)return false;std::lock_guard lock(concurrency::ContainerLock::get_mutex(m.get()));return !m->empty();}
         return true;
     }
 
     std::string to_string() const {
         if (is_nil()) return "nil";
         if (is_bool()) return as_bool() ? "true" : "false";
-        if (is_number()) {
-            double n = as_number();
-            // A finite integral double can still exceed signed 64-bit range.
-            // Convert only when representable; larger values use decimal formatting below.
-            if (std::isfinite(n) && std::floor(n) == n &&
-                n >= -9223372036854775808.0 && n < 9223372036854775808.0) {
-                return std::to_string(static_cast<long long>(n));
-            }
-            std::string s = std::to_string(n);
-            s.erase(s.find_last_not_of('0') + 1, std::string::npos);
-            if (s.back() == '.') s.pop_back();
-            return s;
-        }
+        if (is_number()) return display_number(as_number());
         if (is_string()) return as_string();
         if (is_moved()) return "<moved:" + as_moved().var_name + ">";
-        if (is_array()) {
-            const auto& vec = *as_array();
-            std::string res = "[";
-            for (size_t i = 0; i < vec.size(); ++i) {
-                if (vec[i].is_string()) {
-                    res += "\"" + vec[i].as_string() + "\"";
-                } else {
-                    res += vec[i].to_string();
-                }
-                if (i + 1 < vec.size()) res += ", ";
-            }
-            res += "]";
-            return res;
-        }
-        if (is_map()) {
-            const auto& m = *as_map();
-            std::string res = "{";
-            size_t idx = 0;
-            for (const auto& [k, v] : m) {
-                res += "\"" + k + "\": ";
-                if (v.is_string()) {
-                    res += "\"" + v.as_string() + "\"";
-                } else {
-                    res += v.to_string();
-                }
-                if (++idx < m.size()) res += ", ";
-            }
-            res += "}";
-            return res;
-        }
+        if (is_array() || is_map()) return format_container();
         return "<callable>";
     }
 
@@ -192,25 +172,7 @@ public:
         if (is_bool()) return as_bool() == other.as_bool();
         if (is_number()) return as_number() == other.as_number();
         if (is_string()) return as_string() == other.as_string();
-        if (is_array()) {
-            const auto& a = *as_array();
-            const auto& b = *other.as_array();
-            if (a.size() != b.size()) return false;
-            for (size_t i = 0; i < a.size(); ++i) {
-                if (a[i] != b[i]) return false;
-            }
-            return true;
-        }
-        if (is_map()) {
-            const auto& a = *as_map();
-            const auto& b = *other.as_map();
-            if (a.size() != b.size()) return false;
-            for (const auto& [k, v] : a) {
-                auto it = b.find(k);
-                if (it == b.end() || it->second != v) return false;
-            }
-            return true;
-        }
+        if (is_array() || is_map()) return equal_container(other);
         return false;
     }
 
@@ -219,6 +181,8 @@ public:
     }
 
 private:
+    std::string format_container() const;
+    bool equal_container(const Value& other) const;
     ValueBase data_;
 };
 
@@ -227,8 +191,24 @@ public:
     virtual ~Callable() = default;
     virtual int arity() const = 0;
     virtual int min_arity() const { return arity(); }
+    // A callable that mutates traced Raven containers or traverses callback
+    // results must not be treated as parked native I/O by the VM.
+    virtual bool requires_active_mutator() const { return false; }
     virtual Value call(Interpreter& interpreter, const std::vector<Value>& arguments) = 0;
     virtual std::string to_string() const = 0;
+
+    // Expose explicit Raven-owned references to the cycle collector.
+    // Opaque host captures need their own GC root registration.
+    using ValueTracer = std::function<void(const Value&)>;
+    using EnvironmentTracer = std::function<void(const Environment&)>;
+    virtual void trace_gc_references(const ValueTracer&, const EnvironmentTracer&) const {}
+    // Only internal mutable lexical cells opt into cycle-edge breaking.
+    // A live native stack cell may temporarily return null to refuse clearing.
+    virtual Value* gc_lexical_slot() noexcept {return nullptr;}
+    // Only explicitly tracked interpreted lexical functions expose this
+    // edge; an active invocation must decline cycle breaking.
+    virtual const Environment* gc_lexical_environment() const noexcept{return nullptr;}
+    virtual bool gc_break_lexical_environment() noexcept{return false;}
 };
 
 } // namespace raven

@@ -8,6 +8,8 @@ namespace raven::platform {
 int tcp_connect(const std::string& host, int port, int timeout_ms = 5000);
 int tcp_listen(const std::string& host, int port, int backlog = 128);
 int tcp_accept(int server_fd);
+// Return the actual bound port, including an ephemeral listener's port; -1 on failure.
+int tcp_local_port(int fd);
 int tcp_send(int fd, const std::string& data);
 std::string tcp_recv(int fd, size_t max_bytes = 65536);
 bool tcp_poll_read(int fd, int timeout_ms = 100);

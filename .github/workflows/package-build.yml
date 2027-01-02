@@ -62,16 +62,28 @@ jobs:
       - name: Build release tools
         run: cmake --build build --config Release --parallel 2
 
+      - name: Smoke-test optional native backend with static Crypto (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          source="$RUNNER_TEMP/static crypto smoke.rvn"
+          executable="$RUNNER_TEMP/static crypto smoke"
+          printf '%s\n' 'println(6 * 7);' > "$source"
+          build/ravenc --c-backend "$source" -o "$executable"
+          test "$("$executable")" = "42"
+
       - uses: actions/setup-node@v4
         if: inputs.include_editor
         with:
           node-version: "22"
-      - name: Build editor extension
+      - name: Build and test editor extension
         if: inputs.include_editor
         working-directory: editors/vscode
+        env:
+          RAVEN_LSP_TEST: ${{ runner.os == 'Windows' && format('{0}/build/Release/raven.exe', github.workspace) || format('{0}/build/raven', github.workspace) }}
         run: |
           npm ci --no-audit --no-fund
-          npm run compile
+          npm run test:protocol
 
       - name: Package and test extracted and installed tools (Linux)
         if: runner.os == 'Linux'

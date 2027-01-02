@@ -6,17 +6,21 @@ Run the exact archive smoke test outside the checkout with a reduced PATH.
 """
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
 import re
 import shutil
+import socket
+import time
 import subprocess
 import tarfile
 import tempfile
 import zipfile
 import struct
 import zlib
+import gzip
 
 
 def run(argv, *, cwd, env=None, expected=None):
@@ -51,17 +55,108 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def smoke(bin_dir, work, env, version):
+def loopback_smoke(bin_dir, work, env, example):
+    """Exercise the installed runtime with a real, bounded local client."""
+    suffix = ".exe" if os.name == "nt" else ""
+    raven, ravenc, rvm = (bin_dir / (name + suffix) for name in ("raven", "ravenc", "rvm"))
+    source = work / "loopback service.rvn"
+    shutil.copy2(example, source)
+    bytecode = work / "loopback service.rvc"
+    standalone = work / ("loopback service" + suffix)
+    run([ravenc, source, "-o", bytecode], cwd=work, env=env)
+    run([raven, "build", source, "-o", standalone], cwd=work, env=env)
+    for command in ([raven, "run", source], [rvm, bytecode], [standalone]):
+        port_file = work / "loopback port.txt"
+        port_file.unlink(missing_ok=True)
+        service_env = dict(env, RAVEN_LOOPBACK_PORT_FILE=str(port_file))
+        proc = subprocess.Popen([str(v) for v in command], cwd=work, env=service_env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                encoding="utf-8", errors="replace")
+        try:
+            deadline = time.monotonic() + 10
+            port = None
+            while time.monotonic() < deadline and proc.poll() is None:
+                if port_file.is_file():
+                    try:
+                        ready = port_file.read_text(encoding="utf-8")
+                        if ready.startswith("PORT ") and ready.endswith("\n"):
+                            port = int(ready[5:].strip())
+                    except (OSError, ValueError):
+                        pass
+                    if port is not None and 0 < port < 65536:
+                        # The newline sentinel excludes incomplete writes.
+                        break
+                time.sleep(0.01)
+            if port is None or not 0 < port < 65536 or proc.poll() is not None:
+                raise RuntimeError("Loopback service did not publish a valid port")
+            for request, expected in ((b"STATUS\n", b"STATUS 0\n"),
+                                      (b"WORK\n", b"WORK 5050\n"),
+                                      (b"STATUS\n", b"STATUS 1\n")):
+                with socket.create_connection(("127.0.0.1", port), timeout=3) as conn:
+                    # Deliberately submit two pieces so the server cannot
+                    # depend on the application message arriving in one recv.
+                    conn.sendall(request[:2])
+                    time.sleep(0.01)
+                    conn.sendall(request[2:])
+                    data = bytearray()
+                    while len(data) <= 64:
+                        piece = conn.recv(65 - len(data))
+                        if not piece:
+                            break
+                        data.extend(piece)
+                    if data != expected:
+                        raise RuntimeError(f"Loopback response mismatch: {data!r}")
+            stdout, stderr = proc.communicate(timeout=10)
+            if proc.returncode != 0 or stdout.strip() != "closed":
+                raise RuntimeError(f"Loopback shutdown failed: {stdout!r} {stderr!r}")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=5)
+    print("Loopback TCP status/work/shutdown passed: AST, serialized VM and standalone.")
+
+
+def smoke(bin_dir, work, env, version, loopback_example):
     suffix = ".exe" if os.name == "nt" else ""
     raven, ravenc, rvm = (bin_dir / (name + suffix) for name in ("raven", "ravenc", "rvm"))
     banner = run([raven, "--version"], cwd=work, env=env)
     if not re.match(rf"^Raven {re.escape(version)}(?:\s|$)", banner):
         raise RuntimeError(f"Archive version mismatch: {banner!r}")
+    diagnostics = json.loads(run([raven, "doctor", "--json"], cwd=work, env=env))
+    if diagnostics["version"] != version or diagnostics["bytecode_version"] < 2:
+        raise RuntimeError("Archive diagnostics reported an unexpected version")
+    resolved = Path(diagnostics["stdlib_resolution"]).resolve(strict=True)
+    if not resolved.is_file() or bin_dir.parent.resolve() not in resolved.parents:
+        raise RuntimeError(f"Archive diagnostics resolved stdlib outside its installation: {resolved}")
     source = work / "stdlib smoke.rvn"
     source.write_text('import "stdlib/math";\nimport "stdlib/crypto";\n'
                       'println(factorial(5));\nprintln(sha256_sum("abc"));\n', encoding="utf-8")
     run([raven, "run", source], cwd=work, env=env,
         expected="120\n" + hashlib.sha256(b"abc").hexdigest())
+    collections = work / "collections smoke.rvn"
+    collections.write_text('import "stdlib/collections/queue";import "stdlib/collections/deque";import "stdlib/slices";'
+                           'let q=new_queue();q.enqueue(7);q.enqueue(8);let d=create_deque();d.push_front(2);d.push_back(3);'
+                           'println(q.dequeue(),q.peek(),d.pop_front(),slices_chunk([1,2,3],2));', encoding="utf-8")
+    run([raven, "run", collections], cwd=work, env=env, expected="7 8 2 [[1, 2], [3]]")
+    collections_app = work / ("collections smoke" + suffix)
+    run([raven, "build", collections, "-o", collections_app], cwd=work, env=env)
+    run([collections_app], cwd=work, env=env, expected="7 8 2 [[1, 2], [3]]")
+    gzip_source=work/"gzip smoke.rvn"
+    raw=bytes(range(256))*16
+    (work/"python.gz").write_bytes(gzip.compress(raw,mtime=0))
+    gzip_source.write_text('import "stdlib/compress/gzip";if gzip_available(){let raw=read_file("python.gz");let bytes=gzip_decompress_bytes(raw,4096);'
+                           'println(len(bytes),gzip_decompress_string(gzip_compress_string(bytes))==bytes,write_file("raven.gz",gzip_compress_bytes(bytes,6)));}'
+                           'else{println("optional codec unavailable");}',encoding="utf-8")
+    gzip_result=run([raven,"run",gzip_source],cwd=work,env=env)
+    if gzip_result not in ("optional codec unavailable","4096 true true"):
+        raise RuntimeError("Invalid optional gzip result")
+    if gzip_result=="4096 true true" and gzip.decompress((work/"raven.gz").read_bytes())!=raw:
+        raise RuntimeError("Gzip did not preserve exact bytes")
+    gzip_app=work/("gzip smoke"+suffix)
+    run([raven,"build",gzip_source,"-o",gzip_app],cwd=work,env=env)
+    run([gzip_app],cwd=work,env=env,expected=gzip_result)
+    if gzip_result=="4096 true true" and gzip.decompress((work/"raven.gz").read_bytes())!=raw:
+        raise RuntimeError("Standalone gzip did not preserve exact bytes")
     renderer = work / "renderer info.rvn"
     renderer.write_text('let c=gfx_canvas(16,16);let i=gfx_renderer_info(c);println(i.window,i.available,i.accelerated);gfx_close(c);',encoding="utf-8")
     run([raven,"run",renderer],cwd=work,env=env,expected="false false false")
@@ -100,10 +195,144 @@ def smoke(bin_dir, work, env, version):
     standalone = work / ("standalone program" + suffix)
     run([raven, "build", source, "-o", standalone], cwd=work, env=env)
     run([standalone], cwd=work, env=env, expected="42")
+    # Lexical closure bytecode preserves shared cells through serialization
+    # and the embedded executable. No source/bytecode sidecar is needed.
+    source.write_text('fn maker(){let n=0;return fn(){n+=1;return n;};}let f=maker();println(f(),f());\n', encoding="utf-8")
+    run([raven, "run", source], cwd=work, env=env, expected="1 2")
+    run([ravenc, source, "-o", bytecode], cwd=work, env=env)
+    run([rvm, bytecode], cwd=work, env=env, expected="1 2")
+    run([raven, "build", source, "-o", standalone], cwd=work, env=env)
+    source.unlink()
+    bytecode.unlink()
+    run([standalone], cwd=work, env=env, expected="1 2")
+    # Queued cyclic values must survive collection in each runtime route.
+    source.write_text('let ch=chan_create(1);fn put(){let a=[];push(a,a);chan_send(ch,a);}put();gc_collect();println(len(chan_recv(ch)),chan_close(ch),chan_release(ch));\n', encoding="utf-8")
+    run([raven, "run", source], cwd=work, env=env, expected="1 true true")
+    run([ravenc, source, "-o", bytecode], cwd=work, env=env)
+    run([rvm, bytecode], cwd=work, env=env, expected="1 true true")
+    run([raven, "build", source, "-o", standalone], cwd=work, env=env)
+    source.unlink()
+    bytecode.unlink()
+    run([standalone], cwd=work, env=env, expected="1 true true")
+    # Automatic cycle collection is opt-in for the interpreter and VM.
+    source.write_text('println(gc_auto(true,64));let keep=[];push(keep,keep);for i in range(0,256){let dead=[];push(dead,dead);}println(len(keep),gc_stats().auto_enabled);println(gc_auto(false,64));\n', encoding="utf-8")
+    run([raven, "run", source], cwd=work, env=env, expected="false\n1 true\ntrue")
+    run([ravenc, source, "-o", bytecode], cwd=work, env=env)
+    run([rvm, bytecode], cwd=work, env=env, expected="false\n1 true\ntrue")
+    run([raven, "build", source, "-o", standalone], cwd=work, env=env)
+    source.unlink()
+    bytecode.unlink()
+    run([standalone], cwd=work, env=env, expected="false\n1 true\ntrue")
+    # Formatting never changes raw multiline literal bytes or CRLF. CI check
+    # mode does not write, while the in-place mode is idempotent.
+    fmt_source = work / "format source.rvn"
+    fmt_raw = b'fn f(){\r\nlet text="""one\r\n  second  \r\n""";\r\nprintln(text);\r\n}\r\nf();\r\n'
+    fmt_source.write_bytes(fmt_raw)
+    before_fmt = run([raven, "run", fmt_source], cwd=work, env=env)
+    check = subprocess.run([str(raven), "fmt", "--check", str(fmt_source)], cwd=work, env=env, capture_output=True, timeout=30)
+    if check.returncode != 1 or fmt_source.read_bytes() != fmt_raw:
+        raise RuntimeError("Formatter check did not reject unformatted source without writing")
+    run([raven, "fmt", "-w", fmt_source], cwd=work, env=env)
+    fmt_result = fmt_source.read_bytes()
+    if b'    let text="""one\r\n  second  \r\n""";' not in fmt_result:
+        raise RuntimeError("Formatter changed literal content or CRLF")
+    run([raven, "fmt", "--check", fmt_source], cwd=work, env=env, expected="")
+    run([raven, "run", fmt_source], cwd=work, env=env, expected=before_fmt)
+    # Bulk array reservation and alias/self extension are shared across runtimes.
+    source.write_text('let a=[];println(arr_reserve(a,64)>=64,len(a));push(a,1);push(a,2);println(arr_extend(a,a),a);println(arr_capacity(a)>=64);\n',encoding="utf-8")
+    run([raven,"run",source],cwd=work,env=env,expected="true 0\n4 [1, 2, 1, 2]\ntrue")
+    run([ravenc,source,"-o",bytecode],cwd=work,env=env)
+    run([rvm,bytecode],cwd=work,env=env,expected="true 0\n4 [1, 2, 1, 2]\ntrue")
+    run([raven,"build",source,"-o",standalone],cwd=work,env=env)
+    source.unlink();bytecode.unlink()
+    run([standalone],cwd=work,env=env,expected="true 0\n4 [1, 2, 1, 2]\ntrue")
+    # CLI static validation distinguishes definite errors and optional strict warnings.
+    check_source=work / "static check.rvn"
+    check_source.write_text('let a:Number=nil;let b:Int="allowed";println(a,b,"EXECUTED");\n',encoding="utf-8")
+    result=run([raven,"check",check_source],cwd=work,env=env)
+    if "EXECUTED" in result: raise RuntimeError("Static check unexpectedly executed source")
+    check_source.write_text('let a:Number="bad";println(a);\n',encoding="utf-8")
+    def check_exit(args,code):
+        result=subprocess.run([str(raven),*map(str,args)],cwd=work,env=env,capture_output=True,timeout=30)
+        if result.returncode != code: raise RuntimeError(f"Static check expected exit {code}: {result.returncode} {result.stderr}")
+    check_exit(["check",check_source],1)
+    check_source.write_text('let unused=1;\n',encoding="utf-8")
+    check_exit(["vet",check_source],0);check_exit(["vet","--strict",check_source],1)
+    check_source.write_text('let =;\n',encoding="utf-8");check_exit(["check",check_source],65)
+    # JSON-RPC uses byte-counted frames, escaping, string IDs and exact UTF-16 end positions.
+    uri='file:///format "😀".rvn'
+    requests=[{"jsonrpc":"2.0","id":"init","method":"initialize","params":{}},
+              {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":"fn f(){\nlet a=1;\n}"}}},
+              {"jsonrpc":"2.0","id":"fmt","method":"textDocument/formatting","params":{"textDocument":{"uri":uri}}},
+              {"jsonrpc":"2.0","id":"symbols","method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}},
+              {"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri},"contentChanges":[{"text":""}]}},
+              {"jsonrpc":"2.0","id":"empty","method":"textDocument/formatting","params":{"textDocument":{"uri":uri}}},
+              {"jsonrpc":"2.0","id":1,"method":"shutdown"},{"jsonrpc":"2.0","method":"exit"}]
+    def frame(req):
+        raw=json.dumps(req,ensure_ascii=True).encode();return f"Content-Length: {len(raw)}\r\n\r\n".encode()+raw
+    proc=subprocess.run([str(raven),"lsp"],cwd=work,env=env,input=b"".join(map(frame,requests)),capture_output=True,timeout=30)
+    if proc.returncode!=0: raise RuntimeError("LSP exited with an error")
+    replies=[];raw=proc.stdout
+    while raw:
+        header,body=raw.split(b"\r\n\r\n",1);n=int(header.split(b":",1)[1]);replies.append(json.loads(body[:n]));raw=body[n:]
+    by_id={item.get("id"):item for item in replies if "id" in item}
+    if by_id["fmt"]["result"][0]["range"]["end"]!={"line":2,"character":1} or by_id["symbols"]["result"][0]["name"]!="f" or by_id["empty"]["result"]!=[]:
+        raise RuntimeError("LSP document formatting/symbol/empty-state protocol mismatch")
+    # Async lexical captures are an interpreter feature.
+    source.write_text('fn factory(){let a=[];push(a,a);async fn read(){return len(a);}return read;}let f=factory();gc_collect();let ch=f();println(await ch);chan_release(ch);\n', encoding="utf-8")
+    run([raven, "run", source], cwd=work, env=env, expected="1")
+    # The headless mixer works in isolated packages without an audio device.
+    source.write_text('let h=audio_open(false);let c=audio_pcm(h,48000,1,[1000,-1000]);let v=audio_play(h,c,1000,0,false);println(audio_render(h,2));println(audio_playing(h,v));audio_close(h);\n', encoding="utf-8")
+    run([raven, "run", source], cwd=work, env=env, expected="[1000, 1000, -1000, -1000]\nfalse")
+    run([ravenc, source, "-o", bytecode], cwd=work, env=env)
+    run([rvm, bytecode], cwd=work, env=env, expected="[1000, 1000, -1000, -1000]\nfalse")
+    run([raven, "build", source, "-o", standalone], cwd=work, env=env)
+    source.unlink()
+    bytecode.unlink()
+    run([standalone], cwd=work, env=env, expected="[1000, 1000, -1000, -1000]\nfalse")
+    # A recursive scoped named declaration also uses Corvus closure cells.
+    source.write_text('fn outer(){fn fact(n){if n<=1{return 1;}return n*fact(n-1);}return fact;}let f=outer();println(f(5));\n', encoding="utf-8")
+    run([raven, "run", source], cwd=work, env=env, expected="120")
+    run([ravenc, source, "-o", bytecode], cwd=work, env=env)
+    run([rvm, bytecode], cwd=work, env=env, expected="120")
+    run([raven, "build", source, "-o", standalone], cwd=work, env=env)
+    source.unlink()
+    bytecode.unlink()
+    run([standalone], cwd=work, env=env, expected="120")
+    # Destructuring and spreads serialize without an AST fallback.
+    source.write_text('let [a,b,c]=[1,...[2,3]];let {x,y}={...{x:4},y:5};println(a,b,c,x,y);\n', encoding="utf-8")
+    run([raven, "run", source], cwd=work, env=env, expected="1 2 3 4 5")
+    run([ravenc, source, "-o", bytecode], cwd=work, env=env)
+    run([rvm, bytecode], cwd=work, env=env, expected="1 2 3 4 5")
+    run([raven, "build", source, "-o", standalone], cwd=work, env=env)
+    source.unlink()
+    bytecode.unlink()
+    run([standalone], cwd=work, env=env, expected="1 2 3 4 5")
     # A separate AST fallback path should also work without the build tree.
     source.write_text('fn greet(name = "Raven") { return name; }\nprintln(greet());\n', encoding="utf-8")
     run([raven, "build", source, "-o", standalone], cwd=work, env=env)
     run([standalone], cwd=work, env=env, expected="Raven")
+    # Standalone source-mode imports must work without the source tree or
+    # an installed standard library next to the resulting executable.
+    bundle_work = work / "standalone module smoke"
+    bundle_work.mkdir(exist_ok=True)
+    module = bundle_work / "helper.rvn"
+    module.write_text('import "stdlib/encoding/csv";\n'
+                      'fn answer() { return csv_read_all("name,42")[0][1]; }\n', encoding="utf-8")
+    entry = bundle_work / "entry.rvn"
+    entry.write_text('import "helper";\nprintln(answer());\n', encoding="utf-8")
+    bundle_exe = work / ("standalone module program" + suffix)
+    run([raven, "build", entry, "-o", bundle_exe], cwd=bundle_work, env=env)
+    portable = work / "portable module program.rvb"
+    run([raven, "build", "--bundle", entry, "-o", portable], cwd=bundle_work, env=env)
+    module.unlink()
+    entry.unlink()
+    run([bundle_exe], cwd=work, env=env, expected="42")
+    run([rvm, portable], cwd=work, env=env, expected="42")
+    test_file = work / "isolated_test.rvn"
+    test_file.write_text('import "stdlib/testing";test("archive",fn(){expect_eq(42,42);});', encoding="utf-8")
+    run([raven, "test", test_file], cwd=work, env=env)
+    loopback_smoke(bin_dir, work, env, loopback_example)
 
 
 def text_test_environment(base):
@@ -427,8 +656,12 @@ def main():
             shutil.copy2(bin_source / tool, bin_dir / tool)
         shutil.copytree(root / "stdlib", package / "stdlib")
         shutil.copytree(root / "examples" / "graphics", package / "examples" / "graphics")
+        service = package / "examples/projects/05_loopback_service.rvn"
+        service.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / "examples/projects/05_loopback_service.rvn", service)
         (package / "docs").mkdir()
-        for document in ("graphics.md", "physics.md", "ui.md"):
+        shutil.copytree(root / "examples" / "audio", package / "examples" / "audio")
+        for document in ("graphics.md", "physics.md", "ui.md", "audio.md"):
             shutil.copy2(root / "docs" / document, package / "docs" / document)
         for name_to_copy in ("README.md", "LICENSE", "install.sh", "install.ps1", "install.bat"):
             shutil.copy2(root / name_to_copy, package / name_to_copy)
@@ -442,7 +675,7 @@ def main():
             if not (editor / "out" / "extension.js").is_file():
                 raise RuntimeError("Editor extension must be compiled before packaging")
             shutil.copytree(editor, package / "editors" / "vscode",
-                            ignore=shutil.ignore_patterns("node_modules", "src", "*.vsix"))
+                            ignore=shutil.ignore_patterns("node_modules", "src", "tests", "*.vsix"))
             (package / "scripts").mkdir()
             for script in ("install_vscode_ext.sh", "install_vscode_ext.ps1"):
                 shutil.copy2(root / "scripts" / script, package / "scripts" / script)
@@ -470,7 +703,7 @@ def main():
                     raise RuntimeError(f"Unexpected shared OpenSSL dependency in {tool}: {libraries}")
                 if os_name == "darwin" and ("/opt/homebrew/" in libraries or "/usr/local/Cellar/" in libraries):
                     raise RuntimeError(f"Package depends on the build machine's Homebrew libraries: {libraries}")
-        smoke(extracted_bin, work, env, version)
+        smoke(extracted_bin, work, env, version, extracted / name / "examples/projects/05_loopback_service.rvn")
         graphics_smoke(extracted_bin, extracted / name / "examples" / "graphics",
                        temp / "archive graphics", env, text_env)
 
@@ -491,12 +724,12 @@ def main():
         installed_unicode = license_dir / "UNICODE-LICENSE.txt"
         if not installed_unicode.is_file() or sha256(installed_unicode) != sha256(root / "licenses" / "UNICODE-LICENSE.txt"):
             raise RuntimeError("Installed Unicode data license is missing or changed")
-        smoke(install_prefix / "bin", work, env, version)
+        smoke(install_prefix / "bin", work, env, version, extracted / name / "examples/projects/05_loopback_service.rvn")
         graphics_smoke(install_prefix / "bin", extracted / name / "examples" / "graphics",
                        temp / "installed graphics", env, text_env)
         if args.include_editor:
             installed_editor = home / ".vscode" / "extensions" / "raven-lang"
-            for relative in ("package.json", "language-configuration.json", "out/extension.js"):
+            for relative in ("package.json", "language-configuration.json", "out/extension.js", "out/lspClient.js", "out/rpcFraming.js", "out/ravenPath.js", "out/statusBar.js"):
                 actual = installed_editor / relative
                 expected = extracted / name / "editors" / "vscode" / relative
                 if not actual.is_file() or sha256(actual) != sha256(expected):

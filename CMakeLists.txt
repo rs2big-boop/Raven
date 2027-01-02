@@ -103,6 +103,11 @@ add_library(raven_core
     src/runtime/exceptions/stack_trace.cpp
     src/runtime/modules/module_loader.cpp
     src/runtime/builtins/builtin_registry.cpp
+    src/runtime/builtins/json_codec.cpp
+    src/runtime/builtins/csv_codec.cpp
+    src/runtime/builtins/binary_codec.cpp
+    src/runtime/builtins/gzip_codec.cpp
+    src/runtime/source_bundle.cpp
     src/runtime/memory/memory_manager.cpp
     src/runtime/memory/root_registry.cpp
     src/runtime/memory/managed_heap.cpp
@@ -116,6 +121,8 @@ add_library(raven_core
     src/packages/package_manager.cpp
 
     # Platform Subsystem (Sockets, HTTP Client, Crypto, Filesystem, System Info)
+    src/audio/mixer.cpp
+    src/audio/device.cpp
     src/graphics/engine.cpp
     src/graphics/font.cpp
     src/graphics/shaping.cpp
@@ -173,12 +180,28 @@ if(RAVEN_ENABLE_TEXT_SHAPING)
     endif()
 endif()
 
+# Optional in-process gzip support: compile against public zlib headers,
+# dynamically load the runtime only when requested, no hard link dependency.
+option(RAVEN_ENABLE_GZIP "Enable optional zlib-based gzip codec" ON)
+if(RAVEN_ENABLE_GZIP)
+    find_path(RAVEN_ZLIB_INCLUDE_DIR zlib.h)
+    if(RAVEN_ZLIB_INCLUDE_DIR)
+        if(NOT RAVEN_ZLIB_INCLUDE_DIR IN_LIST CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES)
+            set_property(SOURCE src/runtime/builtins/gzip_codec.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${RAVEN_ZLIB_INCLUDE_DIR}")
+        endif()
+        set_property(SOURCE src/runtime/builtins/gzip_codec.cpp APPEND PROPERTY COMPILE_DEFINITIONS RAVEN_GZIP_HEADERS)
+        message(STATUS "Raven optional gzip codec enabled")
+    else()
+        message(STATUS "zlib headers not found; gzip codec unavailable")
+    endif()
+endif()
+
 option(RAVEN_COMPACT_VALUES "Share immutable strings to shrink Value slots" OFF)
 if(RAVEN_COMPACT_VALUES)
     target_compile_definitions(raven_core PUBLIC RAVEN_COMPACT_VALUES)
 endif()
 
-option(RAVEN_LLVM_JIT "Experimental native numeric loops (LLVM 17-19)" OFF)
+option(RAVEN_LLVM_JIT "Experimental numeric JIT and text object emission (LLVM 17-19)" OFF)
 if(RAVEN_LLVM_JIT)
     find_program(RAVEN_LLVM_CONFIG NAMES llvm-config-19 llvm-config-18 llvm-config-17 llvm-config REQUIRED)
     execute_process(COMMAND ${RAVEN_LLVM_CONFIG} --version OUTPUT_VARIABLE LLVM_VERSION_STRING OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -189,10 +212,14 @@ if(RAVEN_LLVM_JIT)
     execute_process(COMMAND ${RAVEN_LLVM_CONFIG} --includedir OUTPUT_VARIABLE LLVM_HEADERS OUTPUT_STRIP_TRAILING_WHITESPACE)
     execute_process(COMMAND ${RAVEN_LLVM_CONFIG} --libdir OUTPUT_VARIABLE LLVM_LIBDIR OUTPUT_STRIP_TRAILING_WHITESPACE)
     find_library(RAVEN_LLVM NAMES LLVM-${LLVM_MAJOR} LLVM HINTS "${LLVM_LIBDIR}" NO_DEFAULT_PATH REQUIRED)
-    target_sources(raven_core PRIVATE src/vm/loop_jit.cpp)
+    target_sources(raven_core PRIVATE src/vm/loop_jit.cpp src/native/object_emitter.cpp)
+    add_library(raven_text STATIC src/native/text_runtime.cpp)
     target_include_directories(raven_core SYSTEM PRIVATE "${LLVM_HEADERS}")
     target_compile_definitions(raven_core PUBLIC RAVEN_LLVM_JIT)
     target_link_libraries(raven_core PRIVATE ${RAVEN_LLVM})
+    # The standalone C++ backend links raven_core outside of CMake.
+    target_compile_definitions(raven_core PRIVATE RAVEN_NATIVE_LLVM_LIBRARY="${RAVEN_LLVM}")
+
 endif()
 
 find_package(OpenSSL REQUIRED)
@@ -204,6 +231,53 @@ target_compile_definitions(raven_core PRIVATE
     RAVEN_NATIVE_CRYPTO_LIBRARY="$<TARGET_FILE:OpenSSL::Crypto>"
     $<$<CONFIG:Debug>:RAVEN_NATIVE_DEBUG_BUILD>
 )
+
+# FindOpenSSL's compatibility list includes the static Crypto archive's
+# transitive dependencies (e.g. zlib/zstd on some Unix distributions).
+# The out-of-process C++ backend does not inherit CMake's link interface.
+# Preserve the configured library order, using the compiler driver's syntax.
+set(RAVEN_NATIVE_CRYPTO_DEPENDENCY_ARGS "")
+if(UNIX)
+    foreach(dep IN LISTS OPENSSL_CRYPTO_LIBRARIES)
+        if(dep STREQUAL OPENSSL_CRYPTO_LIBRARY OR dep STREQUAL "OpenSSL::Crypto" OR dep IN_LIST CMAKE_DL_LIBS)
+            continue()
+        endif()
+        if(IS_ABSOLUTE "${dep}" OR dep MATCHES "^-")
+            set(arg "${dep}")
+        elseif(dep MATCHES "^[A-Za-z0-9_.+-]+$")
+            set(arg "-l${dep}")
+        else()
+            continue()
+        endif()
+        string(REPLACE "\\" "\\\\" arg "${arg}")
+        string(REPLACE "\"" "\\\"" arg "${arg}")
+        string(APPEND RAVEN_NATIVE_CRYPTO_DEPENDENCY_ARGS "    \"${arg}\",\n")
+    endforeach()
+endif()
+# Dynamic loading is a core dependency, independent of how Crypto is
+# linked or whether the caller supplied an alternate Crypto library.
+set(RAVEN_NATIVE_SYSTEM_DEPENDENCY_ARGS "")
+if(UNIX)
+    foreach(dep IN LISTS CMAKE_DL_LIBS)
+        if(IS_ABSOLUTE "${dep}" OR dep MATCHES "^-")
+            set(arg "${dep}")
+        elseif(dep MATCHES "^[A-Za-z0-9_.+-]+$")
+            set(arg "-l${dep}")
+        else()
+            continue()
+        endif()
+        string(REPLACE "\\" "\\\\" arg "${arg}")
+        string(REPLACE "\"" "\\\"" arg "${arg}")
+        string(APPEND RAVEN_NATIVE_SYSTEM_DEPENDENCY_ARGS "    \"${arg}\",\n")
+    endforeach()
+endif()
+# A generated, quoted list avoids shell splitting or delimiter-based parsing
+# and permits dependency paths containing spaces.
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/raven_native_crypto_dependencies.hpp"
+    CONTENT "#pragma once\n#include <string_view>\ninline constexpr std::string_view raven_native_crypto_dependency_args[] = {\n@RAVEN_NATIVE_CRYPTO_DEPENDENCY_ARGS@    {}\n};\ninline constexpr std::string_view raven_native_system_dependency_args[] = {\n@RAVEN_NATIVE_SYSTEM_DEPENDENCY_ARGS@    {}\n};\n"
+    @ONLY)
+set_property(SOURCE src/native/native_compiler.cpp APPEND PROPERTY
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}")
 
 # Windows: suppress min/max macros and enable Unicode
 if(WIN32)
@@ -236,6 +310,10 @@ add_executable(corvus_loops EXCLUDE_FROM_ALL tests/benchmark/corvus_loops.cpp)
 target_link_libraries(corvus_loops PRIVATE raven_core)
 add_executable(gc_churn EXCLUDE_FROM_ALL tests/benchmark/gc_churn.cpp)
 target_link_libraries(gc_churn PRIVATE raven_core)
+add_executable(json_codec_bench EXCLUDE_FROM_ALL tests/benchmark/json_codec.cpp)
+target_link_libraries(json_codec_bench PRIVATE raven_core)
+add_executable(value_graph_bench EXCLUDE_FROM_ALL tests/benchmark/value_graph.cpp)
+target_link_libraries(value_graph_bench PRIVATE raven_core)
 add_executable(graphics_raster EXCLUDE_FROM_ALL tests/benchmark/graphics_raster.cpp)
 target_link_libraries(graphics_raster PRIVATE raven_core)
 add_executable(ui_layout_bench EXCLUDE_FROM_ALL tests/benchmark/ui_layout.cpp)
@@ -279,6 +357,90 @@ if(RAVEN_BUILD_TESTS)
             -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_build_test
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/build_paths.cmake)
 
+    # Local temporary Git repositories only: no credentials/network required.
+    find_package(Git 2.28 QUIET)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Git_FOUND AND Python3_Interpreter_FOUND)
+        add_test(NAME CLI.PackageLocalGitFixture
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/package_local_fixture.py
+              $<TARGET_FILE:raven> $<TARGET_FILE:ravenc> $<TARGET_FILE:rvm> "${CMAKE_EXECUTABLE_SUFFIX}")
+        set_tests_properties(CLI.PackageLocalGitFixture PROPERTIES TIMEOUT 120)
+    endif()
+
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME CLI.PortableSourceBundle
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/portable_bundle_fixture.py
+            $<TARGET_FILE:raven> $<TARGET_FILE:ravenc> $<TARGET_FILE:rvm>)
+        set_tests_properties(CLI.PortableSourceBundle PROPERTIES TIMEOUT 120)
+    endif()
+
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME CLI.ArtifactTransaction
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/artifact_fixture.py
+            $<TARGET_FILE:raven> $<TARGET_FILE:ravenc> $<TARGET_FILE:rvm>)
+        set_tests_properties(CLI.ArtifactTransaction PROPERTIES TIMEOUT 120)
+    endif()
+
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME CLI.LauncherArtifacts
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/launcher_artifact_fixture.py
+            $<TARGET_FILE:raven> $<TARGET_FILE:ravenc>)
+        set_tests_properties(CLI.LauncherArtifacts PROPERTIES TIMEOUT 60)
+    endif()
+
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME CLI.RavenTestRunner
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/test_runner_fixture.py
+            $<TARGET_FILE:raven>)
+        set_tests_properties(CLI.RavenTestRunner PROPERTIES TIMEOUT 60)
+    endif()
+
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME CLI.ProjectScaffold
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/scaffold_fixture.py
+            $<TARGET_FILE:raven>)
+        set_tests_properties(CLI.ProjectScaffold PROPERTIES TIMEOUT 60)
+    endif()
+
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME CLI.TransitiveImportCheck
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/import_check_fixture.py
+            $<TARGET_FILE:raven>)
+        set_tests_properties(CLI.TransitiveImportCheck PROPERTIES TIMEOUT 60)
+    endif()
+
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME CLI.LocalHttpService
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/http_local_fixture.py
+            $<TARGET_FILE:raven> ${CMAKE_CURRENT_SOURCE_DIR} "${CMAKE_EXECUTABLE_SUFFIX}")
+        set_tests_properties(CLI.LocalHttpService PROPERTIES TIMEOUT 60)
+    endif()
+
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME CLI.SourceDocumentation
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/doc_fixture.py
+            $<TARGET_FILE:raven>)
+        set_tests_properties(CLI.SourceDocumentation PROPERTIES TIMEOUT 60)
+    endif()
+
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME CLI.EnvironmentDiagnostics
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/doctor_fixture.py
+            $<TARGET_FILE:raven>)
+        set_tests_properties(CLI.EnvironmentDiagnostics PROPERTIES TIMEOUT 60)
+    endif()
+
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME CLI.RepeatedBenchmark
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/benchmark_fixture.py
+            $<TARGET_FILE:raven>)
+        set_tests_properties(CLI.RepeatedBenchmark PROPERTIES TIMEOUT 60)
+    endif()
+
+    add_executable(audio_tests tests/audio/audio_tests.cpp)
+    target_link_libraries(audio_tests PRIVATE raven_core GTest::gtest_main)
+    gtest_discover_tests(audio_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
     add_executable(graphics_tests tests/graphics/graphics_tests.cpp)
     target_link_libraries(graphics_tests PRIVATE raven_core GTest::gtest_main)
     gtest_discover_tests(graphics_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -295,7 +457,7 @@ if(RAVEN_BUILD_TESTS)
         target_link_libraries(graphics_sdl2_abi_tests PRIVATE raven_core GTest::gtest_main SDL2::SDL2)
         add_test(NAME Graphics.SDL2HeaderABI COMMAND graphics_sdl2_abi_tests)
         set_tests_properties(Graphics.SDL2HeaderABI PROPERTIES
-            ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_RENDER_DRIVER=software;RAVEN_SDL2_LIBRARY=$<TARGET_FILE:SDL2::SDL2>")
+            ENVIRONMENT "SDL_AUDIODRIVER=dummy;SDL_VIDEODRIVER=dummy;SDL_RENDER_DRIVER=software;RAVEN_SDL2_LIBRARY=$<TARGET_FILE:SDL2::SDL2>")
     endif()
 
     add_executable(physics_tests tests/physics/physics_tests.cpp)
@@ -333,7 +495,7 @@ if(RAVEN_BUILD_TESTS)
 
     add_executable(platform_tests tests/platform_tests.cpp)
     target_link_libraries(platform_tests PRIVATE raven_core GTest::gtest_main)
-    gtest_discover_tests(platform_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    gtest_discover_tests(platform_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} PROPERTIES TIMEOUT 60)
 
     add_executable(ir_tests tests/ir/ir_tests.cpp)
     target_link_libraries(ir_tests PRIVATE raven_core GTest::gtest_main)
@@ -369,6 +531,9 @@ install(DIRECTORY include/raven/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/raven
     FILES_MATCHING PATTERN "*.hpp"
 )
+if(TARGET raven_text)
+    install(TARGETS raven_text ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+endif()
 install(TARGETS raven_core
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )

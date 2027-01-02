@@ -104,6 +104,31 @@ std::vector<std::size_t> boundaries(std::string_view text){
     while(scanner.next_boundary(byte))result.push_back(byte);
     return result;
 }
+std::size_t count(std::string_view text){
+    Scanner scanner(text);std::size_t byte,n=0;
+    while(scanner.next_boundary(byte))++n;
+    return n-1; // Scanner always emits offset zero.
+}
+std::string_view slice(std::string_view text,std::size_t start,std::size_t end){
+    Scanner scanner(text);std::size_t byte,index=0,first=text.size(),last=text.size();
+    // Only the two requested offsets are retained. Even an empty or
+    // reversed range scans the input to preserve strict UTF-8 semantics.
+    while(scanner.next_boundary(byte)){
+        if(index==start)first=byte;
+        if(index==end)last=byte;
+        ++index;
+    }
+    if(last<first)return text.substr(first,0);
+    return text.substr(first,last-first);
+}
+std::vector<std::size_t> bounded_boundaries(std::string_view text,std::size_t max_clusters){
+    Scanner scanner(text);std::vector<std::size_t> result;std::size_t byte;
+    while(scanner.next_boundary(byte)){
+        if(result.size()>max_clusters)throw std::runtime_error("Grapheme result exceeds cluster limit.");
+        result.push_back(byte);
+    }
+    return result;
+}
 std::size_t previous(std::string_view text,std::size_t byte){
     byte=std::min(byte,text.size());Scanner scanner(text);std::size_t offset,last=0;
     while(scanner.next_boundary(offset)){if(offset>=byte)break;last=offset;}

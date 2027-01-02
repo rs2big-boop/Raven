@@ -39,11 +39,11 @@ fn refresh(message){
 }
 fn save_tasks(){
     let raw="RAVEN-FOCUS-1";for let t in tasks{if t!=nil{let flag="0";if t.done{flag="1";}raw+="\n"+flag+"\t"+t.text;}}
-    return write_file(path,raw);
+    return write_file_atomic(path,raw);
 }
 fn load_tasks(){
     if !file_exists(path){return "No saved tasks";}
-    let raw=read_file(path);if type(raw)!="string"||len(raw)>16384{return "Saved file is too large or unreadable";}
+    let raw=read_file_bounded(path,16384);if type(raw)!="string"{return "Saved file is too large or unreadable";}
     let lines=split(raw,"\n");if len(lines)<1||lines[0]!="RAVEN-FOCUS-1"||len(lines)>limit+1{return "Invalid task file";}
     let candidate=[];let j=1;while j<len(lines){
         let line=lines[j];if len(line)<3||line[1]!="\t"||(line[0]!="0"&&line[0]!="1"){return "Invalid task file";}

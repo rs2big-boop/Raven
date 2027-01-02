@@ -1,86 +1,87 @@
-// Raven Collections: Binary Search Tree (BST)
-
-fn _bst_insert_node(node, val) {
-    if (node == nil) {
-        return { val: val, left: nil, right: nil };
-    }
-    if (val < node.val) {
-        node.left = _bst_insert_node(node.left, val);
-    } else if (val > node.val) {
-        node.right = _bst_insert_node(node.right, val);
-    }
-    return node;
+// Modular ordered set: AVL tree with compact private nodes.
+// Node layout: [value, left child, right child, height].
+fn _bst_height(n) { if n==nil{return 0;}return n[3]; }
+fn _bst_update(n) { n[3]=1+max(_bst_height(n[1]),_bst_height(n[2])); }
+fn _bst_balance_factor(n) { return _bst_height(n[1])-_bst_height(n[2]); }
+fn _bst_rotate_left(n) {
+    let r=n[2];n[2]=r[1];r[1]=n;_bst_update(n);_bst_update(r);return r;
 }
-
-fn _bst_in_order(node, acc) {
-    if (node == nil) { return; }
-    _bst_in_order(node.left, acc);
-    push(acc, node.val);
-    _bst_in_order(node.right, acc);
+fn _bst_rotate_right(n) {
+    let l=n[1];n[1]=l[2];l[2]=n;_bst_update(n);_bst_update(l);return l;
 }
-
+fn _bst_insert_node(n,value) {
+    if n==nil {return [value,nil,nil,1];}
+    if value<n[0] {n[1]=_bst_insert_node(n[1],value);}
+    else {n[2]=_bst_insert_node(n[2],value);}
+    _bst_update(n);let balance=_bst_balance_factor(n);
+    if balance>1 {
+        if _bst_balance_factor(n[1])<0 {n[1]=_bst_rotate_left(n[1]);}
+        return _bst_rotate_right(n);
+    }
+    if balance< -1 {
+        if _bst_balance_factor(n[2])>0 {n[2]=_bst_rotate_right(n[2]);}
+        return _bst_rotate_left(n);
+    }
+    return n;
+}
+fn _bst_valid_key(value) {
+    let kind=type(value);
+    return kind=="string"||(kind=="number"&&value-value==0);
+}
 fn create_bst() {
-    let root = nil;
-    let count = 0;
-    let tree = {};
-
-    tree.insert = fn(val) {
-        if (!tree.contains(val)) {
-            count += 1;
-        }
-        root = _bst_insert_node(root, val);
-    };
-
-    tree.contains = fn(val) {
-        let cur = root;
-        while (cur != nil) {
-            if (val == cur.val) {
-                return true;
-            } else if (val < cur.val) {
-                cur = cur.left;
-            } else {
-                cur = cur.right;
-            }
+    let root=nil;let count=0;let kind=nil;let tree={};
+    let compatible=fn(value) {return _bst_valid_key(value)&&(kind==nil||type(value)==kind);};
+    tree.contains=fn(value) {
+        if !compatible(value){return false;}
+        let cur=root;
+        while cur!=nil {
+            if value==cur[0]{return true;}
+            if value<cur[0]{cur=cur[1];}else{cur=cur[2];}
         }
         return false;
     };
-
-    tree.min = fn() {
-        if (root == nil) { return nil; }
-        let cur = root;
-        while (cur.left != nil) {
-            cur = cur.left;
+    tree.insert=fn(value) {
+        if !compatible(value){panic("Ordered tree requires homogeneous strings or finite numbers");}
+        if tree.contains(value){return nil;}
+        if count>=1000000{panic("Ordered tree capacity exceeded");}
+        root=_bst_insert_node(root,value);count+=1;kind=type(value);
+    };
+    tree.min=fn() {
+        if root==nil{return nil;}
+        let cur=root;while cur[1]!=nil{cur=cur[1];}return cur[0];
+    };
+    tree.max=fn() {
+        if root==nil{return nil;}
+        let cur=root;while cur[2]!=nil{cur=cur[2];}return cur[0];
+    };
+    tree.in_order=fn() {
+        let stack=[];let result=[];let cur=root;
+        while cur!=nil||len(stack)>0 {
+            while cur!=nil{push(stack,cur);cur=cur[1];}
+            cur=pop(stack);push(result,cur[0]);cur=cur[2];
         }
-        return cur.val;
+        return result;
     };
-
-    tree.max = fn() {
-        if (root == nil) { return nil; }
-        let cur = root;
-        while (cur.right != nil) {
-            cur = cur.right;
+    tree.lower_bound=fn(value) {
+        if !compatible(value){return nil;}
+        let cur=root;let best=nil;
+        while cur!=nil {
+            if cur[0]<value{cur=cur[2];}
+            else{best=cur[0];cur=cur[1];}
         }
-        return cur.val;
+        return best;
     };
-
-    tree.in_order = fn() {
-        let res = [];
-        _bst_in_order(root, res);
-        return res;
+    tree.upper_bound=fn(value) {
+        if !compatible(value){return nil;}
+        let cur=root;let best=nil;
+        while cur!=nil {
+            if value<cur[0]{best=cur[0];cur=cur[1];}
+            else{cur=cur[2];}
+        }
+        return best;
     };
-
-    tree.size = fn() {
-        return count;
-    };
-
-    tree.is_empty = fn() {
-        return count == 0;
-    };
-
-    tree.clear = fn() {
-        root = nil;
-        count = 0;
-    };
-
+    tree.size=fn(){return count;};tree.is_empty=fn(){return count==0;};
+    tree.height=fn(){return _bst_height(root);};
+    tree.clear=fn(){root=nil;count=0;kind=nil;};
     return tree;
 }

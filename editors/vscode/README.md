@@ -54,3 +54,8 @@ Then press **F5** in VS Code with this folder open, or copy the folder into your
 ```
 
 The main Raven installers (`install.sh` / `install.ps1`) also install this extension into VS Code and Cursor when present.
+
+The stdio client uses bounded byte-counted JSON-RPC framing, isolates server
+restart generations, clears pending requests and coalesces document changes
+before completion, hover or formatting. Document outline is backed by the
+server's top-level symbols. Run `npm run test:protocol` for transport tests.

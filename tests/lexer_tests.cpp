@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "raven/lexer.hpp"
+#include "raven/formatter.hpp"
 
 using namespace raven;
 
@@ -160,4 +161,33 @@ TEST(LexerTest, InvalidCharacters) {
     EXPECT_EQ(tokens[1], (Token{TokenType::Invalid, "#", 1, 3}));
     EXPECT_EQ(tokens[2], (Token{TokenType::Invalid, "$", 1, 5}));
     EXPECT_EQ(tokens[3].type, TokenType::EndOfFile);
+}
+
+TEST(LexerTest, ScientificAndSeparatedDecimalLiterals) {
+    Lexer lexer("1e3 1.25E-2 1_000.25 1e+2 6.02e2_3");
+    const auto tokens=lexer.tokenize();
+    ASSERT_EQ(tokens.size(),6u);
+    for(std::size_t i=0;i<5;++i)EXPECT_EQ(tokens[i].type,TokenType::Number);
+    EXPECT_EQ(tokens[0].lexeme,"1e3");EXPECT_EQ(tokens[1].lexeme,"1.25E-2");
+    EXPECT_EQ(tokens[2].lexeme,"1_000.25");EXPECT_EQ(tokens[3].lexeme,"1e+2");
+    EXPECT_EQ(tokens[4].lexeme,"6.02e2_3");
+    for(const auto* source:{"1e","1e+","1__2","1_","1e_2","1.2_","1e2_"}){
+        Lexer bad(source);const auto invalid=bad.tokenize();
+        ASSERT_FALSE(invalid.empty());EXPECT_EQ(invalid[0].type,TokenType::Invalid)<<source;
+    }
+}
+
+TEST(FormatterTest, PreservesRawLiteralAndCommentBytesAndBalancesActualDelimiters){
+    const std::string source="fn f(){\r\nlet a=\"\"\"  line  \r\n    inner { }  \r\n\r\n    \"\"\";\r\n// brace }\r\n/* {\r\n  comment }\r\n*/\r\nlet b= [\r\n1,\r\n2\r\n];\r\nprintln(f\"prefix {len(b)} \\{  \r\n    continuation }\");\r\n}\r\n";
+    const auto formatted=Formatter::format(source);EXPECT_NE(source,formatted);EXPECT_EQ(formatted,Formatter::format(formatted));
+    EXPECT_NE(formatted.find("    let a=\"\"\"  line  \r\n    inner { }  \r\n\r\n    \"\"\";"),std::string::npos);
+    EXPECT_NE(formatted.find("    // brace }\r\n    /* {\r\n  comment }\r\n*/\r\n    let b= [\r\n        1,\r\n        2\r\n    ];"),std::string::npos);
+    Lexer a(source),b(formatted);auto x=a.tokenize(),y=b.tokenize();ASSERT_EQ(x.size(),y.size());for(std::size_t i=0;i<x.size();++i){EXPECT_EQ(x[i].type,y[i].type);EXPECT_EQ(x[i].lexeme,y[i].lexeme);}
+    EXPECT_EQ(Formatter::format("let a=\"unfinished\n    contents"),"let a=\"unfinished\n    contents");
+    EXPECT_EQ(Formatter::format("fn f(){\n  println(1);\n}"),"fn f(){\n    println(1);\n}");
+}
+TEST(FormatterTest, LexerProtectedByteSpansCoverCommentsAndInterpolatedStrings){
+    const std::string source="// {\nlet a=\"\"\"hello\nworld\"\"\"; /* } */ let b=f\"{1+2}\";";
+    Lexer l(source);std::vector<Lexer::ProtectedSpan> spans;auto a=l.tokenize(spans);Lexer plain(source);EXPECT_EQ(a,plain.tokenize());
+    ASSERT_EQ(spans.size(),4u);EXPECT_EQ(source.substr(spans[0].begin,spans[0].end-spans[0].begin),"// {");EXPECT_EQ(source.substr(spans[1].begin,spans[1].end-spans[1].begin),"\"\"\"hello\nworld\"\"\"");EXPECT_EQ(source.substr(spans[2].begin,spans[2].end-spans[2].begin),"/* } */");EXPECT_EQ(source.substr(spans[3].begin,spans[3].end-spans[3].begin),"f\"{1+2}\"");
 }

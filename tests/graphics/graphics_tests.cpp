@@ -5044,6 +5044,21 @@ TEST(GraphicsTest, RetainedLitInstanceBatchesScriptMatchesSerializedVM){
     Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[50, 25, 15]\n[90, 150, 220]\n[50, 25, 15]\n");EXPECT_EQ(ast.str(),out.str());
 }
 
+TEST(GraphicsTest, GeometrySnapshotCallsRemainActiveForCollection){
+    std::ostringstream output;Interpreter interp(output);
+    for(const auto* name:{"gfx_transform3","gfx_transform4","gfx_mesh3_create","gfx_mesh4_create","gfx_mesh3_draw_batch","gfx_mesh4_draw_batch_lit","gfx_mesh_tex3_draw_batch_lit","gfx_mesh3_draw_wireframe","gfx_mesh3_draw_batch_wireframe","gfx_mesh4_draw_wireframe","gfx_mesh4_draw_batch_wireframe","gfx_ui_set_checks","gfx_ui_set_numbers"}){
+        const auto fn=interp.globals()->get(Token{TokenType::Identifier,name,1,1}).as_callable();
+        EXPECT_TRUE(fn->requires_active_mutator())<<name;
+    }
+    std::string src=R"RVN(
+        let row=[1,2,3];let points=[row,row];let result=gfx_transform3(points,[1,1,1],[0,0,0],[1,1,1]);
+        row=nil;points=nil;gc_collect();println(result);
+        let c=gfx_canvas(32,32);let m=gfx_mesh4_create([[-1,-1,0,0],[1,-1,0,0],[0,1,0,0]],[[0,1,2,200,100,60]]);
+        gfx_mesh4_draw_batch_lit(c,m,[[[1,1,1,1],[0,0,0,0,0,0],[0,0,0,0]]],4,[0,0,-1],0.25);
+        gc_collect();println(gfx_get_pixel(c,16,16));gfx_mesh4_close(m);gfx_close(c);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk ch;Compiler compiler(ch);ASSERT_TRUE(compiler.compile(st));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(ch),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[[2, 3, 4], [2, 3, 4]]\n[50, 25, 15]\n");EXPECT_EQ(ast.str(),vmout.str());
+}
 
 TEST(GraphicsTest, Dense4DCullingPreservesPixelsDepthValidationAndScratch){
     std::vector<gfx::Vec4> points;

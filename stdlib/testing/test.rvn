@@ -1,11 +1,14 @@
 // Raven Standard Library: Testing Framework
+import "stdlib/testing/record";
 
 fn test_case(name, fn_body) {
     try {
         fn_body();
-        print("[PASS] " + name);
+        testing_record(true);
+        println("[PASS] " + name);
         return true;
     } catch (err) {
+        testing_record(false);
         print_err("[FAIL] " + name + ": " + str(err));
         return false;
     }

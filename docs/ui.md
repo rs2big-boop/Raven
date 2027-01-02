@@ -116,7 +116,9 @@ measurements, not full window rendering or a comparison against Qt.
 
 Attach reusable widgets to layout nodes with
 `gfx_ui_widget(tree,node,[kind,label,enabled,checked])`. Supported kinds
-are `panel`, `label`, `button`, `checkbox`, `radio`, `text`, `slider`, `progress` and `image`. Only panels can occupy
+are `panel`, `label`, `paragraph`, `wrapped_paragraph`, `button`,
+`checkbox`, `switch`, `radio`, `tab`, `disclosure`, `text`,
+`slider`, `spinbox`, `progress` and `image`. Only panels can occupy
 container nodes; other widgets use leaves. Labels are UTF-8 strings up to
 256 bytes (the current bitmap font renders unsupported characters as a
 fallback). Checked state applies to checkboxes and radio buttons; use
@@ -156,12 +158,12 @@ Customize colors and bitmap text scale with
 Each color is [r,g,b] (0–255), and scale is 1–4. The default theme is dark.
 
 `gfx_ui_render(tree,canvas,force)` validates that the viewport matches the
-canvas. It paints the full viewport in one renderer lock and clips text
+canvas. By default it paints the full viewport in one renderer lock and clips text
 to each widget's rectangle. A clean tree on the same canvas returns false
 without modifying pixels; layout, widget, interaction or theme changes
 invalidate painting. A different canvas also triggers repaint. Pass true
-to force repaint when external code has changed the framebuffer. This is
-full repaint on demand, not dirty-rectangle compositing.
+to force repaint when external code has changed the framebuffer. With `gfx_ui_damage(tree,true)`, the same retained tree can instead repaint
+only affected regions when safe, as described in the damage section below.
 
 `gfx_ui_stats` also exposes widgets, widget_capacity_bytes,
 paint_capacity_bytes, label_bytes, paint_passes and paint_hits. Storage
@@ -175,9 +177,10 @@ demo. Tab/Shift+Tab changes focus, Space/Enter activates, or click a button.
 Set `RAVEN_UI_SMOKE=1` for a three-frame dummy-driver smoke. Build
 `ui_widgets_bench` for 256 controls in a 1024×768 software framebuffer;
 its two measurements are full repaint and cached no-paint calls, not FPS
-of a visible desktop application. Accessibility, custom fonts,
-multi-window composition and comprehensive native signals remain future
-work.
+of a visible desktop application. Optional scalable and shaped fonts,
+semantic accessibility snapshots and independently routed SDL2 windows
+are described below and in the graphics guide. OS accessibility adapters,
+native widget integration and comprehensive platform signals remain future work.
 
 Offset-only scrolling through direct scroll setters, wheel routing and
 scrollbar gestures invalidates the affected old viewport region (including
@@ -899,6 +902,27 @@ control using the same one-layout reveal operation, and then focuses it.
 Later events in an ordered batch (including activation and text edits)
 target the newly focused control. Existing focus traversal remains
 visible-only when this option is disabled.
+
+### UI with the optional native C++ backend
+
+With a source-built Raven and a matching host compiler and core library,
+`ravenc -O --c-backend` supports retained layouts, controls, scrolling,
+keyboard focus reveal, programmatic focus, text-field placeholders, state
+setters, collapsed subtrees, live image views including atlas regions, software rendering to canvases and synthetic ordered input. Shared builtins retain the same runtime validation; only
+referenced builtin bindings are generated. For example, compile
+`examples/graphics/ui_focus_reveal_preview.rvn` using that command and
+run the resulting executable to produce an identical headless preview.
+The same source-built backend also supports fixed and responsive SDL2
+windows, native pointer/wheel/keyboard/text input, presentation and bounded
+UI waiting through the shared runtime. Use `gfx_open_resizable` and native
+`gfx_ui_wait`/`gfx_ui_poll` for automatic layout on size changes. For
+scalable text, the same optional font loading, Unicode shaping and visual
+caret behavior apply when FreeType, HarfBuzz and FriBidi are available;
+bitmap fallback remains available without them. Try
+`examples/graphics/ui_visual_caret_preview.rvn` or
+`examples/graphics/ui_responsive_window.rvn`. Use the interpreter or VM
+for native clipboard binding. The C++ backend compiles trusted source,
+not a sandboxed execution environment.
 
 ### Stable sibling ordering and custom keyboard navigation
 

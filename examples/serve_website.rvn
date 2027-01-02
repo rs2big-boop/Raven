@@ -4,12 +4,12 @@ import "stdlib/web";
 let app = new_web_app();
 
 // Serve compiled static assets
-app.static("/assets", "site/dist/assets");
-app.static("/logo.png", "site/dist/logo.png");
+app.static_files("/assets", "site/dist/assets");
+app.static_file("/logo.png", "site/dist", "logo.png");
 
 // Serve root SPA
 app.get("/", fn(req, res) {
-    let index_html = read_file("site/dist/index.html");
+    let index_html = read_asset("site/dist", "index.html", 16777216);
     if (index_html != nil) {
         res.html(index_html);
     } else {

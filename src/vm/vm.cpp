@@ -1,3 +1,4 @@
+#include <iterator>
 #include "raven/vm.hpp"
 #include "raven/bytecode_verifier.hpp"
 #include "numeric_loop.hpp"
@@ -9,6 +10,9 @@
 #include "raven/runtime/iteration.hpp"
 #include "raven/runtime/declared_type.hpp"
 #include "raven/runtime/collection_access.hpp"
+#include "raven/runtime/type_check.hpp"
+#include "raven/concurrency/container_lock.hpp"
+#include "raven/runtime/core_builtin.hpp"
 #include "raven/runtime/memory/cycle_collector.hpp"
 
 namespace raven {
@@ -21,6 +25,10 @@ VM::VM(std::ostream& out) : out_(out) {
     const auto& builtins = bootstrap.globals()->values();
     for (const auto& [name, val] : builtins) {
         globals_[name] = val;
+    }
+    for(std::size_t i=0;i<core_builtin_count;++i){
+        const auto it=globals_.find(std::string(core_builtin_names[i]));
+        if(it!=globals_.end()&&it->second.is_callable())original_core_builtins_[i]=it->second.as_callable();
     }
 
     // Frames store indices, so the vectors can grow with the program.
@@ -36,6 +44,10 @@ VM::VM(std::ostream& out) : out_(out) {
         for (const auto& val : stack_) {
             trace_fn(val);
         }
+        // Callback frames have a dummy function stack slot; retain their
+        // explicit captures for the full invocation as well.
+        for(const auto& frame:frames_)if(frame.function)
+            frame.function->trace_gc_references(trace_fn,[](const Environment&){});
     });
 }
 
@@ -58,7 +70,20 @@ Value VM::pop() {
 
 static thread_local VM* g_active_vm = nullptr;
 
+namespace {
+struct ThreadSafepointScope {
+    ThreadSafepointScope() { SafepointManager::instance().register_thread(); }
+    ~ThreadSafepointScope() { SafepointManager::instance().unregister_thread(); }
+};
+struct ActiveVMGuard {
+    VM* previous = g_active_vm;
+    explicit ActiveVMGuard(VM* vm) { g_active_vm = vm; }
+    ~ActiveVMGuard() { g_active_vm = previous; }
+};
+} // namespace
+
 Value BytecodeFunction::call(Interpreter&, const std::vector<Value>& args) {
+    if(!may_invoke_on_current_thread())throw std::runtime_error("capturing VM closures are thread-confined");
     if (g_active_vm) {
         return g_active_vm->execute_function(*this, args);
     }
@@ -82,6 +107,8 @@ InterpretResult VM::run(const Chunk& chunk) {
         out_ << "Bytecode Verification Error: " << verification.error_message << "\n";
         return InterpretResult::RuntimeError;
     }
+    // Remain registered through error cleanup, not just the dispatch loop.
+    ThreadSafepointScope safepoint_scope;
     for (const auto& c : chunk.constants) {
         if (c.is_callable()) {
             if (auto* fn = dynamic_cast<BytecodeFunction*>(c.as_callable().get())) {
@@ -89,44 +116,63 @@ InterpretResult VM::run(const Chunk& chunk) {
             }
         }
     }
-    VM* prev_vm = g_active_vm;
-    g_active_vm = this;
-    auto res = run_chunk(chunk, 0, 0);
-    g_active_vm = prev_vm;
+    ActiveVMGuard active(this);
+    auto res = run_chunk(chunk, 0, false);
+    // A failed run must not leave call frames or operands for the next run.
+    if (res != InterpretResult::Ok) {
+        frames_.clear();
+        stack_.clear();
+    }
     return res;
 }
 
 Value VM::execute_function(const BytecodeFunction& fn, const std::vector<Value>& args) {
+    if(!fn.may_invoke_on_current_thread())throw std::runtime_error("capturing VM closures are thread-confined");
     if (!fn.chunk()) return Value();
+    if (fn.arity() < 0 || args.size() != static_cast<size_t>(fn.arity())) {
+        throw std::runtime_error("expected " + std::to_string(fn.arity()) +
+                                 " arguments but got " + std::to_string(args.size()) + ".");
+    }
     const Chunk& chunk = *fn.chunk();
 
-    push(Value()); // function slot
-    for (const auto& arg : args) {
-        push(arg);
+    // A native bridge may currently be marked blocked. Re-register before
+    // pushing callback operands, and stay registered through return/unwind.
+    // Keep the return value rooted until registration restoration has finished,
+    // since that restoration may park for another collector.
+    Value result;
+    gc::ScopedRoots result_roots;
+    ThreadSafepointScope safepoint_scope;
+    ActiveVMGuard active(this);
+    const size_t stack_base = stack_.size();
+    const size_t frame_base = frames_.size();
+    if (frame_base > 1000) throw std::runtime_error("call stack overflow.");
+    try {
+        push(Value()); // function slot
+        for (const auto& arg : args) push(arg);
+        frames_.push_back({chunk.code.size(), stack_base + 1,&fn});
+
+        // Errors inside a callback must unwind through the native builtin,
+        // not be mistaken for a successful result popped from its operands.
+        run_chunk(chunk, fn.entry_ip(), true);
+        if (frames_.size() != frame_base || stack_.size() != stack_base + 1) {
+            throw std::runtime_error("callback did not return a value.");
+        }
+        result = pop();
+        result_roots.add(result);
+        return Value(result);
+    } catch (...) {
+        frames_.resize(frame_base);
+        stack_.resize(stack_base);
+        throw;
     }
-
-    size_t target_frame_depth = frames_.size();
-    CallFrame frame;
-    frame.return_ip = chunk.code.size();
-    frame.slots = stack_.size() - args.size();
-    frames_.push_back(frame);
-
-    run_chunk(chunk, fn.entry_ip(), target_frame_depth);
-
-    if (stack_.empty()) return Value();
-    return pop();
 }
 
-InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unused]] size_t target_frame_depth) {
-    struct ThreadSafepointScope {
-        ThreadSafepointScope() {
-            SafepointManager::instance().register_thread();
-        }
-        ~ThreadSafepointScope() {
-            SafepointManager::instance().unregister_thread();
-        }
-    } safepoint_scope;
-
+InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, bool propagate_errors) {
+    auto fail = [&](const std::string& message) -> InterpretResult {
+        if (propagate_errors) throw std::runtime_error(message);
+        out_ << "Runtime error: " << message << "\n";
+        return InterpretResult::RuntimeError;
+    };
     size_t ip = initial_ip;
 
     auto read_byte = [&]() -> uint8_t {
@@ -147,6 +193,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         const size_t end = ip - 3;
         ip -= offset;
         SafepointManager::instance().poll_safepoint();
+        gc::GCRegistry::instance().maybe_collect();
         const size_t base = frames_.empty() ? 0 : frames_.back().slots;
         // Sample periodically so unmatched loops pay no per-iteration decoding cost.
         if ((++backedges & 63u) == 0)
@@ -171,25 +218,14 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         return chunk.constants[read_long_index()];
     };
 
-    auto check_type = [&](uint32_t const_idx) {
-        std::string type_name = chunk.constants[const_idx].as_string();
-        for (char& c : type_name) c = std::tolower(static_cast<unsigned char>(c));
-
-        Value val = pop();
-        bool match = false;
-        if (type_name == "number" || type_name == "num") match = val.is_number();
-        else if (type_name == "string" || type_name == "str") match = val.is_string();
-        else if (type_name == "bool" || type_name == "boolean") match = val.is_bool();
-        else if (type_name == "array" || type_name == "list") match = val.is_array();
-        else if (type_name == "map" || type_name == "dict") match = val.is_map();
-        else if (type_name == "nil" || type_name == "null") match = val.is_nil();
-        else if (type_name == "function" || type_name == "fn" || type_name == "callable") match = val.is_callable();
-        else if (val.is_map()) {
-            auto m = val.as_map();
-            auto it = m->find("__type__");
-            if (it != m->end() && it->second.to_string() == type_name) match = true;
-        }
-        push(Value(match));
+    auto check_type=[&](uint32_t const_idx){
+        const auto& type_name=chunk.constants[const_idx].as_string();
+        Value val=pop();push(Value(value_is_type(val,type_name)));
+    };
+    auto check_type_value=[&]{
+        Value rhs=pop();gc::ScopedRoots rhs_root;rhs_root.add(rhs);
+        const auto type_name=rhs.to_string();
+        Value val=pop();push(Value(value_is_type(val,type_name)));
     };
 
     auto build_array = [&](uint32_t count) {
@@ -211,6 +247,36 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
             map->try_emplace(key.to_string(), std::move(val));
         }
         push(Value(map));
+    };
+
+    auto array_append=[&](bool spread){
+        Value item=pop();
+        if(stack_.empty()||!stack_.back().is_array()||!stack_.back().as_array())
+            throw std::runtime_error("array append requires an array");
+        auto target=stack_.back().as_array();
+        if(spread&&item.is_array()){
+            builtin::array_literal_spread(stack_.back(),item);
+        }else if(spread&&item.is_string()){
+            std::lock_guard lock(concurrency::ContainerLock::get_mutex(target.get()));
+            for(char c:item.as_string())target->emplace_back(std::string(1,c));
+        }else{
+            std::lock_guard lock(concurrency::ContainerLock::get_mutex(target.get()));target->push_back(std::move(item));
+        }
+    };
+    auto map_insert=[&](){
+        Value value=pop();Value key=pop();
+        if(stack_.empty()||!stack_.back().is_map()||!stack_.back().as_map())
+            throw std::runtime_error("map insert requires a map");
+        std::string name=key.to_string();
+        auto target=stack_.back().as_map();
+        std::lock_guard lock(concurrency::ContainerLock::get_mutex(target.get()));
+        (*target)[std::move(name)]=std::move(value);
+    };
+    auto map_spread=[&](){
+        Value item=pop();
+        if(stack_.empty()||!stack_.back().is_map()||!stack_.back().as_map())
+            throw std::runtime_error("map spread requires a map");
+        builtin::map_literal_spread(stack_.back(),item);
     };
 
     // Cache slots, never values. The VM only inserts or overwrites entries,
@@ -246,6 +312,62 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         stack_.pop_back();
     };
 
+    auto fast_core_call_at = [&](std::size_t i,std::size_t argc) {
+        const auto base=stack_.size()-argc-1;
+        auto result=invoke_core_builtin(static_cast<CoreBuiltin>(i),
+            std::span<const Value>(stack_.data()+base+1,argc));
+        if(!result)return false;
+        stack_[base]=std::move(*result);stack_.resize(base+1);return true;
+    };
+    auto perform_call = [&](uint8_t arg_count,std::optional<CoreBuiltin> hint) {
+        SafepointManager::instance().poll_safepoint();
+        gc::GCRegistry::instance().maybe_collect();
+        const auto& callee=stack_at(arg_count);
+        if(!callee.is_callable())throw std::runtime_error("can only call functions.");
+        auto callable=callee.as_callable();
+        if(!callable)throw std::runtime_error("can only call functions.");
+        // Compiler hint is never authority: the callee was resolved BEFORE
+        // args, and its retained identity must match the original builtin.
+        if(hint){const auto i=static_cast<std::size_t>(*hint);
+            if(i<core_builtin_count&&callable.get()==original_core_builtins_[i].get()&&fast_core_call_at(i,arg_count))return;
+        }
+        if(auto* fn=dynamic_cast<BytecodeFunction*>(callable.get())){
+            if(fn->arity()!=arg_count)throw std::runtime_error("expected "+std::to_string(fn->arity())+" arguments but got "+std::to_string(arg_count)+".");
+            if(frames_.size()>1000)throw std::runtime_error("call stack overflow.");
+            if(!fn->may_invoke_on_current_thread())throw std::runtime_error("capturing VM closures are thread-confined");
+            if(fn->chunk()!=&chunk)throw std::runtime_error("direct call targets a different bytecode chunk");
+            frames_.push_back({ip,stack_.size()-arg_count,fn});ip=fn->entry_ip();return;
+        }
+        for(std::size_t i=0;i<core_builtin_count;++i){
+            if(callable.get()!=original_core_builtins_[i].get())continue;
+            if(fast_core_call_at(i,arg_count))return;
+            break;
+        }
+        const int expected=callable->arity();
+        if(expected>=0&&static_cast<int>(arg_count)!=expected)throw std::runtime_error("expected "+std::to_string(expected)+" arguments but got "+std::to_string(arg_count)+".");
+        // The stack no longer owns the dynamic callable after discard().
+        // Keep its explicit captured values reachable throughout invocation.
+        Value callee_value(callable);
+        gc::ScopedRoot callee_root(callee_value);
+        std::vector<Value> args(arg_count);
+        for(int i=arg_count-1;i>=0;--i)args[i]=pop();
+        gc::ScopedRoots argument_roots;for(const auto& arg:args)argument_roots.add(arg);
+        discard();
+        if(!native_interp_){
+            native_interp_=std::make_unique<Interpreter>(out_);
+            for(const auto& [k,v]:globals_)native_interp_->globals()->define(k,v);
+        }
+        if(callable->requires_active_mutator())push(callable->call(*native_interp_,args));
+        else {
+            try {SafepointManager::instance().enter_native();Value result=callable->call(*native_interp_,args);SafepointManager::instance().exit_native();push(std::move(result));}
+            catch(...){SafepointManager::instance().exit_native();throw;}
+        }
+    };
+    auto call_core = [&](uint8_t raw){
+        if(raw>=core_builtin_count)throw std::runtime_error("invalid guarded builtin operand");
+        perform_call(static_cast<uint8_t>(core_builtin_arities[raw]),static_cast<CoreBuiltin>(raw));
+    };
+
     // Both dispatch paths reduce two operands directly into the left slot.
     // Consume operands on errors too, matching the original two pops.
     auto binary = [&](auto operation) {
@@ -266,6 +388,22 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
 
     auto index_get = [](const Value& obj, const Value& idx) {
         return collection_index_get(obj, idx);
+    };
+    auto destructure_array_get=[](const Value& obj,const Value& index){
+        if(!index.is_number()||!std::isfinite(index.as_number())||index.as_number()<0||
+           index.as_number()>=(1u<<24)||std::trunc(index.as_number())!=index.as_number())
+            throw std::runtime_error("invalid destructuring array index");
+        return destructure_array_element(obj,static_cast<size_t>(index.as_number()));
+    };
+    auto destructure_map_get=[](const Value& obj,const Value& key){
+        if(!key.is_string())throw std::runtime_error("invalid destructuring map key");
+        return destructure_map_element(obj,key.as_string());
+    };
+    // Keep the original source below the key; do not duplicate a
+    // potentially large string for each bound byte.
+    auto destructure_load=[&](auto operation){
+        if(stack_.size()<2)throw std::runtime_error("destructuring stack underflow");
+        stack_.back()=operation(stack_[stack_.size()-2],stack_.back());
     };
     auto index_get_optional = [](const Value& obj, const Value& idx) {
         return collection_index_get(obj, idx, true);
@@ -295,15 +433,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
     auto add = [](const Value& a, const Value& b) -> Value {
         if (a.is_number() && b.is_number()) return a.as_number() + b.as_number();
         if (a.is_string() || b.is_string()) return a.to_string() + b.to_string();
-        if (a.is_array() && b.is_array()) {
-            const auto lhs = a.as_array();
-            const auto rhs = b.as_array();
-            auto result = std::make_shared<std::vector<Value>>();
-            result->reserve(lhs->size() + rhs->size());
-            result->insert(result->end(), lhs->begin(), lhs->end());
-            result->insert(result->end(), rhs->begin(), rhs->end());
-            return Value(std::move(result));
-        }
+        if(a.is_array()&&b.is_array())return builtin::array_concat(a,b);
         throw std::runtime_error("operands must be numbers or strings.");
     };
 
@@ -316,6 +446,46 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         return std::fmod(a.as_number(), b.as_number());
     };
 
+    auto local_slot=[&](uint8_t index)->Value&{
+        const auto base=frames_.empty()?0:frames_.back().slots;
+        return stack_.at(base+index);
+    };
+    auto local_value=[&](uint8_t index)->Value&{
+        auto& slot=local_slot(index);
+        if(slot.is_callable())if(auto* cell=dynamic_cast<BytecodeCell*>(slot.as_callable().get()))return cell->value();
+        return slot;
+    };
+    auto upvalue_cell=[&](uint8_t index)->std::shared_ptr<BytecodeCell>{
+        if(frames_.empty()||!frames_.back().function)throw std::runtime_error("upvalue outside a closure frame");
+        const auto& captures=frames_.back().function->captures();
+        if(index>=captures.size()||!captures[index])throw std::runtime_error("upvalue index out of bounds");
+        return captures[index];
+    };
+    auto make_closure=[&](){
+        const auto function_index=read_long_index(),descriptor_index=read_long_index();
+        auto* fn=dynamic_cast<BytecodeFunction*>(chunk.constants.at(function_index).as_callable().get());
+        if(!fn)throw std::runtime_error("invalid closure function template");
+        const auto& descriptors=chunk.constants.at(descriptor_index).as_string();
+        std::vector<std::shared_ptr<BytecodeCell>> captures;captures.reserve(descriptors.size()/2);
+        for(size_t i=0;i<descriptors.size();i+=2){
+            const auto source=static_cast<uint8_t>(descriptors[i]),index=static_cast<uint8_t>(descriptors[i+1]);
+            if(source==0){
+                auto& slot=local_slot(index);
+                std::shared_ptr<BytecodeCell> cell;
+                if(slot.is_callable())cell=std::dynamic_pointer_cast<BytecodeCell>(slot.as_callable());
+                if(!cell){
+                    cell=std::make_shared<BytecodeCell>(slot);
+                    gc::GCRegistry::instance().track_lexical_cell(cell);
+                    slot=Value(cell);
+                }
+                captures.push_back(std::move(cell));
+            }else if(source==1)captures.push_back(upvalue_cell(index));
+            else throw std::runtime_error("invalid closure capture source");
+        }
+        push(Value(std::make_shared<BytecodeFunction>(fn->name(),fn->arity(),fn->entry_ip(),&chunk,std::move(captures))));
+    };
+    // Numeric loop/JIT fast paths require raw numeric stack slots; captured
+    // cells are callable Values, so their guards reject these slots.
     // Fuse load + short constant or local + numeric operation without rewriting bytecode.
     // Only consume the next instructions after all guards have succeeded.
     auto load = [&](const Value& value) {
@@ -524,6 +694,18 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         &&op_PropertyGetOptional, // 61
         &&op_PropertySet, // 62
         &&op_SliceChecked, // 63
+        &&op_CallCore, // 64
+        &&op_MakeClosure, // 65
+        &&op_GetUpvalue, // 66
+        &&op_SetUpvalue, // 67
+        &&op_RebindLocal, // 68
+        &&op_ArrayAppend, // 69
+        &&op_ArraySpread, // 70
+        &&op_MapInsert, // 71
+        &&op_MapSpread, // 72
+        &&op_DestructureArrayGet, // 73
+        &&op_DestructureMapGet, // 74
+        &&op_CheckTypeValue, // 75
     };
 
 #define DISPATCH()                                      \
@@ -670,8 +852,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         {
         
                         uint8_t slot = read_byte();
-                        size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                        load(stack_.at(base + slot));
+                        load(local_value(slot));
         }
         DISPATCH();
     }
@@ -680,8 +861,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         {
         
                         uint8_t slot = read_byte();
-                        size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                        store(stack_.at(base + slot));
+                        store(local_value(slot));
         }
         DISPATCH();
     }
@@ -748,126 +928,48 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
     op_PropertySet: index_set(true); DISPATCH();
 
     op_Length: {
-        {
-        
-                        Value val = pop();
-                        if (val.is_array()) {
-                            push(Value(static_cast<double>(val.as_array()->size())));
-                        } else if (val.is_map()) {
-                            push(Value(static_cast<double>(val.as_map()->size())));
-                        } else if (val.is_string()) {
-                            push(Value(static_cast<double>(val.as_string().size())));
-                        } else {
-                            push(Value(0.0));
-                        }
-        }
+        push(builtin::length(pop()));
         DISPATCH();
     }
 
     op_ArrayPush: {
+        // Computed goto does not unwind C++ automatic objects. End the
+        // lifetime of popped Values before transferring to another opcode.
         {
-        
-                        Value val = pop();
-                        Value arr = pop();
-                        if (arr.is_array()) {
-                            arr.as_array()->push_back(val);
-                            push(Value());
-                        } else {
-                            push(Value());
-                        }
+            Value value=pop();Value arr=pop();push(builtin::array_push(arr,value));
         }
         DISPATCH();
     }
 
     op_ArrayPop: {
-        {
-        
-                        Value arr = pop();
-                        if (arr.is_array() && !arr.as_array()->empty()) {
-                            Value last = arr.as_array()->back();
-                            arr.as_array()->pop_back();
-                            push(last);
-                        } else {
-                            push(Value());
-                        }
-        }
+        push(builtin::array_pop(pop()));
         DISPATCH();
     }
 
     op_ArrayReverse: {
-        {
-        
-                        Value arr = pop();
-                        if (arr.is_array()) {
-                            auto result = std::make_shared<std::vector<Value>>(
-                                arr.as_array()->rbegin(), arr.as_array()->rend());
-                            push(Value(result));
-                        } else {
-                            push(arr);
-                        }
-        }
+        push(builtin::array_reverse(pop()));
         DISPATCH();
     }
 
     op_MapKeys: {
-        {
-        
-                        Value map = pop();
-                        auto result = std::make_shared<std::vector<Value>>();
-                        if (map.is_map()) {
-                            for (auto& [k, v] : *map.as_map()) {
-                                result->push_back(Value(k));
-                            }
-                        }
-                        push(Value(result));
-        }
+        push(builtin::map_keys(pop()));
         DISPATCH();
     }
 
     op_MapValues: {
-        {
-        
-                        Value map = pop();
-                        auto result = std::make_shared<std::vector<Value>>();
-                        if (map.is_map()) {
-                            for (auto& [k, v] : *map.as_map()) {
-                                result->push_back(v);
-                            }
-                        }
-                        push(Value(result));
-        }
+        push(builtin::map_values(pop()));
         DISPATCH();
     }
 
     op_MapHasKey: {
         {
-        
-                        Value key = pop();
-                        Value map = pop();
-                        if (map.is_map()) {
-                            push(Value(map.as_map()->count(key.to_string()) > 0));
-                        } else {
-                            push(Value(false));
-                        }
+            Value key=pop();Value map=pop();push(builtin::map_contains(map,key));
         }
         DISPATCH();
     }
 
     op_TypeOf: {
-        {
-        
-                        Value val = pop();
-                        std::string type_str;
-                        if (val.is_nil()) type_str = "nil";
-                        else if (val.is_bool()) type_str = "bool";
-                        else if (val.is_number()) type_str = "number";
-                        else if (val.is_string()) type_str = "string";
-                        else if (val.is_array()) type_str = "array";
-                        else if (val.is_map()) type_str = "map";
-                        else if (val.is_callable()) type_str = "function";
-                        else type_str = "unknown";
-                        push(Value(type_str));
-        }
+        push(Value(pop().type_name()));
         DISPATCH();
     }
 
@@ -884,19 +986,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
         {
         
                         Value val = pop();
-                        if (val.is_number()) {
-                            push(val);
-                        } else if (val.is_string()) {
-                            try {
-                                push(Value(std::stod(val.as_string())));
-                            } catch (...) {
-                                push(Value(0.0));
-                            }
-                        } else if (val.is_bool()) {
-                            push(Value(val.as_bool() ? 1.0 : 0.0));
-                        } else {
-                            push(Value(0.0));
-                        }
+                        push(convert_number(val));
         }
         DISPATCH();
     }
@@ -911,67 +1001,20 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
     op_CheckTypeLong:
         check_type(read_long_index());
         DISPATCH();
+    op_CheckTypeValue: check_type_value(); DISPATCH();
 
-    op_Call: {
-        {
-        
-                        SafepointManager::instance().poll_safepoint();
-                        uint8_t arg_count = read_byte();
-                        const auto& callee = stack_at(arg_count);
-                        if (!callee.is_callable()) {
-                            out_ << "Runtime error: can only call functions.\n";
-                            return InterpretResult::RuntimeError;
-                        }
-                        auto* fn = dynamic_cast<BytecodeFunction*>(callee.as_callable().get());
-                        if (fn) {
-                            if (fn->arity() != arg_count) {
-                                out_ << "Runtime error: expected " << fn->arity() << " arguments but got " << static_cast<int>(arg_count) << ".\n";
-                                return InterpretResult::RuntimeError;
-                            }
-                            if (frames_.size() > 1000) {
-                                out_ << "Runtime error: call stack overflow.\n";
-                                return InterpretResult::RuntimeError;
-                            }
-                            CallFrame frame;
-                            frame.return_ip = ip;
-                            frame.slots = stack_.size() - arg_count;
-                            frames_.push_back(frame);
-                            ip = fn->entry_ip();
-                        } else {
-                            auto callable = callee.as_callable();
-                            int expected = callable->arity();
-                            if (expected >= 0 && static_cast<int>(arg_count) != expected) {
-                                out_ << "Runtime error: expected " << expected
-                                     << " arguments but got " << static_cast<int>(arg_count) << ".\n";
-                                return InterpretResult::RuntimeError;
-                            }
-        
-                            std::vector<Value> args(arg_count);
-                            for (int i = arg_count - 1; i >= 0; --i) {
-                                args[i] = pop();
-                            }
-                            discard(); // callable is retained by the local shared_ptr
-        
-                            if (!native_interp_) {
-                                native_interp_ = std::make_unique<Interpreter>(out_);
-                                for (const auto& [k, v] : globals_) {
-                                    native_interp_->globals()->define(k, v);
-                                }
-                            }
-                            try {
-                                SafepointManager::instance().enter_native();
-                                Value result = callable->call(*native_interp_, args);
-                                SafepointManager::instance().exit_native();
-                                push(std::move(result));
-                            } catch (const std::exception& e) {
-                                SafepointManager::instance().exit_native();
-                                out_ << "Runtime error: " << e.what() << "\n";
-                                return InterpretResult::RuntimeError;
-                            }
-                        }
-        }
-        DISPATCH();
-    }
+    op_Call: perform_call(read_byte(),std::nullopt); DISPATCH();
+    op_CallCore: call_core(read_byte()); DISPATCH();
+    op_MakeClosure: make_closure(); DISPATCH();
+    op_GetUpvalue: load(upvalue_cell(read_byte())->value()); DISPATCH();
+    op_SetUpvalue: store(upvalue_cell(read_byte())->value()); DISPATCH();
+    op_RebindLocal: store(local_slot(read_byte())); DISPATCH();
+    op_ArrayAppend: array_append(false); DISPATCH();
+    op_ArraySpread: array_append(true); DISPATCH();
+    op_MapInsert: map_insert(); DISPATCH();
+    op_MapSpread: map_spread(); DISPATCH();
+    op_DestructureArrayGet: destructure_load(destructure_array_get); DISPATCH();
+    op_DestructureMapGet: destructure_load(destructure_map_get); DISPATCH();
 
     op_Return:
         if (!return_to_caller()) return InterpretResult::Ok;
@@ -979,8 +1022,7 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, [[maybe_unu
 
 vm_exit_ok:;
     } catch (const std::exception& e) {
-        out_ << "Runtime error: " << e.what() << "\n";
-        return InterpretResult::RuntimeError;
+        return fail(e.what());
     }
 
 #undef DISPATCH
@@ -1085,14 +1127,12 @@ vm_exit_ok:;
                 break;
             case OpCode::GetLocal: {
                 uint8_t slot = read_byte();
-                size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                load(stack_.at(base + slot));
+                load(local_value(slot));
                 break;
             }
             case OpCode::SetLocal: {
                 uint8_t slot = read_byte();
-                size_t base = frames_.empty() ? 0 : frames_.back().slots;
-                store(stack_.at(base + slot));
+                store(local_value(slot));
                 break;
             }
             case OpCode::JumpIfFalse: {
@@ -1138,95 +1178,35 @@ vm_exit_ok:;
             case OpCode::IndexSet: index_set(false); break;
             case OpCode::PropertySet: index_set(true); break;
             case OpCode::Length: {
-                Value val = pop();
-                if (val.is_array()) {
-                    push(Value(static_cast<double>(val.as_array()->size())));
-                } else if (val.is_map()) {
-                    push(Value(static_cast<double>(val.as_map()->size())));
-                } else if (val.is_string()) {
-                    push(Value(static_cast<double>(val.as_string().size())));
-                } else {
-                    push(Value(0.0));
-                }
+                push(builtin::length(pop()));
                 break;
             }
             case OpCode::ArrayPush: {
-                Value val = pop();
-                Value arr = pop();
-                if (arr.is_array()) {
-                    arr.as_array()->push_back(val);
-                    push(Value());
-                } else {
-                    push(Value());
-                }
+                Value value=pop();Value arr=pop();push(builtin::array_push(arr,value));
                 break;
             }
             case OpCode::ArrayPop: {
-                Value arr = pop();
-                if (arr.is_array() && !arr.as_array()->empty()) {
-                    Value last = arr.as_array()->back();
-                    arr.as_array()->pop_back();
-                    push(last);
-                } else {
-                    push(Value());
-                }
+                push(builtin::array_pop(pop()));
                 break;
             }
             case OpCode::ArrayReverse: {
-                Value arr = pop();
-                if (arr.is_array()) {
-                    auto result = std::make_shared<std::vector<Value>>(
-                        arr.as_array()->rbegin(), arr.as_array()->rend());
-                    push(Value(result));
-                } else {
-                    push(arr);
-                }
+                push(builtin::array_reverse(pop()));
                 break;
             }
             case OpCode::MapKeys: {
-                Value map = pop();
-                auto result = std::make_shared<std::vector<Value>>();
-                if (map.is_map()) {
-                    for (auto& [k, v] : *map.as_map()) {
-                        result->push_back(Value(k));
-                    }
-                }
-                push(Value(result));
+                push(builtin::map_keys(pop()));
                 break;
             }
             case OpCode::MapValues: {
-                Value map = pop();
-                auto result = std::make_shared<std::vector<Value>>();
-                if (map.is_map()) {
-                    for (auto& [k, v] : *map.as_map()) {
-                        result->push_back(v);
-                    }
-                }
-                push(Value(result));
+                push(builtin::map_values(pop()));
                 break;
             }
             case OpCode::MapHasKey: {
-                Value key = pop();
-                Value map = pop();
-                if (map.is_map()) {
-                    push(Value(map.as_map()->count(key.to_string()) > 0));
-                } else {
-                    push(Value(false));
-                }
+                Value key=pop();Value map=pop();push(builtin::map_contains(map,key));
                 break;
             }
             case OpCode::TypeOf: {
-                Value val = pop();
-                std::string type_str;
-                if (val.is_nil()) type_str = "nil";
-                else if (val.is_bool()) type_str = "bool";
-                else if (val.is_number()) type_str = "number";
-                else if (val.is_string()) type_str = "string";
-                else if (val.is_array()) type_str = "array";
-                else if (val.is_map()) type_str = "map";
-                else if (val.is_callable()) type_str = "function";
-                else type_str = "unknown";
-                push(Value(type_str));
+                push(Value(pop().type_name()));
                 break;
             }
             case OpCode::ToString: {
@@ -1236,19 +1216,7 @@ vm_exit_ok:;
             }
             case OpCode::ToNumber: {
                 Value val = pop();
-                if (val.is_number()) {
-                    push(val);
-                } else if (val.is_string()) {
-                    try {
-                        push(Value(std::stod(val.as_string())));
-                    } catch (...) {
-                        push(Value(0.0));
-                    }
-                } else if (val.is_bool()) {
-                    push(Value(val.as_bool() ? 1.0 : 0.0));
-                } else {
-                    push(Value(0.0));
-                }
+                push(convert_number(val));
                 break;
             }
             case OpCode::Slice: slice(-1); break;
@@ -1259,71 +1227,26 @@ vm_exit_ok:;
             case OpCode::CheckTypeLong:
                 check_type(read_long_index());
                 break;
-            case OpCode::Call: {
-                SafepointManager::instance().poll_safepoint();
-                uint8_t arg_count = read_byte();
-                const auto& callee = stack_at(arg_count);
-                if (!callee.is_callable()) {
-                    out_ << "Runtime error: can only call functions.\n";
-                    return InterpretResult::RuntimeError;
-                }
-                auto* fn = dynamic_cast<BytecodeFunction*>(callee.as_callable().get());
-                if (fn) {
-                    if (fn->arity() != arg_count) {
-                        out_ << "Runtime error: expected " << fn->arity() << " arguments but got " << static_cast<int>(arg_count) << ".\n";
-                        return InterpretResult::RuntimeError;
-                    }
-                    if (frames_.size() > 1000) {
-                        out_ << "Runtime error: call stack overflow.\n";
-                        return InterpretResult::RuntimeError;
-                    }
-                    CallFrame frame;
-                    frame.return_ip = ip;
-                    frame.slots = stack_.size() - arg_count;
-                    frames_.push_back(frame);
-                    ip = fn->entry_ip();
-                } else {
-                    auto callable = callee.as_callable();
-                    int expected = callable->arity();
-                    if (expected >= 0 && static_cast<int>(arg_count) != expected) {
-                        out_ << "Runtime error: expected " << expected
-                             << " arguments but got " << static_cast<int>(arg_count) << ".\n";
-                        return InterpretResult::RuntimeError;
-                    }
-
-                    std::vector<Value> args(arg_count);
-                    for (int i = arg_count - 1; i >= 0; --i) {
-                        args[i] = pop();
-                    }
-                    discard(); // callable is retained by the local shared_ptr
-
-                    if (!native_interp_) {
-                        native_interp_ = std::make_unique<Interpreter>(out_);
-                        for (const auto& [k, v] : globals_) {
-                            native_interp_->globals()->define(k, v);
-                        }
-                    }
-                    try {
-                        SafepointManager::instance().enter_native();
-                        Value result = callable->call(*native_interp_, args);
-                        SafepointManager::instance().exit_native();
-                        push(std::move(result));
-                    } catch (const std::exception& e) {
-                        SafepointManager::instance().exit_native();
-                        out_ << "Runtime error: " << e.what() << "\n";
-                        return InterpretResult::RuntimeError;
-                    }
-                }
-                break;
-            }
+            case OpCode::CheckTypeValue: check_type_value(); break;
+            case OpCode::Call: perform_call(read_byte(),std::nullopt); break;
+            case OpCode::CallCore: call_core(read_byte()); break;
+            case OpCode::MakeClosure: make_closure(); break;
+            case OpCode::GetUpvalue: load(upvalue_cell(read_byte())->value()); break;
+            case OpCode::SetUpvalue: store(upvalue_cell(read_byte())->value()); break;
+            case OpCode::RebindLocal: store(local_slot(read_byte())); break;
+            case OpCode::ArrayAppend: array_append(false); break;
+            case OpCode::ArraySpread: array_append(true); break;
+            case OpCode::MapInsert: map_insert(); break;
+            case OpCode::MapSpread: map_spread(); break;
+            case OpCode::DestructureArrayGet: destructure_load(destructure_array_get); break;
+            case OpCode::DestructureMapGet: destructure_load(destructure_map_get); break;
             case OpCode::Return:
                 if (!return_to_caller()) return InterpretResult::Ok;
                 break;
         }
     }
     } catch (const std::exception& e) {
-        out_ << "Runtime error: " << e.what() << "\n";
-        return InterpretResult::RuntimeError;
+        return fail(e.what());
     }
 #endif // threaded vs switch dispatch
 

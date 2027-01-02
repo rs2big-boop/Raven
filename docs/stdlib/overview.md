@@ -44,7 +44,7 @@ import "stdlib/encoding/json";
 |---------|-------------|-------------|
 | **encoding/json** | `stdlib/encoding/json` | JSON encoding/decoding |
 | **encoding/base64** | `stdlib/encoding/base64` | Base64 encoding/decoding |
-| **encoding/csv** | `stdlib/encoding/csv` | CSV parsing |
+| **encoding/csv** | `stdlib/encoding/csv` | CSV parsing and writing, including quoted fields |
 
 ### Networking
 
@@ -120,21 +120,21 @@ These functions are always available without any import:
 | `min` | `min(a, b)` | Minimum of two values |
 | `max` | `max(a, b)` | Maximum of two values |
 | `clamp` | `clamp(v, lo, hi)` | Clamp value to range |
-| `gcd` | `gcd(a, b)` | Greatest common divisor |
-| `lcm` | `lcm(a, b)` | Least common multiple |
+| `gcd` | `gcd(a, b)` | Nonnegative greatest common divisor of truncated signed 64-bit inputs |
+| `lcm` | `lcm(a, b)` | Nonnegative least common multiple; error if magnitude exceeds 2^63 |
 | `sin` / `cos` / `tan` | `sin(x)` | Trigonometry |
 | `log` / `exp` | `log(x)` | Logarithm / exponential |
 | `rand` | `rand()` | Random float [0, 1) |
-| `rand_int` | `rand_int(lo, hi)` | Random integer in range |
+| `rand_int` | `rand_int(lo, hi)` | Inclusive random integer, finite bounds within ±2^53, truncated toward zero |
 
 ### Collections
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `len` | `len(v)` | Length of string/array/map |
-| `range` | `range(n)` | Array [0..n-1] |
+| `range` | `range(start, end)` | Finite ascending unit-step sequence, end exclusive, up to 1,000,000 elements |
 | `push` | `push(arr, v)` | Append to array |
 | `pop` | `pop(arr)` | Remove last element |
-| `slice` | `slice(arr, from, to)` | Sub-array/sub-string |
+| `slice` | `slice(arr, from, to)` | Sub-array/sub-string, same finite bounds and clipping as slice expressions |
 | `keys` | `keys(map)` | Map keys as array |
 | `values` | `values(map)` | Map values as array |
 | `sort_arr` | `sort_arr(arr)` | Sort array in-place |
@@ -176,7 +176,7 @@ These functions are always available without any import:
 | `pad_left` | `pad_left(s, w, ch)` | Left-pad string |
 | `pad_right` | `pad_right(s, w, ch)` | Right-pad string |
 | `char_code` | `char_code(s)` | Char to ASCII code |
-| `char` | `char(n)` | ASCII code to char |
+| `char` | `char(n)` | Byte code 0–255 to char |
 | `is_digit` | `is_digit(c)` | Is digit char |
 | `is_alpha` | `is_alpha(c)` | Is alpha char |
 | `is_upper` | `is_upper(c)` | Is uppercase char |
@@ -187,7 +187,7 @@ These functions are always available without any import:
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `time` | `time()` | Unix timestamp (milliseconds) |
-| `sleep` | `sleep(ms)` | Sleep milliseconds |
+| `sleep` | `sleep(ms)` | Sleep 0–86,400,000 milliseconds (maximum 24 hours) |
 | `env` | `env(name)` | Environment variable |
 | `exec` | `exec(cmd)` | Run shell command |
 | `panic` | `panic(msg)` | Throw fatal error |
@@ -196,11 +196,49 @@ These functions are always available without any import:
 ### JSON / Encoding
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `to_json` | `to_json(v)` | Encode to JSON string |
-| `parse_json` | `parse_json(s)` | Parse JSON string |
+| `to_json` | `to_json(v)` | Encode standard JSON data (finite numbers, UTF-8 strings, arrays and maps) |
+| `parse_json` | `parse_json(s)` | Parse one complete JSON document |
+| `to_csv` | `to_csv(rows)` | Encode comma-separated records |
+| `parse_csv` | `parse_csv(s)` | Parse records into arrays of strings |
+
+CSV accepts LF, CRLF and CR record endings, quoted commas/newlines,
+doubled quotes and empty fields. It preserves whitespace and bytes rather
+than trimming or guessing types; physically blank records are skipped.
+The writer uses LF between records (no final line ending), quotes fields
+when required, and quotes a sole empty field so it is distinct from an
+empty document. Rows must contain at least one field. Strings, finite
+numbers, booleans and nil are accepted; non-scalar cells are rejected.
+Both functions limit documents to 64 MiB and one million fields.
+The `stdlib/encoding/csv` wrappers `csv_read_all` and `csv_write_all`
+use the same codec. CSV values are not automatically sanitized for use
+as spreadsheet formulas.
+
+The JSON codec uses allocation-free decimal conversion when the host C++
+standard library supports floating-point `charconv`, otherwise it uses the
+classic-locale stream path. Both preserve finite double round-trips.
+To measure numeric conversion in a release build, build the optional
+`json_codec_bench` CMake target; it validates every round-trip and reports
+a byte checksum along with elapsed time.
 | `base64_encode` | `base64_encode(s)` | Base64 encode |
-| `base64_decode` | `base64_decode(s)` | Base64 decode |
+| `base64_decode` | `base64_decode(s)` | Strict base64 decoding, including wrapped or valid unpadded input |
+| `hex_encode` | `hex_encode(s)` | Lowercase hexadecimal encoding |
+| `hex_decode` | `hex_decode(s)` | Strict even-length hexadecimal decoding |
+
+Binary encodings preserve arbitrary bytes, including NUL. Base64 uses the
+standard alphabet with output padding, accepts canonical padded and valid
+unpadded data, and ignores ASCII spaces, tabs, CR and LF. Invalid alphabet,
+padding and nonzero unused tail bits are errors. Hex input may use uppercase
+or lowercase digits, but not separators or an odd digit count. Both input
+and output are bounded to 64 MiB.
 | `hash` | `hash(s)` | FNV-64 hash |
+
+JSON numbers use Raven's double precision, with round-trip decimal output.
+Both functions are locale-independent and support Unicode escapes, including
+surrogate pairs. Object member names and string values are escaped correctly;
+duplicate object keys use the last value. Non-finite numbers, non-JSON data,
+invalid UTF-8, cyclic containers and malformed JSON raise runtime errors.
+Documents are limited to 64 MiB and 256 nested arrays/objects. Shared acyclic
+containers can be encoded multiple times. Map member order is unspecified.
 
 ### Regex
 | Function | Signature | Description |
