@@ -979,7 +979,9 @@ void clear(Handle id,Color color) {
     c.reset_depth();
 }
 void pixel(Handle id,int x,int y,Color color) {
-    auto& e=engine(); std::lock_guard lock(e.mutex); e.get_write(id).set(x,y,color);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(x<0||y<0||x>=c.width||y>=c.height)return;
+    c.set(x,y,color);c.mark_ui(UiDamage{x,y,1,1});
 }
 Color get_pixel(Handle id,int x,int y) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);
@@ -1000,7 +1002,14 @@ void fill_rect(Canvas& c,int x,int y,int w,int h,Color color) {
 }
 }
 void rectangle(Handle id,int x,int y,int w,int h,Color color) {
-    auto& e=engine();std::lock_guard lock(e.mutex);fill_rect(e.get_write(id),x,y,w,h,color);
+    if(w<0||h<0)throw std::runtime_error("Rectangle dimensions must be nonnegative.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    const int x0=std::max(x,0),y0=std::max(y,0);
+    const auto x1=std::min<std::int64_t>(c.width,static_cast<std::int64_t>(x)+w);
+    const auto y1=std::min<std::int64_t>(c.height,static_cast<std::int64_t>(y)+h);
+    if(x0>=x1||y0>=y1)return;
+    const int width=static_cast<int>(x1-x0),height=static_cast<int>(y1-y0);
+    fill_rect(c,x0,y0,width,height,color);c.mark_ui(UiDamage{x0,y0,width,height});
 }
 void rounded_rectangle(Handle id,int x,int y,int w,int h,int radius,Color color) {
     if(w<1||h<1||w>4096||h>4096||radius<0||radius>4096)
@@ -1039,7 +1048,7 @@ void rounded_rectangle(Handle id,int x,int y,int w,int h,int radius,Color color)
     if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
 }
 void line(Handle id,int ax,int ay,int bx,int by,Color color) {
-    auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get_write(id);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     double x0=ax,y0=ay,x1=bx,y1=by;
     if(!clip(x0,y0,x1,y1,c.width,c.height))return;
     int x=std::clamp(static_cast<int>(std::lround(x0)),0,c.width-1);
@@ -1047,6 +1056,7 @@ void line(Handle id,int ax,int ay,int bx,int by,Color color) {
     const int end_x=std::clamp(static_cast<int>(std::lround(x1)),0,c.width-1);
     const int end_y=std::clamp(static_cast<int>(std::lround(y1)),0,c.height-1);
     const int dx=std::abs(end_x-x),dy=-std::abs(end_y-y),sx=x<end_x?1:-1,sy=y<end_y?1:-1;
+    c.mark_ui(UiDamage{std::min(x,end_x),std::min(y,end_y),dx+1,1-dy});
     int err=dx+dy;
     for(;;){c.set(x,y,color);if(x==end_x&&y==end_y)break;const int twice=2*err;if(twice>=dy){err+=dy;x+=sx;}if(twice<=dx){err+=dx;y+=sy;}}
 }

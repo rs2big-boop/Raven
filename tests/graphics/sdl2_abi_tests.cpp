@@ -552,13 +552,13 @@ TEST(GraphicsSDL2ABI, PartialTextureUploadMatchesCanvasAndHandlesReset) {
     stats=gfx::present_stats(window);EXPECT_EQ(stats.partial_uploads,1u);EXPECT_EQ(stats.last_upload_pixels,4800u);
     gfx::present(window);verify();stats=gfx::present_stats(window);EXPECT_EQ(stats.skipped_uploads,1u);EXPECT_EQ(stats.last_upload_pixels,0u);
     gfx::pixel(window,119,79,{22,33,44});gfx::present(window);verify();
-    stats=gfx::present_stats(window);EXPECT_EQ(stats.full_uploads,2u);EXPECT_EQ(stats.last_upload_pixels,9600u);
+    stats=gfx::present_stats(window);EXPECT_EQ(stats.full_uploads,1u);EXPECT_EQ(stats.partial_uploads,2u);EXPECT_EQ(stats.last_upload_pixels,1u);
     EXPECT_TRUE(ui::render(t,window)); // automatic canvas revision invalidation
     EXPECT_EQ(ui::stats(t).last_paint_pixels,9600u);gfx::present(window);verify();
     SDL_Event reset{};reset.type=SDL_RENDER_DEVICE_RESET;ASSERT_EQ(SDL_PushEvent(&reset),1);
     gfx::poll(window);gfx::present(window);verify();
-    stats=gfx::present_stats(window);EXPECT_EQ(stats.full_uploads,4u);EXPECT_EQ(stats.last_upload_pixels,9600u);
-    EXPECT_EQ(stats.uploaded_pixels,4u*9600+4800);
+    stats=gfx::present_stats(window);EXPECT_EQ(stats.full_uploads,3u);EXPECT_EQ(stats.last_upload_pixels,9600u);
+    EXPECT_EQ(stats.uploaded_pixels,3u*9600+4800+1);
 }
 
 TEST(GraphicsSDL2ABI, PresentStatsBuiltinMatchesInterpreterAndVM) {
@@ -1092,4 +1092,23 @@ TEST(GraphicsSDL2ABI, MultiWidgetDamagePaintAndUploadStayDisjoint){
     ASSERT_NE(native,nullptr);auto* renderer=SDL_GetRenderer(native);ASSERT_NE(renderer,nullptr);
     std::vector<gfx::Color> pixels(200*120);ASSERT_EQ(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_RGBA32,pixels.data(),200*4),0);
     for(int y=0;y<120;++y)for(int x=0;x<200;++x)ASSERT_EQ(pixels[y*200+x],gfx::get_pixel(w,x,y));
+}
+
+TEST(GraphicsSDL2ABI, ImmediatePrimitiveDamageClipsAndReadsBackExactly){
+    auto w=gfx::open_window("Raven primitive damage",120,80,false,gfx::RendererMode::Software);
+    struct Guard{gfx::Handle w;~Guard(){gfx::close(w);}} guard{w};
+    gfx::clear(w,{4,7,9});gfx::present(w);const auto rev=gfx::canvas_revision(w);
+    gfx::pixel(w,100,70,{200,10,30});
+    gfx::rectangle(w,-2,5,8,4,{80,120,150});
+    gfx::line(w,60,20,66,20,{30,210,40});
+    gfx::line(w,-20,-10,-10,-5,{255,0,0});
+    gfx::rectangle(w,0,0,0,30,{255,0,0});gfx::pixel(w,-1,0,{255,0,0});
+    EXPECT_THROW(gfx::rectangle(w,0,0,-1,2,{0,0,0}),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(w),rev+3);gfx::present(w);
+    const auto stats=gfx::present_stats(w);EXPECT_EQ(stats.partial_uploads,1u);EXPECT_EQ(stats.last_upload_pixels,32u);EXPECT_EQ(stats.last_upload_rectangles,3u);
+    SDL_Window* native=nullptr;for(Uint32 id=1;id<=4096&&!native;++id){auto* c=SDL_GetWindowFromID(id);if(c&&std::string_view(SDL_GetWindowTitle(c))=="Raven primitive damage")native=c;}
+    ASSERT_NE(native,nullptr);auto* renderer=SDL_GetRenderer(native);ASSERT_NE(renderer,nullptr);
+    std::vector<gfx::Color> pixels(120*80);ASSERT_EQ(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_RGBA32,pixels.data(),120*4),0);
+    for(int y=0;y<80;++y)for(int x=0;x<120;++x)ASSERT_EQ(pixels[y*120+x],gfx::get_pixel(w,x,y));
+    gfx::present(w);EXPECT_EQ(gfx::present_stats(w).last_upload_pixels,0u);
 }

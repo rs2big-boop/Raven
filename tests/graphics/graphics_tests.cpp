@@ -5915,3 +5915,17 @@ TEST(GraphicsTest, RoundedRgbaRectangleBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[0, 0, 0, 0] [30, 50, 70, 120] [0, 0, 0, 0]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, ImmediatePrimitivesAdvanceRevisionOnlyForClippedWrites){
+    auto c=gfx::canvas(12,9);const gfx::Color foreground{10,20,30,90},background{0,0,0,0};
+    gfx::clear(c,background);auto rev=gfx::canvas_revision(c);
+    gfx::pixel(c,-1,4,foreground);gfx::rectangle(c,12,0,10,10,foreground);gfx::rectangle(c,1,1,0,1,foreground);
+    gfx::line(c,-2,-2,-1,-1,foreground);
+    EXPECT_THROW(gfx::rectangle(c,0,0,-1,2,foreground),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(c),rev);
+    gfx::rectangle(c,-3,-2,5,5,foreground);gfx::line(c,0,5,11,5,foreground);gfx::pixel(c,11,8,foreground);
+    EXPECT_EQ(gfx::canvas_revision(c),rev+3);
+    for(int y=0;y<9;++y)for(int x=0;x<12;++x)
+        EXPECT_EQ(gfx::get_pixel(c,x,y),(x<2&&y<3)||y==5||(x==11&&y==8)?foreground:background);
+    gfx::close(c);
+}

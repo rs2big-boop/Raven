@@ -1023,3 +1023,12 @@ shapes do not dirty the canvas, and visible shapes advance the revision
 once with bounded upload damage. This is RGBA replacement, not
 source-over blending; use the result as a sprite for compositing.
 Radius zero fills an ordinary RGBA rectangle.
+
+Immediate-mode `gfx_pixel`, `gfx_pixel_rgba`, `gfx_rect` and
+`gfx_line` now mark only the clipped written area (lines use a
+conservative bounding rectangle), not the full presentation texture.
+Multiple disjoint updates can remain disjoint until `gfx_present`.
+Fully clipped/empty writes do not change the canvas revision.
+`gfx_clear` still changes the entire surface and clears depth.
+The retained UI detects external pixel writes through the revision
+counter and redraws when needed. No change to raster pixel results.
