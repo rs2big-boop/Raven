@@ -2163,16 +2163,18 @@ void Interpreter::register_builtins() {
         graphics::draw_mesh4(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec4(a[2]),angles,gfx_vec4(a[4]),gfx_number(a[5]));
         return Value();
     });
-    def("gfx_mesh4_pick",7,[gfx_handle,gfx_vec2,gfx_vec4,gfx_number,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value{
+    const auto gfx_mesh4_pick_result=[gfx_value3](const graphics::MeshPick4& hit){
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();m->reserve(6);
+        (*m)["face"]=Value(static_cast<double>(hit.face));(*m)["depth"]=Value(hit.depth);
+        const auto world=hit.position;
+        (*m)["position"]=Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(world.x),Value(world.y),Value(world.z),Value(world.w)}));
+        (*m)["projected"]=gfx_value3(hit.projected);(*m)["barycentric"]=gfx_value3(hit.barycentric);
+        return m;
+    };
+    def("gfx_mesh4_pick",7,[gfx_handle,gfx_vec2,gfx_vec4,gfx_number,gfx_mesh4_pick_result](Interpreter&,const std::vector<Value>& a)->Value{
         const auto angles=graphics::script_input::components<6>(a[4],"4D transform expects six rotation angles.");
         const auto hit=graphics::pick_mesh4(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec2(a[2]),gfx_vec4(a[3]),angles,gfx_vec4(a[5]),gfx_number(a[6]));
-        if(!hit)return Value();
-        auto m=std::make_shared<std::unordered_map<std::string,Value>>();m->reserve(5);
-        (*m)["face"]=Value(static_cast<double>(hit->face));(*m)["depth"]=Value(hit->depth);
-        const auto world=hit->position;
-        (*m)["position"]=Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(world.x),Value(world.y),Value(world.z),Value(world.w)}));
-        (*m)["projected"]=gfx_value3(hit->projected);(*m)["barycentric"]=gfx_value3(hit->barycentric);
-        return Value(m);
+        return hit?Value(gfx_mesh4_pick_result(*hit)):Value();
     });
     const auto gfx_mesh4_instances=[gfx_vec4](const Value& value){
         const auto entries=graphics::script_input::bounded(value,graphics::max_mesh_instances,"4D mesh instances require an array of at most 4096 transforms.");
@@ -2184,6 +2186,11 @@ void Interpreter::register_builtins() {
         }
         return instances;
     };
+    def("gfx_mesh4_pick_batch",5,[gfx_handle,gfx_vec2,gfx_mesh4_instances,gfx_number,gfx_mesh4_pick_result](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto hit=graphics::pick_mesh4_batch(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec2(a[2]),gfx_mesh4_instances(a[3]),gfx_number(a[4]));
+        if(!hit)return Value();
+        auto m=gfx_mesh4_pick_result(hit->hit);(*m)["instance"]=Value(static_cast<double>(hit->instance));return Value(m);
+    });
     def("gfx_mesh4_draw_batch",4,[gfx_handle,gfx_mesh4_instances,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::draw_mesh4_batch(gfx_handle(a[0]),gfx_handle(a[1]),gfx_mesh4_instances(a[2]),gfx_number(a[3]));return Value();
     });

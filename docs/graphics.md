@@ -1289,3 +1289,15 @@ and exact depth ties favor the earlier face. The hit tests geometry,
 not other objects, culling, or the depth buffer. No destination pixels,
 depth, or revision change. This is surface picking, not 4D volume
 collision detection.
+
+`gfx_mesh4_pick_batch(canvas,mesh,[x,y],instances,distance)` (and the
+`graphics_mesh4_pick_batch` wrapper) searches ordered instances of a
+retained 4D mesh using the same `[scale,angles,translation]` rows as
+drawing. It returns the same geometric hit map with an additional
+zero-based `instance` field, or nil. The nearest projected depth wins;
+equal depths prefer the earliest instance then face. It reuses one
+camera ray/engine lock and existing vertex scratch, and applies the
+same 4,096-instance and 4 Mi geometry-work limits as instance draws.
+Every instance transform is validated, even when offscreen or after
+the nearest hit. It does not consult the existing depth buffer or
+mutate the canvas.

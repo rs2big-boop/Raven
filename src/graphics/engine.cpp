@@ -3986,18 +3986,16 @@ void draw_mesh4(Handle destination,Handle id,Vec4 scales,const std::array<double
     const bool cached=prepare_mesh4(e,mesh,scales,rotations,translation,max_w);canvas.mark_external();
     render_mesh4(canvas,mesh,e.mesh4_scratch,distance,max_w,cached);
 }
-std::optional<MeshPick4> pick_mesh4(Handle dst,Handle id,Vec2 screen,Vec4 scales,
-          const std::array<double,6>& radians,Vec4 translation,double distance){
-    if(!std::isfinite(screen.x)||!std::isfinite(screen.y))throw std::runtime_error("4D mesh pick coordinates must be finite.");
-    const double max_w=distance-near4(distance);const auto rotations=model4_rotations(scales,radians,translation);
-    auto& e=engine();std::lock_guard lock(e.mutex);const auto& canvas=e.get(dst);const auto& mesh=e.get_mesh4(id);
-    const auto ray=mesh_pick_ray(canvas,screen);if(!ray)return std::nullopt;
+namespace {
+std::optional<MeshPick4> pick_mesh4_locked(Engine& e,const Canvas& canvas,const RetainedMesh4& mesh,
+          const MeshPickRay3& ray,Vec4 scales,const std::array<PlaneRotation,6>& rotations,Vec4 translation,
+          double distance,double max_w,double max_depth){
     if(mesh4_outside_view(canvas,mesh,scales,rotations,translation,distance,max_w))return std::nullopt;
     // Retain original transformed 4D points for perspective recovery;
     // reuse ordinary mesh scratch instead of allocating projected copies.
     (void)prepare_mesh4(e,mesh,scales,rotations,translation,max_w);
     const auto& points=e.mesh4_scratch;const auto& view=canvas.view;
-    const auto origin=ray->origin,direction=ray->direction;
+    const auto origin=ray.origin,direction=ray.direction;
     constexpr long double epsilon=32*std::numeric_limits<double>::epsilon();
     // Solve the camera ray equations in homogeneous 4D projection
     // coordinates. This avoids huge projected fan vertices when a face
@@ -4034,7 +4032,7 @@ std::optional<MeshPick4> pick_mesh4(Handle dst,Handle id,Vec2 screen,Vec4 scales
         const long double denominator=a*h0.denominator+b*h1.denominator+c*h2.denominator;
         if(denominator<=0||!std::isfinite(denominator))continue;
         const long double view_z=(a*h0.z+b*h1.z+c*h2.z)/denominator;
-        if(!std::isfinite(view_z)||view_z<view.near_plane||view_z>view.far_plane)continue;
+        if(!std::isfinite(view_z)||view_z<view.near_plane||view_z>max_depth)continue;
         const double depth=static_cast<double>(view_z);
         if(best&&depth>=best->depth)continue;
         const Vec4 world{static_cast<double>(blend(&Vec4::x)),static_cast<double>(blend(&Vec4::y)),
@@ -4042,6 +4040,44 @@ std::optional<MeshPick4> pick_mesh4(Handle dst,Handle id,Vec2 screen,Vec4 scales
         const auto local=plus(origin,scale(direction,depth));
         const auto projected_world=plus(view.eye,plus(scale(view.right,local.x),plus(scale(view.up,local.y),scale(view.forward,local.z))));
         best=MeshPick4{face,depth,world,projected_world,{static_cast<double>(a),static_cast<double>(b),static_cast<double>(c)}};
+    }
+    return best;
+}
+}
+std::optional<MeshPick4> pick_mesh4(Handle dst,Handle id,Vec2 screen,Vec4 scales,
+          const std::array<double,6>& radians,Vec4 translation,double distance){
+    if(!std::isfinite(screen.x)||!std::isfinite(screen.y))throw std::runtime_error("4D mesh pick coordinates must be finite.");
+    const double max_w=distance-near4(distance);const auto rotations=model4_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& canvas=e.get(dst);const auto& mesh=e.get_mesh4(id);
+    const auto ray=mesh_pick_ray(canvas,screen);if(!ray)return std::nullopt;
+    return pick_mesh4_locked(e,canvas,mesh,*ray,scales,rotations,translation,distance,max_w,canvas.view.far_plane);
+}
+std::optional<MeshBatchPick4> pick_mesh4_batch(Handle dst,Handle id,Vec2 screen,std::span<const MeshInstance4> instances,double distance){
+    if(!std::isfinite(screen.x)||!std::isfinite(screen.y))throw std::runtime_error("4D mesh pick coordinates must be finite.");
+    const double max_w=distance-near4(distance);
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& canvas=e.get(dst);const auto& mesh=e.get_mesh4(id);
+    const auto work=std::max(mesh.vertices.size(),mesh.faces.size());
+    if(instances.size()>max_mesh_instances||(work&&instances.size()>max_mesh_instance_work/work))
+        throw std::runtime_error("Retained 4D mesh pick batch exceeds work capacity.");
+    if(instances.empty())return std::nullopt;
+    const auto ray=mesh_pick_ray(canvas,screen);
+    Vec4 magnitude{};
+    if(mesh.bounds){
+        const auto& b=*mesh.bounds;
+        magnitude={std::max(std::abs(b.lo.x),std::abs(b.hi.x)),std::max(std::abs(b.lo.y),std::abs(b.hi.y)),
+                   std::max(std::abs(b.lo.z),std::abs(b.hi.z)),std::max(std::abs(b.lo.w),std::abs(b.hi.w))};
+    }else for(auto p:mesh.vertices)magnitude={std::max(magnitude.x,std::abs(p.x)),std::max(magnitude.y,std::abs(p.y)),std::max(magnitude.z,std::abs(p.z)),std::max(magnitude.w,std::abs(p.w))};
+    std::optional<MeshBatchPick4> best;
+    for(std::size_t n=0;n<instances.size();++n){
+        const auto& i=instances[n];const auto rotations=model4_rotations(i.scale,i.radians,i.translation);
+        const double bound=magnitude.x*std::abs(i.scale.x)+magnitude.y*std::abs(i.scale.y)+magnitude.z*std::abs(i.scale.z)+magnitude.w*std::abs(i.scale.w)+
+            std::max({std::abs(i.translation.x),std::abs(i.translation.y),std::abs(i.translation.z),std::abs(i.translation.w)});
+        // Validate potentially out-of-range transformed vertices even
+        // if the pointer is offscreen or an earlier instance wins.
+        if(bound>1e9-1)for(auto p:mesh.vertices)(void)model4_point(p,i.scale,rotations,i.translation);
+        if(!ray)continue;
+        const auto hit=pick_mesh4_locked(e,canvas,mesh,*ray,i.scale,rotations,i.translation,distance,max_w,best?best->hit.depth:canvas.view.far_plane);
+        if(hit&&(!best||hit->depth<best->hit.depth))best=MeshBatchPick4{n,*hit};
     }
     return best;
 }

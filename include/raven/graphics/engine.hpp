@@ -474,6 +474,9 @@ struct MeshPick4 {std::size_t face;double depth;Vec4 position;Vec3 projected,bar
 std::optional<MeshPick4> pick_mesh4(Handle destination,Handle mesh,Vec2 screen,
                                   Vec4 scale,const std::array<double,6>& radians,Vec4 translation,double distance);
 struct MeshInstance4 {Vec4 scale;std::array<double,6> radians;Vec4 translation;};
+struct MeshBatchPick4 {std::size_t instance;MeshPick4 hit;};
+std::optional<MeshBatchPick4> pick_mesh4_batch(Handle destination,Handle mesh,Vec2 screen,
+                                               std::span<const MeshInstance4>,double distance);
 void draw_mesh4_batch(Handle destination,Handle mesh,std::span<const MeshInstance4>,double distance);
 void draw_mesh4_batch_lit(Handle destination,Handle mesh,std::span<const MeshInstance4>,double distance,Vec3 direction,double ambient);
 void draw_mesh4_wireframe(Handle destination,Handle mesh,Vec4 scale,const std::array<double,6>& radians,Vec4 translation,double distance,Color);

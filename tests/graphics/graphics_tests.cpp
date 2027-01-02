@@ -6433,3 +6433,30 @@ TEST(GraphicsTest, Mesh4PickBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"0 [0, 0, 0, 0] [0.25, 0.25, 0.5] 5 true\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, Mesh4PickBatchStableNearestAndOffscreenValidation){
+    auto m=gfx::create_mesh4({{-1,-1,0,0},{1,-1,0,0},{0,1,0,0}},{{{0,1,2},{100,170,200,255}}});
+    auto c=gfx::canvas(200,120);const auto revision=gfx::canvas_revision(c);
+    const gfx::Vec4 s{1,1,1,1};const std::array<double,6> a{};
+    std::vector<gfx::MeshInstance4> instances{{s,a,{0,0,0,0}},{s,a,{0,0,-1,0}},{s,a,{0,0,-1,0}},{s,a,{0,0,0,6}}};
+    auto hit=gfx::pick_mesh4_batch(c,m,{100,60},instances,5);ASSERT_TRUE(hit);EXPECT_EQ(hit->instance,1u);EXPECT_EQ(hit->hit.face,0u);EXPECT_NEAR(hit->hit.depth,4.,1e-12);
+    EXPECT_NEAR(hit->hit.barycentric.z,.5,1e-12);EXPECT_EQ(gfx::canvas_revision(c),revision);EXPECT_FALSE(gfx::depth_at(c,100,60));
+    EXPECT_FALSE(gfx::pick_mesh4_batch(c,m,{-1,60},instances,5));
+    instances.push_back({{1e10,1,1,1},a,{100,0,0,0}});
+    EXPECT_THROW(gfx::pick_mesh4_batch(c,m,{-1,60},instances,5),std::runtime_error);
+    EXPECT_THROW(gfx::pick_mesh4_batch(c,m,{100,60},instances,5),std::runtime_error);
+    gfx::close_mesh4(m);gfx::close(c);
+}
+TEST(GraphicsTest, Mesh4PickBatchBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let c=gfx_canvas(200,120);let m=gfx_mesh4_create([[-1,-1,0,0],[1,-1,0,0],[0,1,0,0]],[[0,1,2,100,180,200]]);
+      let s=[1,1,1,1];let a=[0,0,0,0,0,0];let rows=[[s,a,[0,0,0,0]],[s,a,[0,0,-1,0]],[s,a,[0,0,-1,0]]];
+      let p=gfx_mesh4_pick_batch(c,m,[100,60],rows,5);
+      println(p.instance,p.face,p.position,p.depth,gfx_mesh4_pick_batch(c,m,[-1,60],rows,5)==nil);gfx_mesh4_close(m);gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"1 0 [0, 0, -1, 0] 4 true\n");EXPECT_EQ(ast.str(),out.str());
+}
