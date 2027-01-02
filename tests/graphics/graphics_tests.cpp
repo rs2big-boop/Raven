@@ -5696,3 +5696,40 @@ TEST(GraphicsTest, WorldSpritesScriptMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"1 [200, 100, 50]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, WorldTileMapInverseSamplerHasNoGapsAndPreservesEmptyCells){
+    auto atlas=gfx::canvas(2,1),canvas=gfx::canvas(80,60);gfx::pixel(atlas,0,0,{220,50,90,255});gfx::pixel(atlas,1,0,{20,190,150,255});
+    std::array<std::int32_t,4> cells{{0,1,-1,0}};
+    auto map=gfx::create_tilemap(atlas,1,1,2,2,cells);gfx::set_camera2(canvas,{{0,0},1.7,31});
+    const gfx::Color bg{7,9,14,255},red{220,50,90,255},green{20,190,150,255};
+    gfx::clear(canvas,bg);const auto rev=gfx::canvas_revision(canvas);
+    const auto count=gfx::draw_world_tilemap(canvas,map,-20,-20,20,20);
+    std::size_t expected=0;
+    for(int y=0;y<60;++y)for(int x=0;x<80;++x){
+        const auto p=gfx::unproject2(canvas,{x+0.5,y+0.5});gfx::Color color=bg;
+        if(p.x>=-20&&p.x<20&&p.y>=-20&&p.y<20){
+            int col=static_cast<int>((p.x+20)/20),row=static_cast<int>((p.y+20)/20);
+            const auto t=cells[row*2+col];if(t>=0){color=t==0?red:green;++expected;}
+        }
+        ASSERT_EQ(gfx::get_pixel(canvas,x,y),color);
+    }
+    EXPECT_EQ(count,expected);EXPECT_GT(count,0u);EXPECT_EQ(gfx::canvas_revision(canvas),rev+1);
+    gfx::set_camera2(canvas,{{1e300,-1e300},1e-6,45});const auto before=gfx::canvas_revision(canvas);
+    EXPECT_EQ(gfx::draw_world_tilemap(canvas,map,0,0,20,20),0u);
+    EXPECT_THROW(gfx::draw_world_tilemap(canvas,map,0,0,0,20),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(canvas),before);gfx::close_tilemap(map);gfx::close(atlas);gfx::close(canvas);
+}
+
+TEST(GraphicsTest, WorldTileMapScriptMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let a=gfx_canvas(2,1);gfx_pixel(a,0,0,220,50,90);gfx_pixel(a,1,0,20,190,150);
+        let m=gfx_tilemap_create(a,1,1,2,2,[0,1,-1,0]);let c=gfx_canvas(20,20);gfx_camera2(c,[10,10],1,0);
+        println(gfx_tilemap_draw_world(c,m,0,0,10,10,255),gfx_get_pixel(c,5,5),gfx_get_pixel(c,15,5));
+        gfx_tilemap_close(m);gfx_close(c);gfx_close(a);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"300 [220, 50, 90] [20, 190, 150]\n");EXPECT_EQ(ast.str(),out.str());
+}

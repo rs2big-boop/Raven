@@ -885,3 +885,15 @@ skipped. Conservative bounds cull offscreen sprites. All input is
 validated before raster mutation and the existing covered-area budget
 applies. The result counts projected candidates submitted to the sampler,
 not actual nontransparent pixels.
+
+
+`gfx_tilemap_draw_world(canvas,map,x,y,width,height,opacity)` renders a
+retained tile map through Camera2. The integer origin and tile dimensions
+(1..4096) describe the map in world units. Inverse nearest sampling uses
+the destination pixel center and blends each nonempty cell sample once,
+so arbitrary zoom and rotation do not create seams from independently
+rounded rectangles. Empty cells remain untouched; the result is the count
+of nonempty destination samples (including transparent atlas samples).
+Work is bounded by the clipped screen footprint rather than map size; no
+per-tile temporary allocations. The ordinary screen-space tile map API
+retains its original raster sampling contract.

@@ -1524,6 +1524,11 @@ void Interpreter::register_builtins() {
             gfx_coord(a[2]),gfx_coord(a[3]),gfx_int(a[4],"draw tile width",1,4096),gfx_int(a[5],"draw tile height",1,4096),
             static_cast<std::uint8_t>(gfx_int(a[6],"tile opacity",0,255)))));
     });
+    def("gfx_tilemap_draw_world",7,[gfx_handle,gfx_coord,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(static_cast<double>(graphics::draw_world_tilemap(gfx_handle(a[0]),gfx_handle(a[1]),
+            gfx_coord(a[2]),gfx_coord(a[3]),gfx_int(a[4],"world tile width",1,4096),gfx_int(a[5],"world tile height",1,4096),
+            static_cast<std::uint8_t>(gfx_int(a[6],"tile opacity",0,255)))));
+    });
     def("gfx_tilemap_query",4,[gfx_handle,gfx_coord,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
         const auto world=graphics::script_input::fixed<4>(a[1],"Tile query needs [x,y,width,height].");
         const auto origin=graphics::script_input::fixed<2>(a[2],"Tile query origin needs [x,y].");

@@ -2408,6 +2408,58 @@ std::size_t blit_world_sprites(Handle dst,Handle src,std::span<const WorldSprite
     blit_rotated_sprites_locked(d,source,projected);
     return projected.size();
 }
+std::size_t draw_world_tilemap(Handle dst,Handle id,int x,int y,int width,int height,std::uint8_t opacity){
+    if(width<1||width>4096||height<1||height>4096)throw std::runtime_error("Invalid world tile size.");
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& map=e.get_tilemap(id);
+    if(dst==map.atlas)throw std::runtime_error("Tile map requires distinct atlas and destination.");
+    auto& d=e.get(dst);const auto& source=e.get(map.atlas);
+    if(source.width!=map.atlas_width||source.height!=map.atlas_height)
+        throw std::runtime_error("Tile atlas dimensions changed; recreate the map.");
+    if(!opacity)return 0;
+    const auto& camera=d.camera2;const double co=d.camera2_cos,si=d.camera2_sin;
+    const double hw=d.width*0.5,hh=d.height*0.5,cx=camera.center.x-x,cy=camera.center.y-y;
+    const double map_w=static_cast<double>(width)*map.columns,map_h=static_cast<double>(height)*map.rows;
+    // Reject the entire map using a conservative inverse viewport AABB. This
+    // also bounds camera offset before projecting the map into screen space.
+    const double dx=(std::abs(co)*hw+std::abs(si)*hh)/camera.zoom;
+    const double dy=(std::abs(si)*hw+std::abs(co)*hh)/camera.zoom;
+    if(cx+dx<=0||cy+dy<=0||cx-dx>=map_w||cy-dy>=map_h)return 0;
+    const std::array<Vec2,4> corners{{{0,0},{map_w,0},{0,map_h},{map_w,map_h}}};
+    double min_x=d.width,max_x=0,min_y=d.height,max_y=0;
+    for(const auto p:corners){const double qx=p.x-cx,qy=p.y-cy;
+        const double u=hw+(co*qx-si*qy)*camera.zoom,v=hh+(si*qx+co*qy)*camera.zoom;
+        min_x=std::min(min_x,u);max_x=std::max(max_x,u);min_y=std::min(min_y,v);max_y=std::max(max_y,v);}
+    // Extra pixel on either side avoids losing edge samples to FP rounding.
+    const auto lower=[](double value,int limit){return static_cast<int>(std::clamp(std::floor(value)-1.0,0.0,static_cast<double>(limit)));};
+    const auto upper=[](double value,int limit){return static_cast<int>(std::clamp(std::ceil(value)+1.0,0.0,static_cast<double>(limit)));};
+    const int left=lower(min_x,d.width),right=upper(max_x,d.width),top=lower(min_y,d.height),bottom=upper(max_y,d.height);
+    int paint_left=right,paint_right=left-1,paint_top=bottom,paint_bottom=top-1;
+    std::size_t count=0;
+    // Inverse sample each covered screen pixel once; no per-tile overdraw,
+    // no seams from independently rounded sprite rectangles, no allocation.
+    for(int py=top;py<bottom;++py){
+        const double sy=(py+0.5-hh)/camera.zoom;
+        auto* out=d.pixels.data()+static_cast<std::size_t>(py)*d.width+left;
+        for(int px=left;px<right;++px,++out){
+            const double sx=(px+0.5-hw)/camera.zoom;
+            const double wx=cx+co*sx+si*sy,wy=cy-si*sx+co*sy;
+            if(wx<0||wy<0||wx>=map_w||wy>=map_h)continue;
+            const double gx=wx/width,gy=wy/height;
+            const int col=std::min(map.columns-1,static_cast<int>(gx)),row=std::min(map.rows-1,static_cast<int>(gy));
+            const auto cell=map.tiles[static_cast<std::size_t>(row)*map.columns+col];
+            if(cell==std::numeric_limits<std::uint32_t>::max())continue;
+            const int ix=std::clamp(static_cast<int>((gx-col)*map.tile_width),0,map.tile_width-1);
+            const int iy=std::clamp(static_cast<int>((gy-row)*map.tile_height),0,map.tile_height-1);
+            const int tx=static_cast<int>(cell%map.atlas_cols)*map.tile_width+ix;
+            const int ty=static_cast<int>(cell/map.atlas_cols)*map.tile_height+iy;
+            sprite_over(source.pixels[static_cast<std::size_t>(ty)*source.width+tx],*out,opacity);
+            paint_left=std::min(paint_left,px);paint_right=std::max(paint_right,px);
+            paint_top=std::min(paint_top,py);paint_bottom=std::max(paint_bottom,py);++count;
+        }
+    }
+    if(count)d.mark_ui(UiDamage{paint_left,paint_top,paint_right-paint_left+1,paint_bottom-paint_top+1});
+    return count;
+}
 void set_camera(Handle id,const Camera& camera) {
     View view=make_view(camera);
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);

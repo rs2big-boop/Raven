@@ -269,6 +269,8 @@ TileMapResourceStats tilemap_resources();
 // Integer nearest sampling and clipped visible rows only; source atlas
 // must still have its creation dimensions. Returns drawn nonempty cells.
 std::size_t draw_tilemap(Handle destination,Handle map,int x,int y,int width,int height,std::uint8_t opacity=255);
+// Inverse-camera, pixel-center sampling of a retained world-space tile map.
+std::size_t draw_world_tilemap(Handle destination,Handle map,int x,int y,int width,int height,std::uint8_t opacity=255);
 void close_tilemap(Handle);
 
 // Retained immutable atlas animation, sampled by explicit elapsed integer
