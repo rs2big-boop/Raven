@@ -6885,3 +6885,27 @@ TEST(GraphicsTest, TextureFilteringBuiltinsMatchSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"nearest true false smooth\n[128, 0, 128, 255] true\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, WorldSpritesInlineProjectionAndSpillKeepExactOrder){
+    auto atlas=gfx::canvas(2,2),a=gfx::canvas(64,60),b=gfx::canvas(64,60);
+    gfx::pixel(atlas,0,0,{255,40,70,210});gfx::pixel(atlas,1,0,{50,60,240,111});
+    gfx::pixel(atlas,0,1,{80,220,90,0});gfx::pixel(atlas,1,1,{220,200,120,170});
+    gfx::set_camera2(a,{{0,0},1.3,15});
+    for(int count:{0,1,127,128,129,259,512}){
+        std::vector<gfx::WorldSprite> world;std::vector<gfx::RotatedSprite> projected;
+        for(int i=0;i<2048;++i)world.push_back({0,0,2,2,{10000.+i,20000.},6,8,0,255,false,false,true});
+        for(int i=0;i<count;++i){
+            gfx::WorldSprite w{0,0,2,2,{double(i%31-15),double(i%23-11)},3.3,4.9,double(i%80-40),uint8_t(40+i%200),bool(i%2),bool(i%3),bool(i%4)};
+            world.push_back(w);const auto p=gfx::project2(a,w.center);
+            const int width=static_cast<int>(std::lround(w.width*1.3)),height=static_cast<int>(std::lround(w.height*1.3));
+            projected.push_back({{0,0,2,2,int(std::lround(p.x-width*.5)),int(std::lround(p.y-height*.5)),width,height,w.opacity,w.flip_x,w.flip_y},w.degrees+15,w.smooth});
+        }
+        gfx::clear(a,{12,30,40,93});gfx::clear(b,{12,30,40,93});const auto rev=gfx::canvas_revision(a);
+        EXPECT_EQ(gfx::blit_world_sprites(a,atlas,world),static_cast<size_t>(count));gfx::blit_rotated_sprites(b,atlas,projected);
+        EXPECT_EQ(gfx::canvas_revision(a),rev+(count?1:0));
+        for(int y=0;y<60;++y)for(int x=0;x<64;++x)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+        world.back().sw=100;const auto before=gfx::canvas_revision(a);
+        EXPECT_THROW(gfx::blit_world_sprites(a,atlas,world),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),before);
+    }
+    gfx::close(atlas);gfx::close(a);gfx::close(b);
+}

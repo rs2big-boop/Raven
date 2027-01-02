@@ -3364,7 +3364,19 @@ std::size_t blit_world_sprites(Handle dst,Handle src,std::span<const WorldSprite
     if(sprites.size()>max_sprite_commands)throw std::runtime_error("World sprite batch capacity exceeded.");
     auto& e=engine();std::lock_guard lock(e.mutex);auto& d=e.get(dst);const auto& source=e.get(src);
     if(dst==src)throw std::runtime_error("World sprite batch requires distinct canvases.");
-    std::vector<RotatedSprite> projected;projected.reserve(std::min<std::size_t>(sprites.size(),1024));
+    // Most 2D game batches (and sparse visible subsets) fit on the stack.
+    // Spill only for the 129th visible sprite, after culling; preserve order.
+    std::array<RotatedSprite,128> small;
+    std::size_t count=0;
+    std::vector<RotatedSprite> spill;
+    const auto append=[&](RotatedSprite item){
+        if(count<small.size()){small[count++]=item;return;}
+        if(spill.empty()){
+            spill.reserve(std::min<std::size_t>(sprites.size(),small.size()*2));
+            spill.insert(spill.end(),small.begin(),small.end());
+        }
+        spill.push_back(item);++count;
+    };
     const auto camera_angle=std::remainder(d.camera2.angle_degrees,360.0);
     for(const auto& w:sprites){
         validate_sprite(source,{w.sx,w.sy,w.sw,w.sh,0,0,1,1,w.opacity});
@@ -3382,10 +3394,11 @@ std::size_t blit_world_sprites(Handle dst,Handle src,std::span<const WorldSprite
         if(center.x< -radius||center.x>d.width+radius||center.y< -radius||center.y>d.height+radius)continue;
         const int x=static_cast<int>(std::lround(center.x-iw*0.5)),y=static_cast<int>(std::lround(center.y-ih*0.5));
         const auto angle=std::remainder(std::remainder(w.degrees,360.0)+camera_angle,360.0);
-        projected.push_back({{w.sx,w.sy,w.sw,w.sh,x,y,iw,ih,w.opacity,w.flip_x,w.flip_y},angle,w.smooth});
+        append({{w.sx,w.sy,w.sw,w.sh,x,y,iw,ih,w.opacity,w.flip_x,w.flip_y},angle,w.smooth});
     }
+    const auto projected=spill.empty()?std::span<const RotatedSprite>(small.data(),count):std::span<const RotatedSprite>(spill);
     blit_rotated_sprites_locked(d,source,projected);
-    return projected.size();
+    return count;
 }
 std::size_t draw_world_tilemap(Handle dst,Handle id,int x,int y,int width,int height,std::uint8_t opacity){
     if(width<1||width>4096||height<1||height>4096)throw std::runtime_error("Invalid world tile size.");

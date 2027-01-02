@@ -903,9 +903,11 @@ angle,opacity]` with optional two flips and optional `"nearest"` or
 and the camera's clockwise angle adds to sprite angle. Geometry rounds
 to the nearest integer raster dimensions and origin; projected dimensions
 over 4096 pixels are rejected, subpixel dimensions rounding to zero are
-skipped. Conservative bounds cull offscreen sprites. All input is
-validated before raster mutation and the existing covered-area budget
-applies. The result counts projected candidates submitted to the sampler,
+skipped. Conservative bounds cull offscreen sprites. The first 128
+projected candidates use bounded stack storage, with a contiguous spill
+only for larger visible batches; offscreen commands do not consume
+projection storage. All input is validated before raster mutation and
+the existing covered-area budget applies. The result counts projected candidates submitted to the sampler,
 not actual nontransparent pixels.
 
 
