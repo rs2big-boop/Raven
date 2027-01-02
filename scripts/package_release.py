@@ -216,6 +216,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("mesh_instances_preview", "raven-mesh-instances.ppm", 640, 420, "8 12\ntrue\n0"),
         ("retained_mesh_preview", "raven-retained-mesh.ppm", 640, 420, "8 12\ntrue\n0"),
         ("mesh4_instances_preview", "raven-mesh4-instances.ppm", 720, 400, "16 48 3\ntrue"),
+        ("mesh4_pick_batch_preview", "raven-mesh4-pick-batch.ppm", 960, 464, "2 true 4 3 true\n0"),
         ("lit_instances_preview", "raven-lit-instances.ppm", 640, 420, "8 12\ntrue\n0"),
         ("mesh_pick_batch_preview", "raven-instance-pick.ppm", 640, 360, "2 true 3\ntrue"),
         ("wireframe_preview", "raven-wireframe.ppm", 720, 420, "12 48\ntrue"),

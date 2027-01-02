@@ -1301,3 +1301,18 @@ same 4,096-instance and 4 Mi geometry-work limits as instance draws.
 Every instance transform is validated, even when offscreen or after
 the nearest hit. It does not consult the existing depth buffer or
 mutate the canvas.
+
+Run the deterministic 4D Surface Inspector example to see ordered
+picking in an editor-like view:
+
+```sh
+raven examples/graphics/mesh4_pick_batch_preview.rvn
+```
+
+It draws four transformed instances of one retained tesseract,
+selects the nearest overlapping center object, and displays its
+original face, 4D W coordinate and view-space depth beside the
+projection. It saves `raven-mesh4-pick-batch.ppm` (960×464), releases
+the mesh and both canvases, and requires no external assets or
+window. The release package tests the example through source,
+serialized VM and standalone executable routes.
