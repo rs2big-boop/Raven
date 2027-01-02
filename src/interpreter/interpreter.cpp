@@ -1809,6 +1809,26 @@ void Interpreter::register_builtins() {
     def("gfx_backface_culling",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
         return Value(graphics::backface_culling(gfx_handle(a[0])));
     });
+    def("gfx_triangle_profile_enable",2,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
+        if(!a[1].is_bool())throw std::runtime_error("Triangle profiling expects a boolean.");
+        return Value(graphics::set_triangle_profiling(gfx_handle(a[0]),a[1].as_bool()));
+    });
+    def("gfx_triangle_profile_reset",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(graphics::reset_triangle_profile(gfx_handle(a[0])));
+    });
+    def("gfx_triangle_profile",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto s=graphics::triangle_profile(gfx_handle(a[0]));
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();m->reserve(8);
+        (*m)["enabled"]=Value(s.enabled);
+        (*m)["submitted"]=Value(static_cast<double>(s.submitted));
+        (*m)["frustum_crossing"]=Value(static_cast<double>(s.frustum_crossing));
+        (*m)["fully_clipped"]=Value(static_cast<double>(s.fully_clipped));
+        (*m)["projected"]=Value(static_cast<double>(s.projected));
+        (*m)["invalid"]=Value(static_cast<double>(s.invalid));
+        (*m)["backfaces"]=Value(static_cast<double>(s.backfaces));
+        (*m)["rasterized"]=Value(static_cast<double>(s.rasterized));
+        return Value(m);
+    });
     def("gfx_project3", 2, [gfx_handle,gfx_vec3,gfx_value3](Interpreter&, const std::vector<Value>& a) -> Value {
         auto point=graphics::project3(gfx_handle(a[0]),gfx_vec3(a[1]));
         return point ? gfx_value3(*point) : Value();

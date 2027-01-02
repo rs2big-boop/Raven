@@ -17,6 +17,7 @@
 #include <fstream>
 #include <limits>
 #include <mutex>
+#include <memory>
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
@@ -314,6 +315,8 @@ struct Canvas {
     detail::DamageRegions upload_damage;
     std::uint64_t revision=0;
     PresentStats upload_stats{};
+    // No counter allocation or writes for ordinary canvases.
+    std::unique_ptr<TriangleProfileStats> triangle_stats;
     detail::InputTracker input;
     Uint32 native_id=0;
     std::vector<detail::Sdl2Event> pending_events;
@@ -710,16 +713,30 @@ Color multiply(Color a,Color b) {
     return {static_cast<uint8_t>((a.r*b.r+127)/255),static_cast<uint8_t>((a.g*b.g+127)/255),
             static_cast<uint8_t>((a.b*b.b+127)/255),255};
 }
+// Saturate at Raven's maximum exactly representable integer. Profiling
+// counts triangles, never pixels, and is disabled unless explicitly enabled.
+void triangle_increment(std::uint64_t& value){
+    if(value<9007199254740991ULL)++value;
+}
 template<bool Orthographic,bool Smooth=false>
 void raster_triangle_impl(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,const Canvas* tex) {
+    auto* profile=c.triangle_stats.get();
+    if(profile)triangle_increment(profile->projected);
     Vec3 a=va.p,b=vb.p,d=vd.p;
-    if(!bounded_screen(c,a)||!bounded_screen(c,b)||!bounded_screen(c,d))return;
+    if(!bounded_screen(c,a)||!bounded_screen(c,b)||!bounded_screen(c,d)){
+        if(profile)triangle_increment(profile->invalid);return;
+    }
     const double area=edge(a,b,d.x,d.y);
-    if(!std::isfinite(area)||std::abs(area)<1e-10)return;
+    if(!std::isfinite(area)||std::abs(area)<1e-10){
+        if(profile)triangle_increment(profile->invalid);return;
+    }
     // Screen Y points down, so a forward-facing (view-space -Z)
     // winding has positive signed screen area. Clipping preserves it.
     // Reject before allocating depth or entering the pixel loops.
-    if(c.cull_backfaces&&area<0)return;
+    if(c.cull_backfaces&&area<0){
+        if(profile)triangle_increment(profile->backfaces);return;
+    }
+    if(profile)triangle_increment(profile->rasterized);
     const int x0=std::max(0,static_cast<int>(std::floor(std::min({a.x,b.x,d.x}))));
     const int x1=std::min(c.width-1,static_cast<int>(std::ceil(std::max({a.x,b.x,d.x}))));
     const int y0=std::max(0,static_cast<int>(std::floor(std::min({a.y,b.y,d.y}))));
@@ -773,6 +790,8 @@ void raster_triangle(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const Canv
 }
 template<bool Smooth=false>
 void draw_triangle_view(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const Canvas* tex=nullptr){
+    auto* profile=c.triangle_stats.get();
+    if(profile)triangle_increment(profile->submitted);
     const double ratio=aspect(c);
     // Most small mesh triangles are fully visible. Avoid constructing and
     // reallocating the clipping polygon for faces entirely inside the frustum.
@@ -789,7 +808,9 @@ void draw_triangle_view(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const C
         raster_triangle<Smooth>(c,a,b,d,color,tex);
         return;
     }
+    if(profile)triangle_increment(profile->frustum_crossing);
     const auto polygon=clip_triangle(c.view,ratio,a,b,d);
+    if(profile&&polygon.size()<3)triangle_increment(profile->fully_clipped);
     for(size_t i=2;i<polygon.size();++i)
         raster_triangle<Smooth>(c,polygon[0],polygon[i-1],polygon[i],color,tex);
 }
@@ -3217,6 +3238,22 @@ bool set_backface_culling(Handle id,bool enabled){
 }
 bool backface_culling(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);return e.get(id).cull_backfaces;
+}
+bool set_triangle_profiling(Handle id,bool enabled){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(static_cast<bool>(c.triangle_stats)==enabled)return false;
+    if(enabled)c.triangle_stats=std::make_unique<TriangleProfileStats>(TriangleProfileStats{true});
+    else c.triangle_stats.reset();
+    return true;
+}
+TriangleProfileStats triangle_profile(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    return c.triangle_stats?*c.triangle_stats:TriangleProfileStats{};
+}
+bool reset_triangle_profile(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(!c.triangle_stats)return false;
+    *c.triangle_stats=TriangleProfileStats{true};return true;
 }
 std::optional<Vec3> project3(Handle id,Vec3 point) {
     validate(point);

@@ -349,6 +349,14 @@ void set_camera(Handle, const Camera&);
 // setting this does not clear or damage the framebuffer/depth buffer.
 bool set_backface_culling(Handle,bool enabled); // returns whether changed
 bool backface_culling(Handle);
+// Opt-in software triangle-stage counters (no per-pixel instrumentation).
+struct TriangleProfileStats {
+    bool enabled=false;
+    std::uint64_t submitted=0,frustum_crossing=0,fully_clipped=0,projected=0,invalid=0,backfaces=0,rasterized=0;
+};
+bool set_triangle_profiling(Handle,bool enabled); // disabling releases counters
+TriangleProfileStats triangle_profile(Handle);
+bool reset_triangle_profile(Handle); // false if disabled
 inline constexpr std::size_t max_camera2_points=65536;
 void set_camera2(Handle,const Camera2&);
 Camera2 camera2(Handle);

@@ -1251,3 +1251,22 @@ the default mode. Wireframes, 2D drawing and geometric picking are
 unchanged. The setting persists across resize and camera changes and
 does not modify existing pixels, depth or revision. It is a software
 raster optimization, not occlusion culling or GPU acceleration.
+
+### Software triangle-stage profiling
+
+Enable `gfx_triangle_profile_enable(canvas,true)`, render a frame,
+and read `gfx_triangle_profile(canvas)`. Its fields are `enabled`,
+`submitted` (triangles entering view-space clipping), `frustum_crossing`
+(not fully inside the frustum), `fully_clipped` (no resulting triangle),
+`projected` (triangles entering projected raster validation, including
+fan pieces), `invalid` (degenerate or invalid projected geometry),
+`backfaces` (rejected by enabled backface culling), and `rasterized`
+(entered raster scanning). Projected = invalid + backfaces + rasterized
+until saturation; these count geometry, not drawn/visible pixels.
+Coarse object-level culling and 4D W clipping precede this stage,
+and 2D primitives and wireframe lines are excluded.
+Counters saturate at the maximum exact Raven integer, 2^53−1.
+Reset using `gfx_triangle_profile_reset(canvas)` before a measured frame.
+Disabling releases the optional counter record; a disabled snapshot has
+zero counts. Profile changes do not change canvas pixels, depth, or
+revision. No per-pixel counters or allocation when profiling is off.

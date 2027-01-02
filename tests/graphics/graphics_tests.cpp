@@ -6372,3 +6372,32 @@ TEST(GraphicsTest, BackfaceCullingBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"false true false\n[0, 0, 0] true\n[10, 20, 30]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, TriangleStageProfileOptInCountersAndRelease){
+    auto c=gfx::canvas(96,80);auto a=gfx::Vec3{-1,-1,0},b=gfx::Vec3{0,1,0},d=gfx::Vec3{1,-1,0};
+    const auto rev=gfx::canvas_revision(c);EXPECT_FALSE(gfx::triangle_profile(c).enabled);
+    EXPECT_FALSE(gfx::reset_triangle_profile(c));EXPECT_TRUE(gfx::set_triangle_profiling(c,true));EXPECT_FALSE(gfx::set_triangle_profiling(c,true));EXPECT_EQ(gfx::canvas_revision(c),rev);
+    gfx::set_backface_culling(c,true);
+    gfx::triangle3(c,a,b,d,{10,20,30,255});gfx::triangle3(c,a,d,b,{10,20,30,255});
+    gfx::triangle3(c,a,a,d,{10,20,30,255});
+    gfx::triangle3(c,{100,0,0},{101,1,0},{101,-1,0},{10,20,30,255});
+    auto s=gfx::triangle_profile(c);EXPECT_TRUE(s.enabled);EXPECT_EQ(s.submitted,4u);EXPECT_EQ(s.frustum_crossing,1u);EXPECT_EQ(s.fully_clipped,1u);
+    EXPECT_EQ(s.projected,3u);EXPECT_EQ(s.invalid,1u);EXPECT_EQ(s.backfaces,1u);EXPECT_EQ(s.rasterized,1u);
+    auto after=gfx::canvas_revision(c);EXPECT_TRUE(gfx::reset_triangle_profile(c));EXPECT_EQ(gfx::triangle_profile(c).submitted,0u);EXPECT_EQ(gfx::canvas_revision(c),after);
+    EXPECT_TRUE(gfx::set_triangle_profiling(c,false));EXPECT_FALSE(gfx::triangle_profile(c).enabled);EXPECT_EQ(gfx::triangle_profile(c).projected,0u);EXPECT_FALSE(gfx::reset_triangle_profile(c));
+    gfx::close(c);
+}
+TEST(GraphicsTest, TriangleStageProfileBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let c=gfx_canvas(96,80);gfx_set_backface_culling(c,true);println(gfx_triangle_profile_enable(c,true));
+      gfx_triangle3(c,[-1,-1,0],[1,-1,0],[0,1,0],200,100,50);
+      gfx_triangle3(c,[-1,-1,0],[0,1,0],[1,-1,0],10,20,30);
+      let p=gfx_triangle_profile(c);println(p.enabled,p.submitted,p.projected,p.backfaces,p.rasterized);
+      println(gfx_triangle_profile_reset(c),gfx_triangle_profile(c).submitted,gfx_triangle_profile_enable(c,false));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true\ntrue 2 2 1 1\ntrue 0 true\n");EXPECT_EQ(ast.str(),out.str());
+}
