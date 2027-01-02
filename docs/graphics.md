@@ -1057,3 +1057,12 @@ overwritten as a test fixture; choose a temporary path. Smoke verifies
 add/check/remove, save/load, invalid-file rollback and resource release.
 The example uses exception handling and the source/standalone runtime
 rather than serialized bytecode on this graphics-only branch.
+
+Direct `gfx_text` and `gfx_font_text` drawing also uses bounded
+presentation damage. Bitmap drawing tracks the clipped ink spans;
+optional scalable fonts conservatively include the clipped rectangle
+of each glyph that actually writes pixels. Text with no visible ink
+does not change the canvas revision. Retained UI rendering continues
+using its own damage plan; its inner text raster path does not
+perform duplicate damage bookkeeping. This changes transfers,
+not glyph pixels or text layout.

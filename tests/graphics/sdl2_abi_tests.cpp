@@ -11,6 +11,8 @@
 #include <atomic>
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
+#include <cstdlib>
 #include <string_view>
 #include <vector>
 #include "raven/interpreter.hpp"
@@ -1111,4 +1113,41 @@ TEST(GraphicsSDL2ABI, ImmediatePrimitiveDamageClipsAndReadsBackExactly){
     std::vector<gfx::Color> pixels(120*80);ASSERT_EQ(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_RGBA32,pixels.data(),120*4),0);
     for(int y=0;y<80;++y)for(int x=0;x<120;++x)ASSERT_EQ(pixels[y*120+x],gfx::get_pixel(w,x,y));
     gfx::present(w);EXPECT_EQ(gfx::present_stats(w).last_upload_pixels,0u);
+}
+
+TEST(GraphicsSDL2ABI, DirectTextDamageMatchesActualReadbackAndInkBounds){
+    auto w=gfx::open_window("Raven text upload",200,80,false,gfx::RendererMode::Software);
+    struct Guard{gfx::Handle w;~Guard(){gfx::close(w);}} guard{w};
+    gfx::clear(w,{0,0,0});gfx::present(w);
+    const auto rev=gfx::canvas_revision(w);gfx::text(w,100,20,"Raven",2,{255,255,255});
+    EXPECT_EQ(gfx::canvas_revision(w),rev+1);
+    gfx::text(w,0,0,"   ",1,{255,255,255});EXPECT_EQ(gfx::canvas_revision(w),rev+1);
+    int l=200,t=80,r=-1,b=-1;
+    for(int y=0;y<80;++y)for(int x=0;x<200;++x)if(gfx::get_pixel(w,x,y).r){l=std::min(l,x);t=std::min(t,y);r=std::max(r,x);b=std::max(b,y);}
+    ASSERT_LE(l,r);ASSERT_LE(t,b);gfx::present(w);
+    EXPECT_EQ(gfx::present_stats(w).partial_uploads,1u);
+    EXPECT_EQ(gfx::present_stats(w).last_upload_pixels,static_cast<std::uint64_t>(r-l+1)*(b-t+1));
+    SDL_Window* native=nullptr;for(Uint32 id=1;id<=4096&&!native;++id){auto* c=SDL_GetWindowFromID(id);if(c&&std::string_view(SDL_GetWindowTitle(c))=="Raven text upload")native=c;}
+    ASSERT_NE(native,nullptr);auto* renderer=SDL_GetRenderer(native);ASSERT_NE(renderer,nullptr);
+    std::vector<gfx::Color> pixels(200*80);ASSERT_EQ(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_RGBA32,pixels.data(),200*4),0);
+    for(int y=0;y<80;++y)for(int x=0;x<200;++x)ASSERT_EQ(pixels[y*200+x],gfx::get_pixel(w,x,y));
+}
+
+TEST(GraphicsSDL2ABI, DirectScalableTextUsesClippedGlyphDamage){
+    const auto* path=std::getenv("RAVEN_TEST_FONT");if(!path||!*path)GTEST_SKIP()<<"Set RAVEN_TEST_FONT";
+    ASSERT_TRUE(gfx::font::available());auto font=gfx::font::load(path,20);
+    auto w=gfx::open_window("Raven scalable text damage",240,100,false,gfx::RendererMode::Software);
+    struct Guard{gfx::Handle w;gfx::font::Handle f;~Guard(){gfx::close(w);gfx::font::close(f);}} guard{w,font};
+    gfx::clear(w,{0,0,0});gfx::present(w);const auto rev=gfx::canvas_revision(w);
+    gfx::font_text(w,font,72,20,"Raven",{250,240,230});
+    EXPECT_EQ(gfx::canvas_revision(w),rev+1);
+    gfx::font_text(w,font,0,0,"   ",{250,240,230});
+    gfx::font_text(w,font,std::numeric_limits<int>::min(),0,"Raven",{250,240,230});
+    EXPECT_THROW(gfx::font_text(w,font,0,0,"\xc0\x80",{250,240,230}),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(w),rev+1);gfx::present(w);
+    const auto stats=gfx::present_stats(w);EXPECT_EQ(stats.partial_uploads,1u);EXPECT_GT(stats.last_upload_pixels,0u);EXPECT_LT(stats.last_upload_pixels,240u*100u);
+    SDL_Window* native=nullptr;for(Uint32 id=1;id<=4096&&!native;++id){auto* c=SDL_GetWindowFromID(id);if(c&&std::string_view(SDL_GetWindowTitle(c))=="Raven scalable text damage")native=c;}
+    ASSERT_NE(native,nullptr);auto* renderer=SDL_GetRenderer(native);ASSERT_NE(renderer,nullptr);
+    std::vector<gfx::Color> pixels(240*100);ASSERT_EQ(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_RGBA32,pixels.data(),240*4),0);
+    for(int y=0;y<100;++y)for(int x=0;x<240;++x)ASSERT_EQ(pixels[y*240+x],gfx::get_pixel(w,x,y));
 }

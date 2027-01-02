@@ -1532,8 +1532,20 @@ TextSize text_size(std::string_view str,int scale) {
     return layout_text(str,scale,[](char,int,int){});
 }
 namespace {
+// Scope guard records writes even if a later optional font glyph throws.
+// The existing retained-UI raster helpers instantiate the untracked path.
+struct TextDamage {
+    Canvas& canvas;
+    int x0,y0,x1=0,y1=0;
+    explicit TextDamage(Canvas& c):canvas(c),x0(c.width),y0(c.height){}
+    void include(int l,int t,int r,int b) noexcept {
+        x0=std::min(x0,l);y0=std::min(y0,t);x1=std::max(x1,r);y1=std::max(y1,b);
+    }
+    ~TextDamage(){if(x0<x1&&y0<y1)canvas.mark_ui(UiDamage{x0,y0,x1-x0,y1-y0});}
+};
+template<bool TrackDamage=false>
 void text_clipped(Canvas& c,int x,int y,std::string_view str,int scale,Color color,
-                  int clip_x0,int clip_y0,int clip_x1,int clip_y1) {
+                  int clip_x0,int clip_y0,int clip_x1,int clip_y1,TextDamage* damage=nullptr) {
     layout_text(str,scale,[&](char ch,int dx,int dy){
         const std::int64_t gx=static_cast<std::int64_t>(x)+dx,gy=static_cast<std::int64_t>(y)+dy;
         if(gx>=clip_x1||gy>=clip_y1||gx+5*scale<=clip_x0||gy+7*scale<=clip_y0)return;
@@ -1544,6 +1556,7 @@ void text_clipped(Canvas& c,int x,int y,std::string_view str,int scale,Color col
             const auto x0=std::max<std::int64_t>(clip_x0,ax),y0=std::max<std::int64_t>(clip_y0,ay);
             const auto x1=std::min<std::int64_t>(clip_x1,ax+scale),y1=std::min<std::int64_t>(clip_y1,ay+scale);
             if(x0>=x1||y0>=y1)continue;
+            if constexpr(TrackDamage)damage->include(static_cast<int>(x0),static_cast<int>(y0),static_cast<int>(x1),static_cast<int>(y1));
             for(auto yy=y0;yy<y1;++yy){
                 auto first=c.pixels.begin()+static_cast<std::size_t>(yy)*c.width+x0;
                 std::fill(first,first+(x1-x0),color);
@@ -1551,31 +1564,35 @@ void text_clipped(Canvas& c,int x,int y,std::string_view str,int scale,Color col
         }
     });
 }
+template<bool TrackDamage=false>
 void font_text_clipped(Canvas& c,font::Handle font_id,int x,int y,std::string_view str,Color color,
-                       int clip_x0,int clip_y0,int clip_x1,int clip_y1){
+                       int clip_x0,int clip_y0,int clip_x1,int clip_y1,TextDamage* damage=nullptr){
     font::layout(font_id,str,[&](font::GlyphView glyph){
         const auto gx=static_cast<std::int64_t>(x)+glyph.x,gy=static_cast<std::int64_t>(y)+glyph.y;
         const auto x0=std::max<std::int64_t>(clip_x0,gx),y0=std::max<std::int64_t>(clip_y0,gy);
         const auto x1=std::min<std::int64_t>(clip_x1,gx+glyph.width),y1=std::min<std::int64_t>(clip_y1,gy+glyph.height);
+        [[maybe_unused]] bool wrote=false;
         for(auto yy=y0;yy<y1;++yy)for(auto xx=x0;xx<x1;++xx){
             const auto coverage=glyph.mask[static_cast<std::size_t>(yy-gy)*glyph.width+static_cast<std::size_t>(xx-gx)];
             if(!coverage)continue;
+            if constexpr(TrackDamage)wrote=true;
             auto& dest=c.pixels[static_cast<std::size_t>(yy)*c.width+static_cast<std::size_t>(xx)];
             const int alpha=(coverage*color.a+127)/255;
             if(alpha==255){dest={color.r,color.g,color.b,255};continue;}
             const auto mix=[alpha](int source,int old){return static_cast<std::uint8_t>((source*alpha+old*(255-alpha)+127)/255);};
             dest={mix(color.r,dest.r),mix(color.g,dest.g),mix(color.b,dest.b),255};
         }
+        if constexpr(TrackDamage)if(wrote)damage->include(static_cast<int>(x0),static_cast<int>(y0),static_cast<int>(x1),static_cast<int>(y1));
     });
 }
 }
 void text(Handle id,int x,int y,std::string_view str,int scale,Color color) {
-    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
-    text_clipped(c,x,y,str,scale,color,0,0,c.width,c.height);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);TextDamage damage(c);
+    text_clipped<true>(c,x,y,str,scale,color,0,0,c.width,c.height,&damage);
 }
 void font_text(Handle id,font::Handle font_id,int x,int y,std::string_view str,Color color){
-    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
-    font_text_clipped(c,font_id,x,y,str,color,0,0,c.width,c.height);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);TextDamage damage(c);
+    font_text_clipped<true>(c,font_id,x,y,str,color,0,0,c.width,c.height,&damage);
 }
 namespace {
 UiImageRegion checked_image_region(const Canvas& source,UiImageRegion region){

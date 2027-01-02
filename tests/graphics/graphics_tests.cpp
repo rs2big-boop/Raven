@@ -5929,3 +5929,13 @@ TEST(GraphicsTest, ImmediatePrimitivesAdvanceRevisionOnlyForClippedWrites){
         EXPECT_EQ(gfx::get_pixel(c,x,y),(x<2&&y<3)||y==5||(x==11&&y==8)?foreground:background);
     gfx::close(c);
 }
+
+TEST(GraphicsTest, DirectBitmapTextDamageIgnoresBlankClippedAndInvalidWrites){
+    auto c=gfx::canvas(96,40);gfx::clear(c,{0,0,0});auto before=gfx::canvas_revision(c);
+    gfx::text(c,0,0," \t\n ",2,{255,255,255});
+    gfx::text(c,std::numeric_limits<int>::min(),0,"Raven",4,{255,255,255});
+    EXPECT_THROW(gfx::text(c,0,0,"Raven",0,{255,255,255}),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(c),before);
+    gfx::text(c,0,0,"Raven",2,{255,255,255});EXPECT_EQ(gfx::canvas_revision(c),before+1);
+    gfx::close(c);
+}
