@@ -1,0 +1,67 @@
+// 4D coordinate lab: compose 4D projection and 3D camera, retaining w.
+// RAVEN_4D_LAB_WINDOW=1 enables interactive rotation.
+let window=get_env("RAVEN_4D_LAB_WINDOW")=="1";
+let page=nil;if window{page=gfx_open("Raven / 4D Coordinate Lab",784,442);}else{page=gfx_canvas(784,442);}
+let scene=gfx_canvas(480,320);let angle=0.62;let distance=3.8;let selected=6;
+let colors=[[242,148,154],[122,224,191],[129,175,245],[232,160,252]];
+fn model(){
+    let vertices=[];let i=0;
+    while i<16{
+        let v=[2*(i%2)-1,2*(int(i/2)%2)-1,2*(int(i/4)%2)-1,2*(int(i/8)%2)-1];
+        push(vertices,gfx_rotate4(gfx_rotate4(v,0,3,angle),1,2,0.34));i+=1;
+    }return vertices;
+}
+fn draw(){
+    let vertices=model();gfx_clear(scene,20,31,49);
+    gfx_camera(scene,[3.0,2.5,-7.2],[0,0,0],[0,1,0],38,0.1,100);
+    let stride=1;let axis=0;
+    while axis<4{
+        let color=colors[axis];let i=0;
+        while i<16{
+            if int(i/stride)%2==0{gfx_line4(scene,vertices[i],vertices[i+stride],distance,color[0],color[1],color[2]);}
+            i+=1;
+        }
+        stride*=2;axis+=1;
+    }
+    let points=gfx_project4_screen_batch(scene,vertices,distance);
+    let back=gfx_unproject4_screen_batch(scene,points,distance);
+    let error=0;let i=0;
+    while i<16{
+        let p=points[i];assert(p!=nil&&back[i]!=nil,"visible lab vertex");
+        let j=0;while j<4{error=max(error,abs(back[i][j]-vertices[i][j]));j+=1;}
+        let x=round(p[0]);let y=round(p[1]);
+        if i==selected{gfx_ellipse_aa_rgba(scene,x-7,y-7,14,14,255,214,127,255);gfx_text(scene,x+9,y-4,str(i),2,255,214,127);}
+        else{gfx_ellipse_aa_rgba(scene,x-3,y-3,6,6,204,218,231,255);}
+        i+=1;
+    }
+    let legend=0;while legend<4{let color=colors[legend];let lx=16+legend*112;gfx_line(scene,lx,298,lx+16,298,color[0],color[1],color[2]);gfx_text(scene,lx+23,294,["X EDGE","Y EDGE","Z EDGE","W EDGE"][legend],1,color[0],color[1],color[2]);legend+=1;}
+    gfx_clear(page,12,20,33);
+    gfx_text(page,18,14,"RAVEN / 4D COORDINATE LAB",3,145,225,208);
+    gfx_text(page,18,47,"TESSERACT / TWO PROJECTIONS / RETAINED W",2,167,190,210);
+    gfx_blit(page,scene,18,82,255);
+    gfx_rounded_rect_rgba(page,514,82,252,320,10,31,45,65,255);
+    gfx_text(page,528,96,"VERTEX "+str(selected),2,255,214,127);
+    gfx_text(page,528,123,"WORLD X Y Z W",1,153,190,207);
+    i=0;while i<4{
+        let signed=round(vertices[selected][i]*1000)/1000;
+        gfx_text(page,528,143+i*25,["X ","Y ","Z ","W "][i]+str(signed),2,224,235,241);i+=1;
+    }
+    gfx_text(page,528,252,"SCREEN X / Y / DEPTH",1,153,190,207);
+    let p=points[selected];gfx_text(page,528,270,str(round(p[0]))+" / "+str(round(p[1]))+" / "+str(round(p[2]*100)/100),2,223,235,242);
+    gfx_rounded_rect_rgba(page,528,308,224,41,8,38,75,72,255);
+    gfx_text(page,540,318,"ROUND TRIP",1,156,219,197);
+    let status="CHECK";if error<0.000001{status="PASS";}gfx_text(page,540,331,status,2,190,245,211);
+    gfx_text(page,528,371,"16 VERTICES / 32 EDGES",1,153,190,207);
+    gfx_text(page,18,414,"LEFT / RIGHT: ROTATE      UP / DOWN: SELECT VERTEX      ESC: EXIT",1,162,191,204);
+    gfx_present(page);return error;
+}
+let error=draw();
+if window{
+    let running=true;while running{
+        let input=gfx_poll(page);if input.quit||gfx_key(page,"Escape"){running=false;continue;}
+        let changed=false;if gfx_key(page,"Left"){angle-=0.025;changed=true;}if gfx_key(page,"Right"){angle+=0.025;changed=true;}
+        if gfx_key_pressed(page,"Up"){selected=(selected+1)%16;changed=true;}if gfx_key_pressed(page,"Down"){selected=(selected+15)%16;changed=true;}
+        if changed{error=draw();}else if input.exposed{gfx_present(page);}sleep(12);
+    }
+}else{println(error<0.000001,gfx_save_ppm(page,"raven-coordinate-lab4.ppm"));}
+gfx_close(scene);gfx_close(page);if !window{println(gfx_canvas_resources().count);}

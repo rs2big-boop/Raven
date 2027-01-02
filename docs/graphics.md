@@ -1483,3 +1483,11 @@ Both preserve input order, returning `nil` for points clipped by either
 depth plane or outside the public 3D/4D world coordinate domain. Finite
 offscreen x/y coordinates are permitted. Reuse the same camera and
 4D viewing distance to round-trip results within floating-point precision.
+
+Run `raven examples/graphics/coordinate_lab4.rvn` for an original
+coordinate lab showing a rotated tesseract, color-coded coordinate
+axes, selected vertex's four world components and its screen/depth
+position, and an automatically checked round trip of all 16 vertices.
+Set `RAVEN_4D_LAB_WINDOW=1` for the SDL viewport; Left/Right rotates,
+Up/Down selects a vertex, Esc exits. This is software-rendered geometry
+on a 2D screen.
