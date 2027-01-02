@@ -7117,3 +7117,32 @@ TEST(GraphicsTest, SurfacePoint3BatchBuiltinsMatchSerializedVM){
     )RVN";
     Lexer l(source);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"true 2 nil 2\n[]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, Camera4ScreenBatchComposesScalarTransformsAndRetainsW){
+    auto c=gfx::canvas(100,80);
+    for(bool ortho:{false,true}){
+        gfx::set_camera(c,{{0,0,-5},{0,0,0},{0,1,0},60,1,20,ortho?4.:0.});
+        std::vector<gfx::Vec4> points{{0,0,0,0},{1,1,2,1},{-2,1,0,-3},{0,0,0,4},{0,0,-20,0},{1e9,0,0,3.999}};
+        auto rev=gfx::canvas_revision(c);auto screen=gfx::project4_screen_batch(c,points,4);
+        ASSERT_EQ(screen.size(),points.size());std::vector<gfx::Vec4> visible;
+        for(std::size_t i=0;i<3;++i){auto p=gfx::project4(points[i],4);ASSERT_TRUE(p&&screen[i]);auto q=gfx::project3(c,*p);ASSERT_TRUE(q);EXPECT_EQ(q->x,screen[i]->x);EXPECT_EQ(q->y,screen[i]->y);EXPECT_EQ(q->z,screen[i]->z);EXPECT_EQ(points[i].w,screen[i]->w);visible.push_back(*screen[i]);}
+        EXPECT_FALSE(screen[3]);EXPECT_FALSE(screen[4]);EXPECT_FALSE(screen[5]);
+        visible.push_back({0,0,.5,0});visible.push_back({0,0,5,4});visible.push_back({1e300,0,5,0});
+        auto back=gfx::project4_screen_batch(c,visible,4,true);ASSERT_EQ(back.size(),visible.size());
+        for(std::size_t i=0;i<3;++i){auto q=gfx::unproject3(c,{visible[i].x,visible[i].y,visible[i].z});ASSERT_TRUE(q);auto p=gfx::unproject4(*q,visible[i].w,4);ASSERT_TRUE(p&&back[i]);EXPECT_EQ(p->x,back[i]->x);EXPECT_EQ(p->y,back[i]->y);EXPECT_EQ(p->z,back[i]->z);EXPECT_EQ(p->w,back[i]->w);}
+        EXPECT_FALSE(back[3]);EXPECT_FALSE(back[4]);EXPECT_FALSE(back[5]);EXPECT_EQ(gfx::canvas_revision(c),rev);
+    }
+    EXPECT_TRUE(gfx::project4_screen_batch(c,{},4).empty());EXPECT_THROW(gfx::project4_screen_batch(c,{},0),std::runtime_error);
+    EXPECT_THROW(gfx::project4_screen_batch(c,std::array{gfx::Vec4{NAN,0,0,0}},4),std::runtime_error);
+    EXPECT_THROW(gfx::project4_screen_batch(c,std::array{gfx::Vec4{0,0,2,1e10}},4,true),std::runtime_error);
+    EXPECT_THROW(gfx::project4_screen_batch(c,std::vector<gfx::Vec4>(gfx::max_camera3_points+1),4),std::runtime_error);
+    gfx::close(c);EXPECT_THROW(gfx::project4_screen_batch(c,{},4),std::runtime_error);
+}
+TEST(GraphicsTest, Camera4ScreenBatchBuiltinsMatchSerializedVM){
+    const std::string source=R"RVN(
+        let c=gfx_canvas(100,80);gfx_camera_ortho(c,[0,0,-5],[0,0,0],[0,1,0],4,1,20);
+        let p=gfx_project4_screen_batch(c,[[0,0,0,0],[1,1,0,2],[0,0,0,4]],4);println(p);
+        println(gfx_unproject4_screen_batch(c,[p[0],p[1],[0,0,5,4]],4));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[[50, 40, 5, 0], [90, 0, 5, 2], nil]\n[[0, 0, 0, 0], [1, 1, 0, 2], nil]\n");EXPECT_EQ(ast.str(),out.str());
+}

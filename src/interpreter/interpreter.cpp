@@ -2005,6 +2005,24 @@ void Interpreter::register_builtins() {
         for(const auto& point:projected)output->push_back(point?gfx_value3(*point):Value());
         return Value(output);
     });
+    const auto transform_camera4_screen=[gfx_handle,gfx_vec4,gfx_number](const std::vector<Value>& a,bool inverse)->Value{
+        const auto entries=graphics::script_input::bounded(a[1],graphics::max_camera3_points,"4D screen batch requires a bounded array.");
+        std::vector<graphics::Vec4> points;points.reserve(entries.size());
+        for(const auto& entry:entries)points.push_back(gfx_vec4(entry));
+        const auto transformed=graphics::project4_screen_batch(gfx_handle(a[0]),points,gfx_number(a[2]),inverse);
+        auto out=std::make_shared<std::vector<Value>>();out->reserve(transformed.size());
+        for(const auto& p:transformed){
+            if(!p)out->emplace_back();
+            else out->emplace_back(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(p->x),Value(p->y),Value(p->z),Value(p->w)}));
+        }
+        return Value(out);
+    };
+    def("gfx_project4_screen_batch",3,[transform_camera4_screen](Interpreter&,const std::vector<Value>& a)->Value{
+        return transform_camera4_screen(a,false);
+    });
+    def("gfx_unproject4_screen_batch",3,[transform_camera4_screen](Interpreter&,const std::vector<Value>& a)->Value{
+        return transform_camera4_screen(a,true);
+    });
     def("gfx_tesseract_slice4",4,[gfx_vec4,gfx_number,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value {
         const auto angles=graphics::script_input::components<6>(a[1],"Tesseract slice expects six rotation angles.");
         const auto section=graphics::tesseract_slice4(gfx_vec4(a[0]),angles,gfx_vec4(a[2]),gfx_number(a[3]));

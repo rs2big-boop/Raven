@@ -476,6 +476,8 @@ std::optional<Vec3> project4(Vec4, double distance);
 std::optional<Vec4> unproject4(Vec3 projected,double w,double distance);
 // Same clipping as project4, preserving order and absent points.
 std::vector<std::optional<Vec3>> project4_batch(std::span<const Vec4>,double distance);
+// Compose 4D perspective and the 3D camera; screen tuples retain original w.
+std::vector<std::optional<Vec4>> project4_screen_batch(Handle,std::span<const Vec4>,double distance,bool inverse=false);
 // True w-plane section of a rotated, translated tesseract. Facet IDs
 // 0..7 identify negative/positive X,Y,Z,W cubic facets. No projection.
 struct TesseractSlice {

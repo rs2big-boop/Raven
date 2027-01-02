@@ -195,6 +195,7 @@ raven --vm examples/graphics/tesseract4d_window.rvn
 | `gfx_project4(point,distance)` | Perspective 4D→3D projection or nil near/behind the 4D clipping plane |
 | `gfx_project4_batch(points,distance)` | Same projection for up to 65,536 points, an ordered array with nil for clipped vertices |
 | `gfx_unproject4(projected,w,distance)` | Invert the projection at explicit original w, or nil outside the clip/world limits |
+| `gfx_project4_screen_batch(handle,points,distance)` / `gfx_unproject4_screen_batch(handle,points,distance)` | Compose 4D perspective and 3D camera transforms with retained w |
 | `gfx_line4(handle,a,b,distance,r,g,b)` | Clip and project a 4D segment, then depth-test it in the 3D camera |
 
 Coordinates and angles must be finite and bounded (±1e9). 4D projection
@@ -1469,3 +1470,16 @@ The same pixel-center, depth precision, 2D overlay and projected 4D limitations
 apply as with `gfx_surface_point3`. Depth reads happen together under the
 engine lock; inverse projection then runs outside it, without another
 full-size depth buffer or any canvas mutation.
+
+
+The 4D screen batch helpers compose both projections without allocating
+an intermediate script point array. Forward results are
+`[screen_x,screen_y,view_depth,original_w]`, not 4D coordinates on a
+physical screen. Inverse input uses the same four fields, requiring both
+view depth and original w; neither can be inferred from a screen pixel.
+Each batch captures one coherent perspective or orthographic 3D camera
+and dimensions, then transforms up to 65,536 points outside the engine lock.
+Both preserve input order, returning `nil` for points clipped by either
+depth plane or outside the public 3D/4D world coordinate domain. Finite
+offscreen x/y coordinates are permitted. Reuse the same camera and
+4D viewing distance to round-trip results within floating-point precision.

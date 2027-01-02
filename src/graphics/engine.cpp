@@ -4544,15 +4544,22 @@ std::optional<Vec3> project4(Vec4 p,double distance) {
     if(p.w>distance-near4(distance))return std::nullopt;
     return project4_unchecked(p,distance);
 }
-std::optional<Vec4> unproject4(Vec3 projected,double w,double distance){
-    const double clip=distance-near4(distance);
+namespace {
+void validate_inverse4(Vec3 projected,double w){
     if(!valid_component(w)||!std::isfinite(projected.x)||!std::isfinite(projected.y)||!std::isfinite(projected.z))
         throw std::runtime_error("Inverse 4D projection requires finite coordinates and w within +/-1e9.");
+}
+std::optional<Vec4> unproject4_with_clip(Vec3 projected,double w,double distance,double clip){
     if(w>clip)return std::nullopt;
     const double inverse=(distance-w)/distance;
     const Vec4 result{projected.x*inverse,projected.y*inverse,projected.z*inverse,w};
     if(!valid_component(result.x)||!valid_component(result.y)||!valid_component(result.z))return std::nullopt;
     return result;
+}
+}
+std::optional<Vec4> unproject4(Vec3 projected,double w,double distance){
+    const double clip=distance-near4(distance);validate_inverse4(projected,w);
+    return unproject4_with_clip(projected,w,distance,clip);
 }
 std::vector<std::optional<Vec3>> project4_batch(std::span<const Vec4> points,double distance){
     const double clip=distance-near4(distance);
@@ -4562,6 +4569,36 @@ std::vector<std::optional<Vec3>> project4_batch(std::span<const Vec4> points,dou
     for(auto point:points){
         if(point.w>clip)result.emplace_back(std::nullopt);
         else result.emplace_back(project4_unchecked(point,distance));
+    }
+    return result;
+}
+std::vector<std::optional<Vec4>> project4_screen_batch(Handle id,std::span<const Vec4> points,double distance,bool inverse){
+    const double clip=distance-near4(distance);
+    if(points.size()>max_camera3_points)throw std::runtime_error("4D screen batch exceeds 65536 points.");
+    if(inverse){for(const auto& p:points)validate_inverse4({p.x,p.y,p.z},p.w);}
+    else{for(const auto& p:points)validate(p);}
+    View view;int width,height;
+    {
+        auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+        view=c.view;width=c.width;height=c.height;
+    }
+    std::vector<std::optional<Vec4>> result;result.reserve(points.size());
+    for(const auto& p:points){
+        if(p.w>clip){result.emplace_back(std::nullopt);continue;}
+        if(inverse){
+            const auto projected=unproject3_view(view,width,height,{p.x,p.y,p.z});
+            result.push_back(projected?unproject4_with_clip(*projected,p.w,distance,clip):std::nullopt);
+        }else{
+            const auto projected=project4_unchecked(p,distance);
+            // Match the public 3D coordinate domain. A near-singularity
+            // projection outside that domain cannot round-trip through it.
+            if(!valid_component(projected.x)||!valid_component(projected.y)||!valid_component(projected.z)){
+                result.emplace_back(std::nullopt);continue;
+            }
+            const auto screen=project3_view(view,width,height,projected);
+            if(screen)result.emplace_back(Vec4{screen->x,screen->y,screen->z,p.w});
+            else result.emplace_back(std::nullopt);
+        }
     }
     return result;
 }

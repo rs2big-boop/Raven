@@ -652,3 +652,6 @@ fn graphics_project3_batch(canvas,points){return gfx_project3_batch(canvas,point
 fn graphics_unproject3_batch(canvas,points){return gfx_unproject3_batch(canvas,points);}
 
 fn graphics_surface_point3_batch(canvas,pixels){return gfx_surface_point3_batch(canvas,pixels);}
+
+fn graphics_project4_screen_batch(canvas,points,distance){return gfx_project4_screen_batch(canvas,points,distance);}
+fn graphics_unproject4_screen_batch(canvas,points,distance){return gfx_unproject4_screen_batch(canvas,points,distance);}
