@@ -2029,6 +2029,9 @@ void Interpreter::register_builtins() {
     def("gfx_mesh_tex3_draw_batch_lit",6,[gfx_handle,gfx_mesh_instances,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::draw_textured_mesh3_batch_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_handle(a[2]),gfx_mesh_instances(a[3]),gfx_vec3(a[4]),gfx_number(a[5]));return Value();
     });
+    def("gfx_mesh3_draw_smooth_lit",7,[gfx_handle,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value{
+        graphics::draw_mesh3_smooth_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]),gfx_vec3(a[5]),gfx_number(a[6]));return Value();
+    });
     def("gfx_mesh3_draw_lit",7,[gfx_handle,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::draw_mesh3_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]),gfx_vec3(a[5]),gfx_number(a[6]));return Value();
     });

@@ -430,6 +430,7 @@ public:
     std::size_t animation_bytes=0;
     std::vector<Vec4> mesh4_scratch;
     std::vector<Vec3> mesh_view_scratch; // shared under the engine mutex
+    std::vector<Vec3> mesh_smooth_scratch; // opt-in transformed vertex normals
     std::size_t mesh_bytes=0;
     Handle next = 1; // shared ID space prevents canvas/mesh handle aliasing
     std::size_t total_pixels = 0;
@@ -709,7 +710,7 @@ Color multiply(Color a,Color b) {
     return {static_cast<uint8_t>((a.r*b.r+127)/255),static_cast<uint8_t>((a.g*b.g+127)/255),
             static_cast<uint8_t>((a.b*b.b+127)/255),255};
 }
-template<bool Orthographic>
+template<bool Orthographic,bool Smooth=false>
 void raster_triangle_impl(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,const Canvas* tex) {
     Vec3 a=va.p,b=vb.p,d=vd.p;
     if(!bounded_screen(c,a)||!bounded_screen(c,b)||!bounded_screen(c,d))return;
@@ -738,7 +739,15 @@ void raster_triangle_impl(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,co
         if(!std::isfinite(z)||z<=0)continue;
         if(static_cast<float>(z)<=c.depth[static_cast<std::size_t>(y)*c.width+x])continue;
         Color result=color;
-        if(tex){
+        if constexpr(Smooth){
+            // uv.x transports scalar lighting through ordinary triangle
+            // clipping; untextured Gouraud has no extra vertex fields.
+            const double intensity=(qa*va.uv.x+qb*vb.uv.x+qd*vd.uv.x)/(Orthographic?1.0:z);
+            if(!std::isfinite(intensity))continue;
+            const double value=std::clamp(intensity,0.,1.);
+            const auto shade=[=](std::uint8_t channel){return static_cast<std::uint8_t>(std::lround(channel*value));};
+            result={shade(color.r),shade(color.g),shade(color.b),color.a};
+        }else if(tex){
             // Perspective uses u/z and v/z; orthographic coordinates are
             // affine in screen space. Both use the same clamp sampler.
             const double uv_divisor=Orthographic?1.0:z;
@@ -752,11 +761,13 @@ void raster_triangle_impl(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,co
         c.depth_pixel(x,y,z,result);
     }
 }
+template<bool Smooth=false>
 void raster_triangle(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const Canvas* tex=nullptr){
     // Select the projection once per triangle, not per pixel.
-    if(c.view.ortho_half_height>0)raster_triangle_impl<true>(c,a,b,d,color,tex);
-    else raster_triangle_impl<false>(c,a,b,d,color,tex);
+    if(c.view.ortho_half_height>0)raster_triangle_impl<true,Smooth>(c,a,b,d,color,tex);
+    else raster_triangle_impl<false,Smooth>(c,a,b,d,color,tex);
 }
+template<bool Smooth=false>
 void draw_triangle_view(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const Canvas* tex=nullptr){
     const double ratio=aspect(c);
     // Most small mesh triangles are fully visible. Avoid constructing and
@@ -771,12 +782,12 @@ void draw_triangle_view(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const C
         }
     }
     if(inside){
-        raster_triangle(c,a,b,d,color,tex);
+        raster_triangle<Smooth>(c,a,b,d,color,tex);
         return;
     }
     const auto polygon=clip_triangle(c.view,ratio,a,b,d);
     for(size_t i=2;i<polygon.size();++i)
-        raster_triangle(c,polygon[0],polygon[i-1],polygon[i],color,tex);
+        raster_triangle<Smooth>(c,polygon[0],polygon[i-1],polygon[i],color,tex);
 }
 
 void draw_triangle(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const Canvas* tex=nullptr){
@@ -3316,7 +3327,7 @@ void close_mesh3(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);
     const auto& m=e.get_mesh(id);
     e.mesh_bytes-=m.bytes();e.meshes.erase(id);
-    if(e.meshes.empty())std::vector<Vec3>().swap(e.mesh_view_scratch);
+    if(e.meshes.empty()){std::vector<Vec3>().swap(e.mesh_view_scratch);std::vector<Vec3>().swap(e.mesh_smooth_scratch);}
 }
 Mesh3Stats mesh3_stats(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);const auto& m=e.get_mesh(id);
@@ -3328,7 +3339,7 @@ Mesh3Stats mesh3_stats(Handle id){
 MeshResourceStats mesh_resources(){
     auto& e=engine();std::lock_guard lock(e.mutex);
     return {e.meshes.size()+e.meshes4.size(),e.mesh_bytes,
-            e.mesh_view_scratch.capacity()*sizeof(Vec3)+e.mesh4_scratch.capacity()*sizeof(Vec4)};
+            (e.mesh_view_scratch.capacity()+e.mesh_smooth_scratch.capacity())*sizeof(Vec3)+e.mesh4_scratch.capacity()*sizeof(Vec4)};
 }
 void textured_mesh3(Handle dst,Handle src,std::span<const Vec3> points,
                     std::span<const Vec2> uvs,std::span<const TexturedMeshFace> faces) {
@@ -3520,6 +3531,38 @@ void draw_mesh3_lit(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 translati
     for(const auto& f:*faces){
         const auto a=scratch[f.indices[0]],b=scratch[f.indices[1]],c=scratch[f.indices[2]];
         draw_triangle_view(canvas,{a},{b},{c},shade_face(a,b,c,view_light,ambient,f.color));
+    }
+}
+void draw_mesh3_smooth_lit(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 translation,Vec3 direction,double ambient){
+    const auto light=checked_light(direction,ambient);
+    if(ambient==1){draw_mesh3(dst,id,scales,radians,translation);return;}
+    const auto rotations=model_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+    const auto* faces=std::get_if<std::vector<CompactMeshFace>>(&mesh.geometry);
+    if(!faces)throw std::runtime_error("Smooth lighting requires a colored retained mesh.");
+    if(const auto bounds=transformed_mesh_bounds(canvas,mesh,scales,rotations,translation);bounds&&bounds_outside_view(canvas,*bounds)){
+        canvas.mark_external();return;
+    }
+    const auto& points=prepare_mesh_view(e,canvas,mesh,scales,rotations,translation);
+    auto& normals=e.mesh_smooth_scratch;normals.assign(points.size(),Vec3{0,0,0});
+    for(const auto& f:*faces){
+        const auto a=points[f.indices[0]],b=points[f.indices[1]],c=points[f.indices[2]];
+        const auto n=cross(minus(b,a),minus(c,a));
+        for(const auto index:f.indices)normals[index]=plus(normals[index],n);
+    }
+    const auto l=light_in_view(canvas.view,light);
+    // Reuse x component for scalar intensity after normal accumulation.
+    // View-space face areas correctly follow nonuniform/mirrored scales.
+    for(auto& n:normals){
+        const double magnitude=std::hypot(n.x,n.y,n.z);
+        const double diffuse=magnitude>0&&std::isfinite(magnitude)?std::clamp(dot({n.x/magnitude,n.y/magnitude,n.z/magnitude},l),0.0,1.0):0.;
+        n.x=ambient+(1-ambient)*diffuse;
+    }
+    canvas.mark_external();
+    for(const auto& f:*faces){
+        const auto a=f.indices[0],b=f.indices[1],c=f.indices[2];
+        draw_triangle_view<true>(canvas,{points[a],{normals[a].x,0}},{points[b],{normals[b].x,0}},{points[c],{normals[c].x,0}},f.color);
     }
 }
 namespace {

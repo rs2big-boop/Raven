@@ -6314,3 +6314,31 @@ TEST(GraphicsTest, HeightfieldBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"12 12\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, SmoothMeshLightingAmbientAndScratchLifecycle){
+    auto m=gfx::create_sphere3(1,24,16,{180,120,80,255});
+    auto a=gfx::canvas(140,100),b=gfx::canvas(140,100);
+    gfx::clear(a,{0,0,0,255});gfx::clear(b,{0,0,0,255});
+    gfx::draw_mesh3(a,m,{1,1,1},{0,0,0},{0,0,0});
+    gfx::draw_mesh3_smooth_lit(b,m,{1,1,1},{0,0,0},{0,0,0},{0,1,-1},1);
+    for(int y=0;y<100;++y)for(int x=0;x<140;++x)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    auto rev=gfx::canvas_revision(b);EXPECT_THROW(gfx::draw_mesh3_smooth_lit(b,m,{1,1,1},{0,0,0},{0,0,0},{0,0,0},.2),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(b),rev);
+    gfx::clear(a,{0,0,0,255});gfx::clear(b,{0,0,0,255});
+    gfx::draw_mesh3_lit(a,m,{1,1,1},{0,0,0},{0,0,0},{0,1,-1},.2);
+    gfx::draw_mesh3_smooth_lit(b,m,{1,1,1},{0,0,0},{0,0,0},{0,1,-1},.2);
+    int differing=0;for(int y=0;y<100;++y)for(int x=0;x<140;++x)differing+=gfx::get_pixel(a,x,y)!=gfx::get_pixel(b,x,y);
+    EXPECT_GT(differing,100);EXPECT_GT(gfx::mesh_resources().scratch_bytes,0u);gfx::close_mesh3(m);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, SmoothMeshLightingBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let c=gfx_canvas(80,60);let m=gfx_mesh3_sphere(1,16,8,200,120,80);
+      gfx_clear(c,0,0,0);gfx_mesh3_draw_smooth_lit(c,m,[1,1,1],[0,0,0],[0,0,0],[0,1,-1],1);
+      println(gfx_get_pixel(c,40,30),gfx_mesh3_stats(m).faces);gfx_mesh3_close(m);gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[200, 120, 80] 224\n");EXPECT_EQ(ast.str(),out.str());
+}

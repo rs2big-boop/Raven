@@ -1203,3 +1203,16 @@ and 2×(columns−1)×(rows−1) up-facing triangles with alternating
 diagonals. This is an open surface, not a collision volume;
 existing mesh lighting, transforms, rendering and picking apply.
 Use `graphics_mesh3_heightfield` for RGB-array convenience.
+
+`gfx_mesh3_draw_smooth_lit(canvas,mesh,scale,angles,translation,light,ambient)`
+(helper `graphics_mesh3_draw_smooth_lit`) opts a colored retained
+3D mesh into area-weighted vertex-normal Lambert/Gouraud shading.
+Normals accumulate transformed face cross products at shared indices;
+nonuniform and mirrored transforms follow the transformed winding.
+Intensity is interpolated perspective-correctly (affinely for
+orthographic projection), including clipping. Degenerate vertices
+use ambient only. Hard edges require separate vertex indices; this
+is not per-pixel Phong lighting or material/texture shading.
+Normal scratch is reused by the engine and included in mesh
+scratch statistics; the last closed 3D mesh releases it. Ambient
+1 follows the exact unlit path. Existing flat lighting is unchanged.

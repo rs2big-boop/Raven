@@ -398,6 +398,9 @@ void draw_textured_mesh3_batch_lit(Handle destination,Handle texture,Handle mesh
 // transformed face, including non-uniform or mirrored model scales.
 void draw_mesh3_lit(Handle destination,Handle mesh,Vec3 scale,Vec3 radians,
                     Vec3 translation,Vec3 direction,double ambient);
+// Opt-in area-weighted normals per shared vertex, Gouraud shading.
+void draw_mesh3_smooth_lit(Handle destination,Handle mesh,Vec3 scale,Vec3 radians,
+                           Vec3 translation,Vec3 direction,double ambient);
 
 // Read-only geometric mesh picking in continuous screen coordinates. The
 // nearest triangle within the camera depth range wins (first face on ties).
