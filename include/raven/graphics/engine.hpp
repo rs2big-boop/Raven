@@ -383,6 +383,9 @@ std::optional<Vec3> project3(Handle, Vec3);
 // Inverse of project3 at explicit view-space depth (screen coordinates are
 // continuous, including offscreen values). No value outside clipping/world limits.
 std::optional<Vec3> unproject3(Handle, Vec3 screen);
+// World-space ray parameterized by view depth, not Euclidean distance.
+struct CameraRay3 {Vec3 origin,direction;double near_depth,far_depth;};
+std::optional<CameraRay3> camera_ray3(Handle,Vec2 screen);
 // Read the nearest rasterized 3D/4D view depth; no value for a clear or
 // out-of-bounds pixel. 2D overlays do not modify the depth buffer.
 std::optional<double> depth_at(Handle,int x,int y);

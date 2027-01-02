@@ -1892,6 +1892,15 @@ void Interpreter::register_builtins() {
         auto point=graphics::unproject3(gfx_handle(a[0]),gfx_vec3(a[1]));
         return point ? gfx_value3(*point) : Value();
     });
+    def("gfx_camera_ray3",2,[gfx_handle,gfx_vec2,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto hit=graphics::camera_ray3(gfx_handle(a[0]),gfx_vec2(a[1]));
+        if(!hit)return Value();
+        auto result=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*result)["origin"]=gfx_value3(hit->origin);
+        (*result)["direction"]=gfx_value3(hit->direction);
+        (*result)["near"]=Value(hit->near_depth);(*result)["far"]=Value(hit->far_depth);
+        return Value(result);
+    });
     def("gfx_depth_at", 3, [gfx_handle,gfx_coord](Interpreter&, const std::vector<Value>& a) -> Value {
         auto depth=graphics::depth_at(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]));
         return depth ? Value(*depth) : Value();

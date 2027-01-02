@@ -3909,6 +3909,19 @@ std::optional<MeshPick3> pick_mesh3_locked(Engine& e,const Canvas& canvas,const 
 }
 
 }
+std::optional<CameraRay3> camera_ray3(Handle id,Vec2 screen){
+    if(!std::isfinite(screen.x)||!std::isfinite(screen.y))
+        throw std::runtime_error("3D camera ray screen coordinates must be finite.");
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+    const auto ray=mesh_pick_ray(c,screen);if(!ray)return std::nullopt;
+    const auto& v=c.view;
+    const auto world_vector=[&](Vec3 p){return plus(scale(v.right,p.x),plus(scale(v.up,p.y),scale(v.forward,p.z)));};
+    const Vec3 origin=plus(v.eye,world_vector(ray->origin));
+    const Vec3 direction=world_vector(ray->direction);
+    if(!valid_component(origin.x)||!valid_component(origin.y)||!valid_component(origin.z))
+        return std::nullopt;
+    return CameraRay3{origin,direction,v.near_plane,v.far_plane};
+}
 std::optional<MeshPick3> pick_mesh3(Handle dst,Handle id,Vec2 screen,Vec3 scales,Vec3 radians,Vec3 translation){
     if(!std::isfinite(screen.x)||!std::isfinite(screen.y))throw std::runtime_error("Mesh pick coordinates must be finite.");
     const auto rotations=model_rotations(scales,radians,translation);

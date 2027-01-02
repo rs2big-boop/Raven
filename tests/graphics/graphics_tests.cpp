@@ -6999,3 +6999,31 @@ TEST(GraphicsTest, ProgrammaticTextSelectionBuiltinMatchesSerializedVM){
     )RVN";
     Lexer l(source);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"true [3, 11] 3 -1\nfalse true [0, 0]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, CameraRay3UsesViewDepthAndDoesNotMutateCanvas){
+    auto c=gfx::canvas(100,80);const gfx::Vec3 eye{1,2,-5};const gfx::Vec2 screen{65.25,30.75};
+    for(bool ortho:{false,true}){
+        gfx::set_camera(c,{eye,{0,0,0},{0,1,0},60,.1,30,ortho?3.:0.});
+        const auto rev=gfx::canvas_revision(c);const auto ray=gfx::camera_ray3(c,screen);ASSERT_TRUE(ray);
+        EXPECT_EQ(ray->near_depth,.1);EXPECT_EQ(ray->far_depth,30.);
+        for(double depth:{.1,1.,5.,15.,30.}){
+            auto ref=gfx::unproject3(c,{screen.x,screen.y,depth});ASSERT_TRUE(ref);
+            EXPECT_NEAR(ray->origin.x+ray->direction.x*depth,ref->x,1e-10);
+            EXPECT_NEAR(ray->origin.y+ray->direction.y*depth,ref->y,1e-10);
+            EXPECT_NEAR(ray->origin.z+ray->direction.z*depth,ref->z,1e-10);
+        }
+        EXPECT_EQ(gfx::canvas_revision(c),rev);EXPECT_FALSE(gfx::depth_at(c,65,30));
+        EXPECT_FALSE(gfx::camera_ray3(c,{100,0}));
+        EXPECT_THROW(gfx::camera_ray3(c,{std::numeric_limits<double>::infinity(),0}),std::runtime_error);
+    }
+    gfx::close(c);
+}
+TEST(GraphicsTest, CameraRay3BuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let c=gfx_canvas(100,80);gfx_camera(c,[0,0,-5],[0,0,0],[0,1,0],60,1,20);
+        let p=gfx_camera_ray3(c,[50,40]);println(p.origin,p.direction,p.near,p.far);
+        gfx_camera_ortho(c,[0,0,-5],[0,0,0],[0,1,0],4,1,20);
+        let q=gfx_camera_ray3(c,[60,30]);println(q.origin,q.direction,gfx_camera_ray3(c,[-1,0])==nil);gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[0, 0, -5] [0, 0, 1] 1 20\n[0.5, 0.5, -5] [0, 0, 1] true\n");EXPECT_EQ(ast.str(),out.str());
+}

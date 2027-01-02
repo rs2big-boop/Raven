@@ -1408,3 +1408,16 @@ the ordered smooth sprite batch composites them without intermediate
 texture copies. Set `RAVEN_FIREFLIES_SMOKE=1` for a deterministic
 headless 200-step completion, with initial/final images and resource
 cleanup verified in the installed package.
+
+
+`gfx_camera_ray3(canvas,[x,y])` returns a world-space ray descriptor with
+`origin`, `direction`, `near` and `far`, or nil for offscreen coordinates
+or an out-of-range origin. The parameter is 3D view depth, not Euclidean
+distance: `origin + direction * depth` (componentwise) gives the same
+world point as `gfx_unproject3(canvas,[x,y,depth])` within floating-point
+precision, subject to world bounds. Perspective rays start at the
+camera eye; orthographic rays start on the view-depth-zero plane.
+The direction is deliberately not normalized, so the near/far values
+and retained mesh hit depths use the same parameter. The operation is
+read-only and does not sample existing depth. Use `[x+0.5,y+0.5]` for
+pixel-center rays.
