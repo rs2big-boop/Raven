@@ -1105,3 +1105,13 @@ does not stretch the gradient; a one-pixel axis uses its start color.
 Vertical colors are computed once per scanline; horizontal colors
 are reused via bounded stack scratch. Transparent/clipped regions
 do not change revision. This is a CPU primitive, not a hardware shader.
+
+`gfx_fill_polygon(canvas,[[x,y],...],[r,g,b,a])` (helper
+`graphics_fill_polygon`) closes and fills a 2D polygon with the
+even-odd rule, including concave or self-intersecting contours. It
+accepts 3..1024 integer points, coordinates within ±2^26, and uses
+exact pixel-center scanline intersections (left included, right
+excluded), source-over alpha and canvas clipping. Horizontal edges
+do not count twice; reversing winding does not change coverage.
+It is non-antialiased; fully transparent/empty fills leave revision
+unchanged. Temporary crossing storage is bounded by the point limit.

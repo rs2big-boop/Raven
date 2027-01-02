@@ -6066,3 +6066,27 @@ TEST(GraphicsTest, GradientBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[0, 20, 40, 255] [60, 80, 100, 255] [180, 200, 220, 255]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, PolygonConcaveClippedEvenOddAndAlpha){
+    auto c=gfx::canvas(6,6);gfx::clear(c,{0,0,0,0});
+    const std::array<gfx::PolygonPoint,6> p{{{-1,-1},{5,-1},{5,2},{2,2},{2,5},{-1,5}}};
+    const gfx::Color color{30,100,200,128};
+    gfx::fill_polygon(c,p,color);
+    EXPECT_EQ(gfx::get_pixel(c,0,0),color);EXPECT_EQ(gfx::get_pixel(c,4,1),color);
+    EXPECT_EQ(gfx::get_pixel(c,1,4),color);EXPECT_EQ(gfx::get_pixel(c,2,2),(gfx::Color{0,0,0,0}));
+    auto rev=gfx::canvas_revision(c);gfx::fill_polygon(c,p,{1,2,3,0});EXPECT_EQ(gfx::canvas_revision(c),rev);
+    const std::array<gfx::PolygonPoint,3> invalid{{{0,0},{0,1},{gfx::max_polygon_coordinate+1,1}}};
+    EXPECT_THROW(gfx::fill_polygon(c,invalid,color),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(c),rev);gfx::close(c);
+}
+TEST(GraphicsTest, PolygonBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let c=gfx_canvas(4,4);gfx_clear_rgba(c,0,0,0,0);
+      gfx_fill_polygon(c,[[0,0],[4,0],[0,4]],[20,80,140,128]);
+      println(gfx_get_pixel_rgba(c,0,0),gfx_get_pixel_rgba(c,3,3));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[20, 80, 140, 128] [0, 0, 0, 0]\n");EXPECT_EQ(ast.str(),out.str());
+}

@@ -2452,6 +2452,51 @@ void gradient_rectangle(Handle id,int x,int y,int w,int h,Color start,Color end,
     }
     if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
 }
+void fill_polygon(Handle id,std::span<const PolygonPoint> points,Color color){
+    if(points.size()<3||points.size()>max_polygon_points)
+        throw std::runtime_error("Polygon requires 3..1024 points.");
+    int top=max_polygon_coordinate,bottom=-max_polygon_coordinate;
+    for(auto p:points){
+        if(p.x < -max_polygon_coordinate||p.x > max_polygon_coordinate||
+           p.y < -max_polygon_coordinate||p.y > max_polygon_coordinate)
+            throw std::runtime_error("Polygon coordinate out of range.");
+        top=std::min(top,p.y);bottom=std::max(bottom,p.y);
+    }
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    top=std::max(top,0);bottom=std::min(bottom,c.height);
+    if(!color.a||top>=bottom)return;
+    std::array<int,max_polygon_points> crossings;
+    int min_x=c.width,max_x=0,min_y=c.height,max_y=0;
+    for(int y=top;y<bottom;++y){
+        std::size_t count=0;
+        auto a=points.back();
+        for(auto b:points){
+            auto lo=a,hi=b;a=b;
+            if(lo.y>hi.y)std::swap(lo,hi);
+            if(y<lo.y||y>=hi.y)continue;
+            // ceil(intersection - 1/2) gives the first pixel center
+            // on or to the right of this exact rational intersection.
+            const std::int64_t dy=static_cast<std::int64_t>(hi.y)-lo.y,
+                               dx=static_cast<std::int64_t>(hi.x)-lo.x;
+            const std::int64_t numerator=2*static_cast<std::int64_t>(lo.x)*dy+
+                (2*static_cast<std::int64_t>(y)+1-2*static_cast<std::int64_t>(lo.y))*dx-dy;
+            const std::int64_t denominator=2*dy;
+            const auto first=numerator/denominator+(numerator%denominator>0?1:0);
+            crossings[count++]=static_cast<int>(first);
+        }
+        std::sort(crossings.begin(),crossings.begin()+count);
+        auto* row=c.pixels.data()+static_cast<std::size_t>(y)*c.width;
+        for(std::size_t i=1;i<count;i+=2){
+            const int left=std::max(0,crossings[i-1]),right=std::min(c.width,crossings[i]);
+            if(left>=right)continue;
+            if(color.a==255)std::fill(row+left,row+right,color);
+            else for(int x=left;x<right;++x)sprite_over(color,row[x],255);
+            min_x=std::min(min_x,left);max_x=std::max(max_x,right);
+            min_y=std::min(min_y,y);max_y=std::max(max_y,y+1);
+        }
+    }
+    if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
+}
 void blit_sprites(Handle dst,Handle src,std::span<const Sprite> sprites){
     if(sprites.size()>max_sprite_commands)throw std::runtime_error("Sprite batch capacity exceeded.");
     auto& e=engine();std::lock_guard lock(e.mutex);

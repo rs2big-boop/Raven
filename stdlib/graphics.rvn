@@ -511,3 +511,5 @@ fn graphics_ui_corner_radius(tree,node,radius){return gfx_ui_corner_radius(tree,
 fn graphics_gradient_rect(canvas,x,y,width,height,start,end,vertical=true){
     gfx_gradient_rect(canvas,x,y,width,height,start,end,vertical);
 }
+
+fn graphics_fill_polygon(canvas,points,rgba){gfx_fill_polygon(canvas,points,rgba);}

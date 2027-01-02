@@ -137,6 +137,11 @@ void rounded_rectangle_aa(Handle,int x,int y,int width,int height,int radius,Col
 // Straight-RGBA linear gradient, source-over. The axis endpoints align
 // with the first/last pixels of the unclipped rectangle.
 void gradient_rectangle(Handle,int x,int y,int width,int height,Color start,Color end,bool vertical);
+struct PolygonPoint {int x,y;};
+inline constexpr std::size_t max_polygon_points=1024;
+inline constexpr int max_polygon_coordinate=1<<26;
+// Closed even-odd polygon, filled at pixel centers with half-open edges.
+void fill_polygon(Handle,std::span<const PolygonPoint>,Color);
 void line(Handle, int x0, int y0, int x1, int y1, Color);
 void present(Handle);
 struct PresentStats {std::uint64_t frames,full_uploads,partial_uploads,skipped_uploads,uploaded_pixels,last_upload_pixels,last_upload_rectangles;};
