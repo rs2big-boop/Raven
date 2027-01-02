@@ -7089,3 +7089,31 @@ TEST(GraphicsTest, Camera3BatchBuiltinsMatchSerializedVM){
     )RVN";
     Lexer l(source);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[[50, 40, 2], [70, 20, 5], nil]\n[[0, 0, 2], [1, 1, 5], nil] []\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, SurfacePoint3BatchMatchesScalarAndReadOnlyState){
+    auto c=gfx::canvas(100,80);
+    for(bool ortho:{false,true}){
+        gfx::set_camera(c,{{0,0,0},{0,0,1},{0,1,0},60,1,20,ortho?4.:0.});
+        gfx::clear(c,{0,0,0});gfx::triangle3(c,{-2,-2,4},{2,-2,4},{0,2,4},{255,0,0});
+        gfx::triangle3(c,{-1,-1,2},{1,-1,2},{0,1,2},{0,255,0});
+        std::vector<std::array<int,2>> pixels{{-1,0},{100,10}};
+        for(int y=0;y<80;++y)for(int x=0;x<100;++x)pixels.push_back({x,y});
+        const auto rev=gfx::canvas_revision(c);auto result=gfx::surface_point3_batch(c,pixels);
+        ASSERT_EQ(result.size(),pixels.size());std::size_t hits=0;
+        for(std::size_t i=0;i<pixels.size();++i){auto ref=gfx::surface_point3(c,pixels[i][0],pixels[i][1]);ASSERT_EQ(bool(ref),bool(result[i]));if(ref){EXPECT_EQ(ref->x,result[i]->x);EXPECT_EQ(ref->y,result[i]->y);EXPECT_EQ(ref->z,result[i]->z);++hits;}}
+        EXPECT_GT(hits,100u);EXPECT_EQ(gfx::canvas_revision(c),rev);EXPECT_TRUE(gfx::surface_point3_batch(c,{}).empty());
+    }
+    EXPECT_THROW(gfx::surface_point3_batch(c,std::vector<std::array<int,2>>(gfx::max_camera3_points+1)),std::runtime_error);
+    gfx::clear(c,{0,0,0});EXPECT_FALSE(gfx::surface_point3_batch(c,std::array<std::array<int,2>,1>{{{50,40}}}).front());
+    gfx::close(c);EXPECT_THROW(gfx::surface_point3_batch(c,{}),std::runtime_error);
+}
+TEST(GraphicsTest, SurfacePoint3BatchBuiltinsMatchSerializedVM){
+    const std::string source=R"RVN(
+        let c=gfx_canvas(100,80);gfx_camera_ortho(c,[0,0,0],[0,0,1],[0,1,0],4,1,20);
+        gfx_triangle3(c,[-2,-2,2],[2,-2,2],[0,2,2],0,255,0);
+        let p=gfx_surface_point3_batch(c,[[50,40],[-1,0],[50,40]]);
+        let s=gfx_surface_point3(c,50,40);println(p[0][0]==s[0]&&p[0][1]==s[1],p[0][2],p[1],p[2][2]);
+        println(gfx_surface_point3_batch(c,[]));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"true 2 nil 2\n[]\n");EXPECT_EQ(ast.str(),out.str());
+}

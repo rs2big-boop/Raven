@@ -3294,11 +3294,9 @@ void blit_rotated_sprites(Handle dst,Handle src,std::span<const RotatedSprite> s
     blit_rotated_sprites_locked(d,source,sprites);
 }
 namespace {
-Vec2 transform_camera2(const Canvas& canvas,Vec2 p,bool inverse){
+Vec2 transform_camera2(const Camera2& camera,int width,int height,double co,double si,Vec2 p,bool inverse){
     if(!std::isfinite(p.x)||!std::isfinite(p.y))throw std::runtime_error("2D camera coordinates must be finite.");
-    const auto& camera=canvas.camera2;
-    const double half_w=canvas.width*0.5,half_h=canvas.height*0.5;
-    const double co=canvas.camera2_cos,si=canvas.camera2_sin;
+    const double half_w=width*0.5,half_h=height*0.5;
     Vec2 result;
     if(inverse){
         const double x=(p.x-half_w)/camera.zoom,y=(p.y-half_h)/camera.zoom;
@@ -3309,6 +3307,9 @@ Vec2 transform_camera2(const Canvas& canvas,Vec2 p,bool inverse){
     }
     if(!std::isfinite(result.x)||!std::isfinite(result.y))throw std::runtime_error("2D camera coordinate overflow.");
     return result;
+}
+Vec2 transform_camera2(const Canvas& c,Vec2 p,bool inverse){
+    return transform_camera2(c.camera2,c.width,c.height,c.camera2_cos,c.camera2_sin,p,inverse);
 }
 std::pair<double,double> camera2_rotation(double zoom,double angle_degrees){
     if(!std::isfinite(zoom)||zoom<1e-6||zoom>1e6||!std::isfinite(angle_degrees))
@@ -3358,9 +3359,13 @@ Vec2 unproject2(Handle id,Vec2 point){
 }
 std::vector<Vec2> project2_batch(Handle id,std::span<const Vec2> points,bool inverse){
     if(points.size()>max_camera2_points)throw std::runtime_error("2D camera point batch exceeds 65536.");
-    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+    Camera2 camera;int width,height;double co,si;
+    {
+        auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+        camera=c.camera2;width=c.width;height=c.height;co=c.camera2_cos;si=c.camera2_sin;
+    }
     std::vector<Vec2> result;result.reserve(points.size());
-    for(auto point:points)result.push_back(transform_camera2(c,point,inverse));
+    for(auto point:points)result.push_back(transform_camera2(camera,width,height,co,si,point,inverse));
     return result;
 }
 std::size_t blit_world_sprites(Handle dst,Handle src,std::span<const WorldSprite> sprites){
@@ -3553,6 +3558,23 @@ std::optional<Vec3> surface_point3(Handle id,int x,int y){
     auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
     const auto depth=depth_at_locked(c,x,y);
     return depth?unproject3_view(c.view,c.width,c.height,{x+0.5,y+0.5,*depth}):std::nullopt;
+}
+std::vector<std::optional<Vec3>> surface_point3_batch(Handle id,std::span<const std::array<int,2>> pixels){
+    if(pixels.size()>max_camera3_points)throw std::runtime_error("3D surface point batch exceeds 65536.");
+    std::vector<std::optional<Vec3>> result;result.reserve(pixels.size());
+    View view;int width,height;
+    {
+        auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+        view=c.view;width=c.width;height=c.height;
+        // Reuse the final buffer as a bounded depth sample buffer, then
+        // unproject outside the engine lock. No canvas references escape.
+        for(const auto& pixel:pixels){
+            const auto depth=depth_at_locked(c,pixel[0],pixel[1]);
+            result.push_back(depth?std::optional<Vec3>{Vec3{pixel[0]+0.5,pixel[1]+0.5,*depth}}:std::nullopt);
+        }
+    }
+    for(auto& point:result)if(point)point=unproject3_view(view,width,height,*point);
+    return result;
 }
 void line3(Handle id,Vec3 a,Vec3 b,Color color) {
     validate(a);validate(b);

@@ -1924,6 +1924,18 @@ void Interpreter::register_builtins() {
         auto point=graphics::surface_point3(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]));
         return point?gfx_value3(*point):Value();
     });
+    def("gfx_surface_point3_batch",2,[gfx_handle,gfx_coord,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto entries=graphics::script_input::bounded(a[1],graphics::max_camera3_points,"3D surface batch requires a bounded array.");
+        std::vector<std::array<int,2>> pixels;pixels.reserve(entries.size());
+        for(const auto& entry:entries){
+            const auto row=graphics::script_input::fixed<2>(entry,"Surface pixel requires [x,y].");
+            pixels.push_back({gfx_coord(row[0]),gfx_coord(row[1])});
+        }
+        const auto sampled=graphics::surface_point3_batch(gfx_handle(a[0]),pixels);
+        auto out=std::make_shared<std::vector<Value>>();out->reserve(sampled.size());
+        for(const auto& point:sampled)out->push_back(point?gfx_value3(*point):Value());
+        return Value(out);
+    });
     def("gfx_line3", 6, [gfx_handle,gfx_vec3,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::line3(gfx_handle(a[0]),gfx_vec3(a[1]),gfx_vec3(a[2]),gfx_color(a,3)); return Value();
     });

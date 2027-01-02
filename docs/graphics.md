@@ -128,6 +128,7 @@ raven --vm examples/graphics/cube3d_window.rvn
 | `gfx_unproject3(handle,[screen_x,screen_y,view_z])` | Inverse camera transform to world coordinates, or nil outside depth/world limits |
 | `gfx_depth_at(handle,x,y)` | Approximate view-space depth of nearest rasterized 3D/4D surface, or nil for empty/out-of-bounds pixels |
 | `gfx_surface_point3(handle,x,y)` | Approximate visible 3D world position at the pixel center, or nil |
+| `gfx_surface_point3_batch(handle,pixels)` | Coherent bulk visible surface reconstruction, retaining nil entries |
 | `gfx_project3_batch(handle,points)` / `gfx_unproject3_batch(handle,points)` | Bulk 3D camera transforms preserving order and clipped nil slots |
 | `gfx_triangle3(handle,a,b,c,r,g,b)` | Depth-tested solid triangle |
 | `gfx_line3(handle,a,b,r,g,b)` | Clipped, depth-tested line |
@@ -891,8 +892,8 @@ zoom is 1e-6..1e6 and positive angles rotate the displayed world clockwise.
 `gfx_project2` and `gfx_unproject2` are inverse world/screen transforms
 (within floating-point precision), including offscreen coordinates.
 `gfx_project2_batch` and `gfx_unproject2_batch` transform up to 65,536
-points under one view lock, useful for picking, editor guides and world
-coordinates. The camera survives canvas resizing and uses the new viewport
+points from one coherent view snapshot, useful for picking, editor guides
+and world coordinates. Arithmetic runs after releasing the engine lock. The camera survives canvas resizing and uses the new viewport
 center. It does not alter pixels or implicitly transform existing sprite/UI
 operations; pass the projected positions to those APIs explicitly.
 
@@ -1459,3 +1460,12 @@ captured once for the entire batch; subsequent drawing, camera changes or
 resize need not wait for the arithmetic. Results are in input order and do
 not change the depth buffer or pixels. Matching `graphics_` wrappers are
 available in the graphics module.
+
+
+`gfx_surface_point3_batch(canvas,[[x,y],...])` samples up to 65,536 pixel
+coordinates from a single depth buffer and camera/dimensions snapshot. The
+result contains one approximate world point or `nil` per input coordinate.
+The same pixel-center, depth precision, 2D overlay and projected 4D limitations
+apply as with `gfx_surface_point3`. Depth reads happen together under the
+engine lock; inverse projection then runs outside it, without another
+full-size depth buffer or any canvas mutation.

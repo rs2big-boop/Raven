@@ -650,3 +650,5 @@ fn graphics_surface_point3(canvas,x,y){return gfx_surface_point3(canvas,x,y);}
 
 fn graphics_project3_batch(canvas,points){return gfx_project3_batch(canvas,points);}
 fn graphics_unproject3_batch(canvas,points){return gfx_unproject3_batch(canvas,points);}
+
+fn graphics_surface_point3_batch(canvas,pixels){return gfx_surface_point3_batch(canvas,pixels);}

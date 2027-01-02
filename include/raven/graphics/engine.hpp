@@ -394,6 +394,8 @@ std::optional<CameraRay3> camera_ray3(Handle,Vec2 screen);
 std::optional<double> depth_at(Handle,int x,int y);
 // Reconstruct the approximate visible position at the pixel center in one snapshot.
 std::optional<Vec3> surface_point3(Handle,int x,int y);
+// All depths and the camera come from one framebuffer snapshot.
+std::vector<std::optional<Vec3>> surface_point3_batch(Handle,std::span<const std::array<int,2>> pixels);
 void line3(Handle, Vec3, Vec3, Color);
 void triangle3(Handle, Vec3, Vec3, Vec3, Color);
 // Indexed triangles; all vertices/indices are validated before drawing.
