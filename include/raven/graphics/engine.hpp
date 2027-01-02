@@ -259,6 +259,37 @@ TileMapResourceStats tilemap_resources();
 std::size_t draw_tilemap(Handle destination,Handle map,int x,int y,int width,int height,std::uint8_t opacity=255);
 void close_tilemap(Handle);
 
+// Retained immutable atlas animation, sampled by explicit elapsed integer
+// milliseconds. Players keep their own clock, without engine-side mutation.
+inline constexpr std::size_t max_animation_frames=4096;
+inline constexpr std::size_t max_animations=64;
+inline constexpr std::size_t max_animation_bytes=4u*1024u*1024u;
+struct AnimationFrame {int x,y,width,height,duration_ms;};
+enum class AnimationMode {Loop,Once,PingPong};
+struct AnimationSample {
+    std::size_t frame;
+    int x,y,width,height;
+    std::uint32_t remaining_ms;
+    bool finished;
+};
+Handle create_animation(Handle atlas,std::span<const AnimationFrame> frames);
+AnimationSample sample_animation(Handle,std::uint64_t elapsed_ms,AnimationMode);
+struct AnimationDraw {
+    Handle animation;
+    std::uint64_t elapsed_ms;
+    AnimationMode mode;
+    int x,y,width,height;
+    std::uint8_t opacity=255;
+    bool flip_x=false,flip_y=false;
+};
+// All clips, borrowed atlases, frames, destination rectangles and total
+// covered area validated before mutation. Returns painted sprite count.
+std::size_t draw_animations(Handle destination,std::span<const AnimationDraw>);
+struct AnimationResources {std::size_t count,storage_bytes;};
+AnimationResources animation_resources();
+void close_animation(Handle);
+
+
 
 
 // World-space geometry. Screen projection returns (x,y,view-depth), or

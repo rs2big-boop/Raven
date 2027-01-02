@@ -412,6 +412,9 @@ struct RetainedTileMap {
     int atlas_width,atlas_height,tile_width,tile_height,atlas_cols,atlas_rows,columns,rows;
     std::vector<std::uint32_t> tiles;
 };
+struct CompactAnimationFrame {int x,y,width,height;std::uint32_t end_ms;};
+static_assert(sizeof(CompactAnimationFrame)==20);
+struct RetainedAnimation {Handle atlas;int atlas_width,atlas_height;std::vector<CompactAnimationFrame> frames;};
 class Engine {
 public:
     std::mutex mutex;
@@ -421,6 +424,8 @@ public:
     std::unordered_map<Handle, RetainedMesh4> meshes4;
     std::unordered_map<Handle, RetainedTileMap> tilemaps;
     std::size_t tilemap_bytes=0;
+    std::unordered_map<Handle,RetainedAnimation> animations;
+    std::size_t animation_bytes=0;
     std::vector<Vec4> mesh4_scratch;
     std::vector<Vec3> mesh_view_scratch; // shared under the engine mutex
     std::size_t mesh_bytes=0;
@@ -517,6 +522,11 @@ public:
         auto it = canvases.find(handle);
         if (it == canvases.end()) throw std::runtime_error("Invalid or closed graphics handle.");
         it->second.require_owner();
+        return it->second;
+    }
+    const RetainedAnimation& get_animation(Handle id)const{
+        const auto it=animations.find(id);
+        if(it==animations.end())throw std::runtime_error("Invalid or closed animation handle.");
         return it->second;
     }
     RetainedTileMap& get_tilemap(Handle handle){
@@ -2123,6 +2133,89 @@ std::size_t draw_tilemap(Handle dst,Handle id,int x,int y,int width,int height,s
     }
     if(damage)d.mark_ui(damage);
     return count;
+}
+
+namespace {
+AnimationSample sample_clip(const RetainedAnimation& clip,std::uint64_t elapsed,AnimationMode mode){
+    const auto total=clip.frames.back().end_ms;
+    if(mode==AnimationMode::Once&&elapsed>=total){
+        const auto& f=clip.frames.back();
+        return {clip.frames.size()-1,f.x,f.y,f.width,f.height,0,true};
+    }
+    std::uint32_t pos=0;bool reverse=false;
+    switch(mode){
+        case AnimationMode::Loop:pos=static_cast<std::uint32_t>(elapsed%total);break;
+        case AnimationMode::Once:pos=static_cast<std::uint32_t>(elapsed);break;
+        case AnimationMode::PingPong:{
+            const auto inner_end=clip.frames.size()>2?clip.frames[clip.frames.size()-2].end_ms:0;
+            const auto interior=clip.frames.size()>2?inner_end-clip.frames.front().end_ms:0;
+            const auto phase=static_cast<std::uint32_t>(elapsed%(total+interior));
+            if(phase<total)pos=phase;
+            else {pos=inner_end-1-(phase-total);reverse=true;}
+            break;
+        }
+        default:throw std::runtime_error("Invalid animation playback mode.");
+    }
+    const auto it=std::upper_bound(clip.frames.begin(),clip.frames.end(),pos,
+        [](std::uint32_t t,const CompactAnimationFrame& f){return t<f.end_ms;});
+    const auto index=static_cast<std::size_t>(it-clip.frames.begin());
+    const auto previous=index?clip.frames[index-1].end_ms:0;
+    const auto remaining=reverse?pos-previous+1:it->end_ms-pos;
+    return {index,it->x,it->y,it->width,it->height,remaining,false};
+}
+}
+Handle create_animation(Handle atlas,std::span<const AnimationFrame> frames){
+    if(frames.empty()||frames.size()>max_animation_frames)throw std::runtime_error("Animation requires 1..4096 frames.");
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& source=e.get(atlas);
+    if(e.animations.size()>=max_animations||frames.size()*sizeof(CompactAnimationFrame)>max_animation_bytes-e.animation_bytes)
+        throw std::runtime_error("Animation capacity exceeded.");
+    if(!e.next||e.next>static_cast<Handle>(std::numeric_limits<int>::max()))throw std::runtime_error("Graphics handle space exhausted.");
+    RetainedAnimation clip{atlas,source.width,source.height,{}};clip.frames.reserve(frames.size());
+    std::uint32_t elapsed=0;
+    for(const auto& frame:frames){
+        if(frame.duration_ms<1||frame.duration_ms>60000)throw std::runtime_error("Animation duration requires 1..60000 milliseconds.");
+        validate_sprite(source,{frame.x,frame.y,frame.width,frame.height,0,0,1,1,255});
+        elapsed+=static_cast<std::uint32_t>(frame.duration_ms);
+        clip.frames.push_back({frame.x,frame.y,frame.width,frame.height,elapsed});
+    }
+    const auto bytes=clip.frames.capacity()*sizeof(CompactAnimationFrame);
+    if(bytes>max_animation_bytes-e.animation_bytes)throw std::runtime_error("Animation capacity exceeded.");
+    const auto id=e.next;e.animations.emplace(id,std::move(clip));++e.next;e.animation_bytes+=bytes;return id;
+}
+AnimationSample sample_animation(Handle id,std::uint64_t elapsed,AnimationMode mode){
+    auto& e=engine();std::lock_guard lock(e.mutex);return sample_clip(e.get_animation(id),elapsed,mode);
+}
+AnimationResources animation_resources(){
+    auto& e=engine();std::lock_guard lock(e.mutex);return {e.animations.size(),e.animation_bytes};
+}
+void close_animation(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);e.animation_bytes-=e.get_animation(id).frames.capacity()*sizeof(CompactAnimationFrame);e.animations.erase(id);
+}
+std::size_t draw_animations(Handle dst,std::span<const AnimationDraw> draws){
+    if(draws.size()>max_sprite_commands)throw std::runtime_error("Animation batch capacity exceeded.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& d=e.get(dst);
+    const RetainedAnimation* clip=nullptr;const Canvas* source=nullptr;Handle last=0;
+    const auto command=[&](const AnimationDraw& draw){
+        if(!clip||last!=draw.animation){
+            clip=&e.get_animation(draw.animation);last=draw.animation;
+            if(dst==clip->atlas)throw std::runtime_error("Animation requires distinct atlas and destination.");
+            source=&e.get(clip->atlas);
+            if(source->width!=clip->atlas_width||source->height!=clip->atlas_height)
+                throw std::runtime_error("Animation atlas dimensions changed; recreate the clip.");
+        }
+        const auto f=sample_clip(*clip,draw.elapsed_ms,draw.mode);
+        return Sprite{f.x,f.y,f.width,f.height,draw.x,draw.y,draw.width,draw.height,draw.opacity,draw.flip_x,draw.flip_y};
+    };
+    std::uint64_t pixels=0;std::optional<UiDamage> damage;std::size_t painted=0;
+    for(const auto& draw:draws){
+        const auto s=command(draw);validate_sprite(*source,s);const auto bounds=sprite_clip(d,s);
+        if(s.opacity&&bounds.x0<bounds.x1&&bounds.y0<bounds.y1)++painted;
+        include_sprite_damage(s,bounds,pixels,damage);
+    }
+    if(!damage)return 0;
+    d.mark_ui(damage);clip=nullptr;
+    for(const auto& draw:draws){const auto s=command(draw);raster_sprite(d,*source,s,sprite_clip(d,s));}
+    return painted;
 }
 
 namespace {

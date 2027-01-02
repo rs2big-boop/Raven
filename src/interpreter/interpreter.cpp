@@ -1547,6 +1547,56 @@ void Interpreter::register_builtins() {
     def("gfx_tilemap_close",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
         graphics::close_tilemap(gfx_handle(a[0]));return Value();
     });
+    const auto animation_mode=[](const Value& mode){
+        if(mode.is_string()){
+            if(mode.as_string()=="loop")return graphics::AnimationMode::Loop;
+            if(mode.as_string()=="once")return graphics::AnimationMode::Once;
+            if(mode.as_string()=="pingpong")return graphics::AnimationMode::PingPong;
+        }
+        throw std::runtime_error("Animation mode expects loop, once or pingpong.");
+    };
+    const auto animation_elapsed=[](const Value& v){
+        if(!v.is_number()||!std::isfinite(v.as_number())||v.as_number()<0||
+           v.as_number()>9007199254740991.0||std::trunc(v.as_number())!=v.as_number())
+            throw std::runtime_error("Animation elapsed time requires nonnegative exact integer milliseconds.");
+        return static_cast<std::uint64_t>(v.as_number());
+    };
+    def("gfx_animation_create",2,[gfx_handle,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto entries=graphics::script_input::bounded(a[1],graphics::max_animation_frames,"Animation requires a bounded frame array.");
+        std::vector<graphics::AnimationFrame> frames;frames.reserve(entries.size());
+        for(const auto& item:entries){
+            const auto f=graphics::script_input::fixed<5>(item,"Animation frame requires [x,y,width,height,duration_ms].");
+            frames.push_back({gfx_int(f[0],"frame x",0,4096),gfx_int(f[1],"frame y",0,4096),
+                gfx_int(f[2],"frame width",1,4096),gfx_int(f[3],"frame height",1,4096),gfx_int(f[4],"frame duration",1,60000)});
+        }
+        return Value(static_cast<double>(graphics::create_animation(gfx_handle(a[0]),frames)));
+    });
+    def("gfx_animation_sample",3,[gfx_handle,animation_mode,animation_elapsed](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto f=graphics::sample_animation(gfx_handle(a[0]),animation_elapsed(a[1]),animation_mode(a[2]));
+        auto result=std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(static_cast<double>(f.frame)),
+            Value(f.x),Value(f.y),Value(f.width),Value(f.height),Value(static_cast<double>(f.remaining_ms)),Value(f.finished)});
+        return Value(result);
+    });
+    def("gfx_animation_draw_batch",2,[gfx_handle,gfx_coord,gfx_int,ui_bool,animation_mode,animation_elapsed](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto entries=graphics::script_input::bounded(a[1],graphics::max_sprite_commands,"Animation draw requires a bounded array.");
+        std::vector<graphics::AnimationDraw> draws;draws.reserve(entries.size());
+        for(const auto& entry:entries){
+            if(!entry.is_array()||!entry.as_array())throw std::runtime_error("Animation draw requires an array.");
+            const auto array=entry.as_array();std::lock_guard lock(concurrency::ContainerLock::get_mutex(array.get()));const auto& f=*array;
+            if(f.size()!=8&&f.size()!=10)throw std::runtime_error("Animation draw requires [clip,elapsed,mode,x,y,w,h,opacity] and optional flips.");
+            draws.push_back({gfx_handle(f[0]),animation_elapsed(f[1]),animation_mode(f[2]),gfx_coord(f[3]),gfx_coord(f[4]),
+                gfx_int(f[5],"draw width",1,4096),gfx_int(f[6],"draw height",1,4096),static_cast<std::uint8_t>(gfx_int(f[7],"opacity",0,255)),
+                f.size()==10&&ui_bool(f[8]),f.size()==10&&ui_bool(f[9])});
+        }
+        return Value(static_cast<double>(graphics::draw_animations(gfx_handle(a[0]),draws)));
+    });
+    def("gfx_animation_resources",0,[](Interpreter&,const std::vector<Value>&)->Value{
+        const auto s=graphics::animation_resources();auto result=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*result)["count"]=Value(static_cast<double>(s.count));(*result)["storage_bytes"]=Value(static_cast<double>(s.storage_bytes));return Value(result);
+    });
+    def("gfx_animation_close",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
+        graphics::close_animation(gfx_handle(a[0]));return Value();
+    });
     def("gfx_blit_rotated_sprites",3,[gfx_handle,gfx_coord,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
         if(!a[2].is_array()||!a[2].as_array())throw std::runtime_error("Rotated sprite batch expects a bounded array.");
         std::vector<Value> entries;

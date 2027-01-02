@@ -397,3 +397,33 @@ fn graphics_draw_tilemap(canvas,map,x,y,width,height,opacity=255){return gfx_til
 fn graphics_tilemap_close(map){gfx_tilemap_close(map);}
 
 fn graphics_tilemap_query(map,world_rect,origin,tile_size){return gfx_tilemap_query(map,world_rect,origin,tile_size);}
+
+fn graphics_animation_create(atlas,frames){return gfx_animation_create(atlas,frames);}
+fn graphics_animation_sample(clip,elapsed,mode="loop"){return gfx_animation_sample(clip,elapsed,mode);}
+fn graphics_draw_animation(canvas,clip,elapsed,mode,x,y,w,h,opacity=255){
+    return gfx_animation_draw_batch(canvas,[[clip,elapsed,mode,x,y,w,h,opacity]]);
+}
+fn graphics_animation_close(clip){gfx_animation_close(clip);}
+
+// Deterministic bounded fixed-step scheduling. Keep remainders in integer
+// milliseconds * tick-rate units; no cumulative fractional delta drift.
+fn _graphics_step_integer(value,min_value,max_value) {
+    return type(value)=="number" && value==value && value>=min_value && value<=max_value && floor(value)==value;
+}
+fn graphics_fixed_step_create(hz,max_steps=8) {
+    if !_graphics_step_integer(hz,1,1000) || !_graphics_step_integer(max_steps,1,64) { panic("Fixed step rate 1..1000 Hz and catch-up 1..64 required"); }
+    return {"hz":hz,"max_steps":max_steps,"remainder":0};
+}
+fn graphics_fixed_step_advance(state,elapsed_ms) {
+    if type(state)!="map" || !_graphics_step_integer(state.hz,1,1000) || !_graphics_step_integer(state.max_steps,1,64) || !_graphics_step_integer(state.remainder,0,999) {
+        panic("Invalid fixed step state");
+    }
+    if !_graphics_step_integer(elapsed_ms,0,86400000) { panic("Elapsed time must be an integer millisecond count in 0..86400000"); }
+    let units=state.remainder+elapsed_ms*state.hz;
+    let whole=floor(units/1000);
+    let remainder=units-whole*1000;
+    let steps=min(whole,state.max_steps);
+    state.remainder=remainder;
+    return {"steps":steps,"dropped":whole-steps,"alpha":remainder/1000,"dt":1/state.hz};
+}
+fn graphics_fixed_step_reset(state) { state.remainder=0; }

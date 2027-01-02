@@ -819,3 +819,42 @@ The query requires no live atlas or canvas. It covers up to 65,536
 candidate cells and does not change map state. This is a game broadphase
 query, not an automatic collision solver: applications select which tile
 indices represent solid terrain and resolve motion as needed.
+
+
+### Retained 2D sprite animation clips
+
+`gfx_animation_create(atlas,frames)` creates an immutable clip from
+1..4096 frame records `[sx,sy,width,height,duration_ms]`. Durations are
+integers from 1 to 60000 milliseconds. The atlas is borrowed, not owned;
+keep its creation dimensions and handle live for drawing. An animation
+stores 20 bytes per frame and shares caps of 64 clips / 4 MiB of frame
+storage. Multiple players can sample the same clip independently.
+
+`gfx_animation_sample(clip,elapsed_ms,mode)` takes an explicit
+nonnegative integer millisecond clock and returns
+`[frame,sx,sy,width,height,remaining_ms,finished]`.
+The modes are `"loop"`, `"once"` (holds the last frame with finished
+true and remaining zero), and `"pingpong"` (reflects through the interior
+frames without repeating endpoints). Sampling uses prefix-duration binary
+search and does not require a live atlas or advance a global clock.
+`gfx_animation_draw_batch(canvas,commands)` accepts
+`[clip,elapsed,mode,x,y,w,h,opacity]` with optional two flip flags per
+ordered command. All clips/atlases/rectangles and covered area are checked
+before drawing; exact nearest sampling, source-over compositing and one
+unioned damage revision match sprite batches. Use explicit elapsed time
+from a fixed-step simulation for reproducibility. Release clips with
+`gfx_animation_close`; `gfx_animation_resources` reports storage.
+
+
+#### Fixed-step game simulation
+
+`graphics_fixed_step_create(hz,max_steps=8)` creates a caller-owned
+simulation clock. Feed integer elapsed milliseconds (from a monotonic clock
+or recorded replay) to `graphics_fixed_step_advance(state,elapsed_ms)`.
+The result contains `steps`, `dt` in seconds, `alpha` for render
+interpolation, and `dropped` whole steps discarded when catch-up exceeds
+the configured limit. Apply the returned number of fixed simulation steps
+yourself; rendering can occur independently. Integer phase accounting
+preserves the 60 Hz cadence without rounding every tick to 16 or 17 ms.
+Rates 1..1000 Hz, catch-up 1..64 steps and elapsed 0..86400000 ms are allowed.
+Reset the fractional phase with `graphics_fixed_step_reset(state)`.

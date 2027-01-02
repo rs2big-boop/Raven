@@ -5544,3 +5544,80 @@ TEST(GraphicsTest, RetainedTileMapBroadphaseHonorsCapacityAndSerializedVM){
     Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[[1, 1, 0], [2, 1, 1]]\n[]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, AnimationTimelineBoundariesOncePingPongAndBorrowedAtlas){
+    auto atlas=gfx::canvas(3,1);std::array<gfx::AnimationFrame,3> frames{{{0,0,1,1,10},{1,0,1,1,20},{2,0,1,1,30}}};
+    const auto before=gfx::animation_resources();auto clip=gfx::create_animation(atlas,frames);
+    EXPECT_EQ(gfx::animation_resources().storage_bytes-before.storage_bytes,60u);
+    using M=gfx::AnimationMode;
+    const auto check=[&](uint64_t time,M mode,size_t frame,uint32_t rem,bool finished){
+        auto s=gfx::sample_animation(clip,time,mode);EXPECT_EQ(s.frame,frame);EXPECT_EQ(s.remaining_ms,rem);EXPECT_EQ(s.finished,finished);EXPECT_EQ(s.x,static_cast<int>(frame));
+    };
+    check(0,M::Loop,0,10,false);check(10,M::Loop,1,20,false);check(29,M::Loop,1,1,false);
+    check(59,M::Loop,2,1,false);check(60,M::Loop,0,10,false);
+    check(60,M::Once,2,0,true);check(UINT64_MAX,M::Once,2,0,true);
+    check(59,M::PingPong,2,1,false);check(60,M::PingPong,1,20,false);
+    check(79,M::PingPong,1,1,false);check(80,M::PingPong,0,10,false);
+    check(UINT64_MAX,M::Loop,1,15,false); // UINT64_MAX modulo 60 is 15
+    auto canvas=gfx::canvas(4,4);const auto rev=gfx::canvas_revision(canvas);
+    EXPECT_TRUE(gfx::resize_canvas(atlas,4,1,true));
+    const std::array<gfx::AnimationDraw,1> draw{{{clip,0,M::Loop,0,0,2,2,255}}};
+    EXPECT_THROW(gfx::draw_animations(canvas,draw),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(canvas),rev);
+    gfx::close(atlas);check(0,M::Loop,0,10,false);
+    EXPECT_THROW(gfx::draw_animations(canvas,draw),std::runtime_error);
+    gfx::close_animation(clip);gfx::close(canvas);
+    EXPECT_EQ(gfx::animation_resources().count,before.count);EXPECT_EQ(gfx::animation_resources().storage_bytes,before.storage_bytes);
+}
+
+TEST(GraphicsTest, AnimationSpriteBatchMatchesOrderedAlphaAndRejectsInvalidWholeRequest){
+    auto atlas=gfx::canvas(4,2),other=gfx::canvas(2,2),a=gfx::canvas(25,20),b=gfx::canvas(25,20);
+    gfx::clear(atlas,{120,40,60,150});gfx::pixel(atlas,1,0,{245,40,80,210});gfx::clear(other,{20,180,110,160});
+    auto clip=gfx::create_animation(atlas,std::array<gfx::AnimationFrame,2>{{{0,0,2,2,25},{2,0,2,2,40}}});
+    auto clip2=gfx::create_animation(other,std::array<gfx::AnimationFrame,1>{{{0,0,2,2,12}}});
+    using M=gfx::AnimationMode;
+    std::vector<gfx::AnimationDraw> draws{{clip,25,M::Loop,-2,1,10,7,200},{clip2,999,M::PingPong,2,0,7,9,220},{clip,2,M::Loop,5,1,8,12,170,true,false}};
+    gfx::clear(a,{20,25,30,90});gfx::clear(b,{20,25,30,90});
+    const auto rev=gfx::canvas_revision(a);
+    EXPECT_EQ(gfx::draw_animations(a,draws),3u);EXPECT_EQ(gfx::canvas_revision(a),rev+1);
+    std::vector<gfx::SourcedSprite> sprites;
+    for(auto& v:draws){auto f=gfx::sample_animation(v.animation,v.elapsed_ms,v.mode);sprites.push_back({v.animation==clip?atlas:other,{f.x,f.y,f.width,f.height,v.x,v.y,v.width,v.height,v.opacity,v.flip_x,v.flip_y}});}
+    gfx::blit_sprite_layers(b,sprites);
+    for(int y=0;y<20;++y)for(int x=0;x<25;++x)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    const auto before=gfx::canvas_revision(a);draws.push_back({clip,1,M::Loop,0,0,0,1,255});
+    EXPECT_THROW(gfx::draw_animations(a,draws),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),before);
+    gfx::close_animation(clip);gfx::close_animation(clip2);for(auto h:{atlas,other,a,b})gfx::close(h);
+}
+
+TEST(GraphicsTest, AnimationClipScriptMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let a=gfx_canvas(3,1);gfx_pixel(a,0,0,200,30,40);gfx_pixel(a,1,0,20,200,50);gfx_pixel(a,2,0,40,50,210);
+        let m=gfx_animation_create(a,[[0,0,1,1,10],[1,0,1,1,20],[2,0,1,1,30]]);
+        println(gfx_animation_sample(m,60,"pingpong"),gfx_animation_sample(m,60,"once"));
+        let c=gfx_canvas(3,3);println(gfx_animation_draw_batch(c,[[m,30,"loop",0,0,3,3,255]]),gfx_get_pixel(c,1,1));
+        gfx_animation_close(m);gfx_close(c);gfx_close(a);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[1, 1, 0, 1, 1, 20, false] [2, 2, 0, 1, 1, 0, true]\n1 [40, 50, 210]\n");EXPECT_EQ(ast.str(),out.str());
+}
+
+TEST(GraphicsTest, FixedStepSchedulerKeepsIntegerPhaseAndBoundsCatchUp){
+    const std::string source=R"RVN(
+        import "stdlib/graphics";
+        let state=graphics_fixed_step_create(60,8);let count=0;let dropped=0;let last=nil;
+        for elapsed in [16,17,16,17,1000,0,16] {
+            last=graphics_fixed_step_advance(state,elapsed);count+=last.steps;dropped+=last.dropped;
+        }
+        println(count,dropped,last.alpha,state.remainder);
+        graphics_fixed_step_reset(state);last=graphics_fixed_step_advance(state,60000);
+        println(last.steps,last.dropped,last.alpha);
+        let errors=0;try{graphics_fixed_step_advance(state,-1);}catch(e){errors+=1;}
+        try{graphics_fixed_step_create(0,8);}catch(e){errors+=1;}
+        println(errors);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream output;Interpreter i(output);i.interpret(stmts);
+    EXPECT_EQ(output.str(),"12 52 0.92 920\n8 3592 0\n2\n");
+}

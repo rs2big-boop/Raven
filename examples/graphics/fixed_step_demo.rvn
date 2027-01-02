@@ -1,0 +1,12 @@
+import "stdlib/graphics";
+let state=graphics_fixed_step_create(60,8);let count=0;let dropped=0;let last=nil;
+for elapsed in [16,17,16,17,1000,0,16] {
+ last=graphics_fixed_step_advance(state,elapsed);count+=last.steps;dropped+=last.dropped;
+}
+println(count,dropped,last.alpha,last.dt);
+assert(count==12 && dropped==52 && state.remainder==920,"phase");
+graphics_fixed_step_reset(state);last=graphics_fixed_step_advance(state,60000);assert(last.steps==8 && last.dropped==3592,"bounded catch up");
+let errors=0;try{graphics_fixed_step_advance(state,-1);}catch(e){errors+=1;}
+try{graphics_fixed_step_create(0,8);}catch(e){errors+=1;}
+assert(errors==2,"validation");
+println("fixed step PASS");
