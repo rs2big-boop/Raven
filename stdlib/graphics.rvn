@@ -384,3 +384,5 @@ fn graphics_ui_switch(tree,node,label,enabled,checked) { gfx_ui_widget(tree,node
 fn graphics_ui_set_checks(tree,updates) { return gfx_ui_set_checks(tree,updates); }
 
 fn graphics_draw_sprite_layers(canvas,commands){gfx_blit_sprite_layers(canvas,commands); }
+
+fn graphics_ui_style(tree,node,style) { return gfx_ui_style(tree,node,style); }

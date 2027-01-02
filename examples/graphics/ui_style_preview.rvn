@@ -1,0 +1,15 @@
+// Per-control palette overrides, with independently inherited states.
+let t=gfx_ui_create(["column",0,0,0,14,10]);
+let title=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);gfx_ui_widget(t,title,["label","RAVEN STUDIO",true,false,"center"]);
+let a=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);gfx_ui_widget(t,a,["button","Create project",true,false,"center"]);
+let b=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);gfx_ui_widget(t,b,["button","Open existing",true,false,"center"]);
+let c=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);gfx_ui_widget(t,c,["switch","Autosave",true,true]);
+let d=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);gfx_ui_widget(t,d,["progress","Asset import",true,false]);gfx_ui_set_number(t,d,650);
+gfx_ui_style(t,a,[[47,111,106],[61,135,125],[69,145,130],nil,[230,250,244],[147,230,199]]);
+gfx_ui_style(t,b,[[95,59,90],[122,74,108],[139,86,124],nil,[249,228,239],[240,169,206]]);
+gfx_ui_style(t,c,[[41,55,72],nil,nil,nil,nil,[155,222,191]]);
+gfx_ui_style(t,d,[[38,48,66],nil,nil,nil,[224,234,245],[231,186,123]]);
+gfx_ui_layout(t,420,260);
+let canvas=gfx_canvas(420,260);gfx_ui_render(t,canvas,true);
+println(gfx_ui_stats(t).styled_widgets,gfx_save_ppm(canvas,"raven-ui-style.ppm"));
+gfx_close(canvas);gfx_ui_close(t);

@@ -50,6 +50,7 @@ struct Stats {
     std::size_t placeholder_capacity_bytes,placeholder_bytes;
     std::size_t images,image_capacity_bytes,image_paint_capacity_bytes;
     std::size_t radio_groups,radio_group_capacity_bytes,tab_order_capacity_bytes;
+    std::size_t styled_widgets,style_capacity_bytes;
 };
 
 // Retained layout tree. Node IDs are stable until the tree is closed; root is 0.
@@ -123,6 +124,14 @@ struct Theme {
 struct PointerInput {int x=0,y=0,press_x=0,press_y=0;bool pressed=false;};
 struct Event {NodeId activated=no_node,focus=no_node,hover=no_node;bool checked=false,redraw=false;};
 void widget(TreeHandle,NodeId,WidgetSpec);
+// Sparse per-widget RGB overrides. Slot order: normal, hover, focus,
+// disabled, foreground, accent. Unset mask bits inherit tree theme.
+struct WidgetStyle {
+    std::array<Color,6> colors{};
+    std::uint8_t mask=0;
+    bool operator==(const WidgetStyle&)const=default;
+};
+bool style(TreeHandle,NodeId,WidgetStyle);
 // Optional empty-field hint; not part of the editable value. Empty clears it.
 bool placeholder(TreeHandle,NodeId,std::string);
 // Borrow a live source canvas (0 unbinds). The caller owns the source.

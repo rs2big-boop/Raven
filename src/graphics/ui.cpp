@@ -161,6 +161,9 @@ struct Tree {
     mutable NodeId hit_result=no_node;
     // Widget state is separate: pure layout nodes retain their 64-byte record.
     std::vector<Widget> widgets;
+    struct StyledWidget{NodeId id;WidgetStyle value;};
+    // No style fields in the normal Widget record.
+    std::vector<StyledWidget> styles;
     // Optional custom traversal order, no additional per-node storage.
     std::vector<NodeId> tab_order_ids;
     std::size_t tab_cursor=0;
@@ -1759,6 +1762,29 @@ struct Tree {
         result.focus=focus;result.hover=hover;result.redraw=redraw;
         return result;
     }
+    bool set_style(NodeId id,WidgetStyle value){
+        require_widget(id);
+        if(value.mask>63)throw std::runtime_error("Invalid UI style mask.");
+        for(std::size_t i=0;i<value.colors.size();++i){
+            if(!(value.mask&(1u<<i)))value.colors[i]={0,0,0,255};
+            else value.colors[i].a=255;
+        }
+        auto it=std::lower_bound(styles.begin(),styles.end(),id,
+            [](const StyledWidget& item,NodeId n){return item.id<n;});
+        if(it!=styles.end()&&it->id==id){
+            if(!value.mask){
+                styles.erase(it);
+                if(styles.empty())std::vector<StyledWidget>().swap(styles);
+            }else{
+                if(it->value==value)return false;
+                it->value=value;
+            }
+        }else{
+            if(!value.mask)return false;
+            styles.insert(it,{id,value});
+        }
+        invalidate(id);return true;
+    }
     bool render(Handle canvas,bool force){
         require_layout();
         if(font_id)font::validate(font_id);
@@ -1774,23 +1800,29 @@ struct Tree {
         // A large scrolling list may have only a few visible widgets.
         // Keep paint storage proportional to what is actually emitted.
         if(!partial&&visible.empty())paint.reserve(widgets.size());
+        auto style_it=styles.begin();
         for(const auto& w:widgets){
             if(hidden_count&&nodes[w.id].effective_hidden())continue;
             const auto b=nodes[w.id].bounds,clip=visible_bounds(w.id);
             if(!visible.empty()&&(!clip.width||!clip.height))continue;
             if(partial&&(clip.x>=damage.x+damage.width||clip.y>=damage.y+damage.height||
                          clip.x+clip.width<=damage.x||clip.y+clip.height<=damage.y))continue;
+            while(style_it!=styles.end()&&style_it->id<w.id)++style_it;
+            const auto* custom=style_it!=styles.end()&&style_it->id==w.id?&style_it->value:nullptr;
+            const auto choose=[custom](std::size_t slot,Color inherited){
+                return custom&&(custom->mask&(1u<<slot))?custom->colors[slot]:inherited;
+            };
             const auto& s=w.spec;
             const bool field=s.kind==WidgetKind::TextField;
             const auto range_kind=s.kind==WidgetKind::Slider?UiRangeKind::Slider:
                                   s.kind==WidgetKind::Progress?UiRangeKind::Progress:
                                   s.kind==WidgetKind::SpinBox?UiRangeKind::SpinBox:UiRangeKind::None;
             const bool control=s.kind==WidgetKind::Button||toggle_kind(s.kind)||exclusive_kind(s.kind)||field||range_kind!=UiRangeKind::None;
-            Color background=s.kind==WidgetKind::Panel||s.kind==WidgetKind::Image||(s.kind==WidgetKind::Tab&&s.checked)?colors.panel:colors.button;
+            Color background=choose(0,s.kind==WidgetKind::Panel||s.kind==WidgetKind::Image||(s.kind==WidgetKind::Tab&&s.checked)?colors.panel:colors.button);
             if(control){
-                if(!s.enabled)background=colors.disabled;
-                else if(w.id==hover)background=colors.hover;
-                else if(w.id==focus)background=colors.focus;
+                if(!s.enabled)background=choose(3,colors.disabled);
+                else if(w.id==hover)background=choose(1,colors.hover);
+                else if(w.id==focus)background=choose(2,colors.focus);
             }
             std::string_view visible=s.label;int caret=-1,scroll=0;
             Selection selection{0,0};
@@ -1819,7 +1851,7 @@ struct Tree {
                     selection.end=std::max(selection.end,prefix)-prefix;
                 }
             }
-            Color foreground=colors.foreground;
+            Color foreground=choose(4,colors.foreground);
             if(field&&s.label.empty()&&!placeholders.empty()){
                 const auto hint=placeholder_at(w.id);
                 if(hint!=placeholders.end()&&hint->id==w.id){
@@ -1830,7 +1862,7 @@ struct Tree {
                     foreground={muted(foreground.r,background.r),muted(foreground.g,background.g),muted(foreground.b,background.b)};
                 }
             }
-            paint.push_back(UiPaint{b.x,b.y,b.width,b.height,background,foreground,colors.accent,visible,
+            paint.push_back(UiPaint{b.x,b.y,b.width,b.height,background,foreground,choose(5,colors.accent),visible,
                 s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret,selected,scroll,
                 static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
                 static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,s.text_align,s.kind==WidgetKind::Radio,s.kind==WidgetKind::Tab,s.kind==WidgetKind::Disclosure,s.kind==WidgetKind::Switch});
@@ -1993,7 +2025,10 @@ Stats stats(TreeHandle h){
         t.placeholders.capacity()*sizeof(Placeholder),placeholder_bytes,
         t.images.size(),t.images.capacity()*sizeof(ImageState),t.image_paint.capacity()*sizeof(UiImagePaint),
         t.radio_selections.size(),t.radio_selections.capacity()*sizeof(RadioSelection),
-        t.tab_order_ids.capacity()*sizeof(NodeId)};
+        t.tab_order_ids.capacity()*sizeof(NodeId),t.styles.size(),t.styles.capacity()*sizeof(Tree::StyledWidget)};
+}
+bool style(TreeHandle h,NodeId id,WidgetStyle value){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_style(id,value);
 }
 void widget(TreeHandle h,NodeId id,WidgetSpec s){
     auto& r=registry();std::lock_guard lock(r.mutex);r.get(h).configure(id,std::move(s));

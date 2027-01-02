@@ -5299,3 +5299,42 @@ TEST(GraphicsTest, SpriteLayersScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[255, 0, 0, 128] [85, 0, 170, 192]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, SparseWidgetStyleStatesDamageInheritanceAndRelease){
+    namespace u=gfx::ui;
+    auto t=u::create({u::Direction::Column,0,0,0,4,4});
+    auto a=u::add(t,0,{u::Direction::Leaf,0,36,0,0,0}),b=u::add(t,0,{u::Direction::Leaf,0,36,0,0,0});
+    auto c=u::add(t,0,{u::Direction::Leaf,0,36,0,0,0});
+    u::widget(t,a,{u::WidgetKind::Button,"A",true,false});u::widget(t,b,{u::WidgetKind::Button,"B",true,false});u::widget(t,c,{u::WidgetKind::Switch,"C",true,false});
+    u::layout(t,200,150);u::damage_repaint(t,true);auto x=gfx::canvas(200,150),y=gfx::canvas(200,150);
+    const auto before=u::stats(t);EXPECT_EQ(before.style_capacity_bytes,0u);
+    u::WidgetStyle s;s.mask=63;s.colors={gfx::Color{20,30,40},gfx::Color{40,50,60},gfx::Color{60,70,80},gfx::Color{80,90,100},gfx::Color{220,230,240},gfx::Color{130,210,180}};
+    EXPECT_TRUE(u::style(t,a,s));EXPECT_FALSE(u::style(t,a,s));EXPECT_EQ(u::stats(t).styled_widgets,1u);
+    const auto ar=u::rect(t,a),br=u::rect(t,b);
+    auto sample=[&]{return gfx::get_pixel(x,ar.x+ar.width-6,ar.y+ar.height-5);};
+    u::render(t,x,true);EXPECT_EQ(sample(),s.colors[0]);
+    u::dispatch(t,{ar.x+5,ar.y+5,0,0,false},0,false);u::render(t,x);EXPECT_EQ(sample(),s.colors[1]);
+    u::dispatch(t,{0,0,0,0,false},0,false);u::set_focus(t,a,false);u::render(t,x);EXPECT_EQ(sample(),s.colors[2]);
+    u::set_enabled(t,a,false);u::render(t,x);EXPECT_EQ(sample(),s.colors[3]);
+    u::WidgetStyle only;only.mask=16;only.colors[4]={230,100,80};
+    EXPECT_TRUE(u::style(t,b,only));
+    u::WidgetStyle bad;bad.mask=64;EXPECT_THROW(u::style(t,a,bad),std::runtime_error);
+    EXPECT_THROW(u::style(t,99999,s),std::runtime_error);
+    u::Theme theme;theme.button={11,22,33};theme.disabled={44,55,66};u::theme(t,theme);u::render(t,x);
+    EXPECT_EQ(sample(),s.colors[3]);EXPECT_EQ(gfx::get_pixel(x,br.x+br.width-6,br.y+br.height-5),theme.button);
+    EXPECT_TRUE(u::style(t,a,{}));u::render(t,x);EXPECT_EQ(sample(),theme.disabled);
+    ASSERT_TRUE(u::render(t,y,true));for(int yy=0;yy<150;++yy)for(int xx=0;xx<200;++xx)ASSERT_EQ(gfx::get_pixel(x,xx,yy),gfx::get_pixel(y,xx,yy));
+    EXPECT_TRUE(u::style(t,b,{}));EXPECT_FALSE(u::style(t,b,{}));
+    const auto after=u::stats(t);EXPECT_EQ(after.styled_widgets,0u);EXPECT_EQ(after.style_capacity_bytes,0u);EXPECT_EQ(after.widget_capacity_bytes,before.widget_capacity_bytes);
+    u::close(t);gfx::close(x);gfx::close(y);
+}
+TEST(GraphicsTest, SparseWidgetStyleScriptMatchesSerializedVM){
+    const std::string src=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);let a=gfx_ui_add(t,0,["leaf",0,24,0,0,0]);
+        gfx_ui_widget(t,a,["button","",true,false]);gfx_ui_layout(t,80,24);
+        println(gfx_ui_style(t,a,[[20,30,40],nil,nil,nil,[210,220,230],nil]),gfx_ui_stats(t).styled_widgets);
+        let c=gfx_canvas(80,24);gfx_ui_render(t,c,true);println(gfx_get_pixel(c,60,20));
+        println(gfx_ui_style(t,a,nil),gfx_ui_stats(t).styled_widgets,gfx_ui_stats(t).style_capacity_bytes);gfx_close(c);gfx_ui_close(t);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"true 1\n[20, 30, 40]\ntrue 0 0\n");EXPECT_EQ(ast.str(),out.str());
+}

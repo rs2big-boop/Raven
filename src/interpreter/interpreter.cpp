@@ -794,7 +794,9 @@ void Interpreter::register_builtins() {
         (*m)["image_paint_capacity_bytes"]=Value(static_cast<double>(s.image_paint_capacity_bytes));
         (*m)["radio_groups"]=Value(static_cast<double>(s.radio_groups));
         (*m)["radio_group_capacity_bytes"]=Value(static_cast<double>(s.radio_group_capacity_bytes));
-        (*m)["tab_order_capacity_bytes"]=Value(static_cast<double>(s.tab_order_capacity_bytes));return Value(m);
+        (*m)["tab_order_capacity_bytes"]=Value(static_cast<double>(s.tab_order_capacity_bytes));
+        (*m)["styled_widgets"]=Value(static_cast<double>(s.styled_widgets));
+        (*m)["style_capacity_bytes"]=Value(static_cast<double>(s.style_capacity_bytes));return Value(m);
     });
     const auto ui_bool=[](const Value& v) {
         if(!v.is_bool())throw std::runtime_error("UI flag expects a boolean.");
@@ -1026,6 +1028,21 @@ void Interpreter::register_builtins() {
         const auto font=static_cast<graphics::font::Handle>(gfx_int(a[1],"font handle",0,std::numeric_limits<int>::max()));
         if(font)require_font_permission(interp,"gfx_ui_font");
         graphics::ui::set_font(ui_handle(a[0]),font);return Value();
+    });
+    def("gfx_ui_style",3,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        graphics::ui::WidgetStyle value;
+        if(!a[2].is_nil()){
+            const auto fields=graphics::script_input::fixed<6>(a[2],"UI style requires six RGB arrays or nil slots.");
+            for(std::size_t i=0;i<fields.size();++i){
+                if(fields[i].is_nil())continue;
+                const auto rgb=graphics::script_input::fixed<3>(fields[i],"UI style color requires three components.");
+                value.mask=static_cast<std::uint8_t>(value.mask|(1u<<i));
+                value.colors[i]={static_cast<std::uint8_t>(gfx_int(rgb[0],"style red",0,255)),
+                    static_cast<std::uint8_t>(gfx_int(rgb[1],"style green",0,255)),
+                    static_cast<std::uint8_t>(gfx_int(rgb[2],"style blue",0,255))};
+            }
+        }
+        return Value(graphics::ui::style(ui_handle(a[0]),ui_node(a[1]),value));
     });
     def("gfx_ui_theme",2,[ui_handle,gfx_color,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
         if(!a[1].is_array()||a[1].as_array()->size()!=9)
