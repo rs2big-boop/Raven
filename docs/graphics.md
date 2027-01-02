@@ -809,3 +809,13 @@ submission ordering/straight alpha, and updates canvas damage once.
 validated ordered changes with duplicate sequential semantics.
 `gfx_tilemap_at`, `gfx_tilemap_stats`, `gfx_tilemap_resources` and
 `gfx_tilemap_close` expose cell access, storage and explicit cleanup.
+
+
+`gfx_tilemap_query(map,[x,y,w,h],[origin_x,origin_y],[tile_w,tile_h])`
+returns nonempty cells intersecting a half-open integer world rectangle,
+as `[column,row,index]` rows in row-major order. Bounding coordinates
+are clipped to the retained grid; exact edge contacts do not overlap.
+The query requires no live atlas or canvas. It covers up to 65,536
+candidate cells and does not change map state. This is a game broadphase
+query, not an automatic collision solver: applications select which tile
+indices represent solid terrain and resolve motion as needed.

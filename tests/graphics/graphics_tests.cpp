@@ -5501,3 +5501,46 @@ TEST(GraphicsTest, RetainedTileMapScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream vmout;VM vm(vmout);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"3 [40, 210, 90] 16\n3 1\n2 [40, 210, 90]\n");EXPECT_EQ(ast.str(),vmout.str());
 }
+
+TEST(GraphicsTest, RetainedTileMapBroadphaseMatchesHalfOpenCellIntersections){
+    auto atlas=gfx::canvas(3,1);std::vector<std::int32_t> cells(20*15);
+    for(std::size_t i=0;i<cells.size();++i)cells[i]=i%4==0?-1:static_cast<std::int32_t>(i%3);
+    auto map=gfx::create_tilemap(atlas,1,1,20,15,cells);
+    std::mt19937 random(146);std::uint64_t exact=0;
+    for(int i=0;i<1600;++i){
+        const int ox=static_cast<int>(random()%80)-40,oy=static_cast<int>(random()%70)-35;
+        const int x=static_cast<int>(random()%220)-110,y=static_cast<int>(random()%180)-90;
+        const int w=random()%50,h=random()%40,tw=1+random()%12,th=1+random()%10;
+        std::vector<gfx::TileHit> expected;
+        for(int row=0;row<15;++row)for(int col=0;col<20;++col){
+            const int left=ox+col*tw,top=oy+row*th;
+            if(w&&h&&cells[row*20+col]>=0&&left<x+w&&left+tw>x&&top<y+h&&top+th>y)
+                expected.push_back({col,row,cells[row*20+col]});
+        }
+        const auto hits=gfx::query_tilemap(map,x,y,w,h,ox,oy,tw,th);
+        ASSERT_EQ(hits.size(),expected.size());
+        for(std::size_t j=0;j<hits.size();++j){EXPECT_EQ(hits[j].column,expected[j].column);EXPECT_EQ(hits[j].row,expected[j].row);EXPECT_EQ(hits[j].tile,expected[j].tile);++exact;}
+    }
+    EXPECT_GT(exact,1000u);
+    EXPECT_TRUE(gfx::query_tilemap(map,0,0,0,10,0,0,1,1).empty());
+    EXPECT_TRUE(gfx::query_tilemap(map,std::numeric_limits<int>::min(),std::numeric_limits<int>::min(),10,10,0,0,1,1).empty());
+    EXPECT_THROW(gfx::query_tilemap(map,0,0,-1,2,0,0,1,1),std::runtime_error);
+    gfx::close(atlas);EXPECT_FALSE(gfx::query_tilemap(map,0,0,20,15,0,0,1,1).empty());gfx::close_tilemap(map);
+}
+TEST(GraphicsTest, RetainedTileMapBroadphaseHonorsCapacityAndSerializedVM){
+    auto a=gfx::canvas(1,1);std::vector<std::int32_t> cells(gfx::max_tilemap_cells,0);
+    auto map=gfx::create_tilemap(a,1,1,1024,1024,cells);
+    EXPECT_THROW(gfx::query_tilemap(map,0,0,1024,1024,0,0,1,1),std::runtime_error);
+    EXPECT_EQ(gfx::query_tilemap(map,0,0,256,256,0,0,1,1).size(),gfx::max_tilemap_query_cells);
+    gfx::close_tilemap(map);gfx::close(a);
+    const std::string source=R"RVN(
+        let a=gfx_canvas(2,1);let m=gfx_tilemap_create(a,1,1,3,2,[0,1,-1,-1,0,1]);
+        println(gfx_tilemap_query(m,[9,4,8,8],[4,0],[5,4]));
+        println(gfx_tilemap_query(m,[0,0,0,10],[4,0],[5,4]));
+        gfx_tilemap_close(m);gfx_close(a);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[[1, 1, 0], [2, 1, 1]]\n[]\n");EXPECT_EQ(ast.str(),out.str());
+}

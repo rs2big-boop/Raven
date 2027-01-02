@@ -244,6 +244,12 @@ Handle create_tilemap(Handle atlas,int tile_width,int tile_height,int columns,in
 struct TileUpdate {int column,row;std::int32_t tile;};
 std::size_t update_tilemap(Handle,std::span<const TileUpdate>);
 std::int32_t tilemap_at(Handle,int column,int row);
+// Broadphase query for a half-open integer world rectangle. Empty cells
+// are omitted and returned in row-major order; no live atlas is required.
+inline constexpr std::size_t max_tilemap_query_cells=65536;
+struct TileHit {int column,row;std::int32_t tile;};
+std::vector<TileHit> query_tilemap(Handle,int x,int y,int width,int height,
+                                 int origin_x,int origin_y,int tile_width,int tile_height);
 struct TileMapStats {int columns,rows;std::size_t storage_bytes;};
 TileMapStats tilemap_stats(Handle);
 struct TileMapResourceStats {std::size_t count,storage_bytes;};

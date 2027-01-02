@@ -395,3 +395,5 @@ fn graphics_tilemap_create(atlas,tile_width,tile_height,columns,rows,cells){retu
 fn graphics_tilemap_update(map,updates){return gfx_tilemap_update(map,updates);}
 fn graphics_draw_tilemap(canvas,map,x,y,width,height,opacity=255){return gfx_tilemap_draw(canvas,map,x,y,width,height,opacity);}
 fn graphics_tilemap_close(map){gfx_tilemap_close(map);}
+
+fn graphics_tilemap_query(map,world_rect,origin,tile_size){return gfx_tilemap_query(map,world_rect,origin,tile_size);}

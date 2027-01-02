@@ -2055,6 +2055,34 @@ std::int32_t tilemap_at(Handle id,int column,int row){
     auto index=map.tiles[static_cast<std::size_t>(row)*map.columns+column];
     return index==std::numeric_limits<std::uint32_t>::max()?-1:static_cast<std::int32_t>(index);
 }
+namespace {
+struct TileSpan {int first,end;};
+TileSpan tile_span(std::int64_t start,std::int64_t end,int origin,int step,int count){
+    if(end<=start)return {0,0};
+    const auto lower=start-origin,upper=end-origin;
+    if(upper<=0||lower>=static_cast<std::int64_t>(step)*count)return {0,0};
+    // The lower bound is inclusive, upper bound exclusive. Negative
+    // offsets clamp before dividing to avoid truncation-vs-floor ambiguity.
+    return {static_cast<int>(std::clamp<std::int64_t>(std::max<std::int64_t>(0,lower)/step,0,count)),
+            static_cast<int>(std::clamp<std::int64_t>((upper+step-1)/step,0,count))};
+}
+}
+std::vector<TileHit> query_tilemap(Handle id,int x,int y,int width,int height,
+                                 int origin_x,int origin_y,int tw,int th){
+    if(width<0||height<0||tw<1||tw>4096||th<1||th>4096)
+        throw std::runtime_error("Invalid tile query rectangle or cell size.");
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& map=e.get_tilemap(id);
+    const auto columns=tile_span(x,static_cast<std::int64_t>(x)+width,origin_x,tw,map.columns);
+    const auto rows=tile_span(y,static_cast<std::int64_t>(y)+height,origin_y,th,map.rows);
+    const auto count=static_cast<std::size_t>(columns.end-columns.first)*(rows.end-rows.first);
+    if(count>max_tilemap_query_cells)throw std::runtime_error("Tile query covers more than 65536 cells.");
+    std::vector<TileHit> result;result.reserve(std::min<std::size_t>(count,128));
+    for(int row=rows.first;row<rows.end;++row)for(int col=columns.first;col<columns.end;++col){
+        const auto tile=map.tiles[static_cast<std::size_t>(row)*map.columns+col];
+        if(tile!=std::numeric_limits<std::uint32_t>::max())result.push_back({col,row,static_cast<std::int32_t>(tile)});
+    }
+    return result;
+}
 TileMapStats tilemap_stats(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);const auto& map=e.get_tilemap(id);
     return {map.columns,map.rows,map.tiles.capacity()*sizeof(std::uint32_t)};
@@ -2076,15 +2104,8 @@ std::size_t draw_tilemap(Handle dst,Handle id,int x,int y,int width,int height,s
     if(!opacity)return 0;
     // Bounds are computed in int64; only visible origins are converted to
     // int. Tile rectangles never overlap, bounding covered pixels by canvas.
-    const auto first=[](int origin,int step,int count){
-        return static_cast<int>(std::clamp<std::int64_t>(-static_cast<std::int64_t>(origin)/step,0,count));
-    };
-    const auto end=[](int origin,int step,int extent,int count){
-        const auto distance=static_cast<std::int64_t>(extent)-origin;
-        return distance<=0?0:static_cast<int>(std::min<std::int64_t>(count,(distance+step-1)/step));
-    };
-    const int left=first(x,width,map.columns),right=end(x,width,d.width,map.columns);
-    const int top=first(y,height,map.rows),bottom=end(y,height,d.height,map.rows);
+    const auto columns=tile_span(0,d.width,x,width,map.columns),rows=tile_span(0,d.height,y,height,map.rows);
+    const int left=columns.first,right=columns.end,top=rows.first,bottom=rows.end;
     if(left>=right||top>=bottom)return 0;
     std::uint64_t pixels=0;std::optional<UiDamage> damage;std::size_t count=0;
     for(int row=top;row<bottom;++row)for(int column=left;column<right;++column){

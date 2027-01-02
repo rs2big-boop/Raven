@@ -1524,6 +1524,18 @@ void Interpreter::register_builtins() {
             gfx_coord(a[2]),gfx_coord(a[3]),gfx_int(a[4],"draw tile width",1,4096),gfx_int(a[5],"draw tile height",1,4096),
             static_cast<std::uint8_t>(gfx_int(a[6],"tile opacity",0,255)))));
     });
+    def("gfx_tilemap_query",4,[gfx_handle,gfx_coord,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto world=graphics::script_input::fixed<4>(a[1],"Tile query needs [x,y,width,height].");
+        const auto origin=graphics::script_input::fixed<2>(a[2],"Tile query origin needs [x,y].");
+        const auto size=graphics::script_input::fixed<2>(a[3],"Tile query cell size needs [width,height].");
+        const auto hits=graphics::query_tilemap(gfx_handle(a[0]),gfx_coord(world[0]),gfx_coord(world[1]),
+            gfx_int(world[2],"query width",0,16777216),gfx_int(world[3],"query height",0,16777216),
+            gfx_coord(origin[0]),gfx_coord(origin[1]),gfx_int(size[0],"tile width",1,4096),gfx_int(size[1],"tile height",1,4096));
+        auto result=std::make_shared<std::vector<Value>>();result->reserve(hits.size());
+        for(const auto& hit:hits)result->emplace_back(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
+            Value(hit.column),Value(hit.row),Value(static_cast<double>(hit.tile))}));
+        return Value(result);
+    });
     def("gfx_tilemap_stats",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
         const auto stats=graphics::tilemap_stats(gfx_handle(a[0]));auto m=std::make_shared<std::unordered_map<std::string,Value>>();
         (*m)["columns"]=Value(stats.columns);(*m)["rows"]=Value(stats.rows);(*m)["storage_bytes"]=Value(static_cast<double>(stats.storage_bytes));return Value(m);
