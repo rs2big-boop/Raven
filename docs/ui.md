@@ -1044,3 +1044,12 @@ full Unicode line-breaking (UAX #14) or automatic height negotiation.
 Painting uses bounded text views with no extra persistent line storage
 and retains the compact UiPaint layout. Both paragraph types expose
 the same read-only accessibility role.
+
+The headless `examples/graphics/ui_wrapped_paragraph_preview.rvn`
+demonstrates a two-card reading panel with wrapped paragraphs and
+retained layout. Run it normally for an English bitmap fallback, or
+set `RAVEN_TEST_FONT` to a local Unicode font path for the optional
+Hebrew/Arabic shaped-font panel (FreeType, HarfBuzz and FriBidi required).
+The output is `raven-ui-wrapped-paragraph.ppm` (800×450). The package
+smoke test checks the bitmap path and, when configured for shaping,
+the shaped path across interpreter, serialized VM and standalone.

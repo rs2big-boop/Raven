@@ -233,6 +233,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("ui_tabs_preview", "raven-tabs.ppm", 640, 340, "true 1\nfalse true false\ntrue\ntrue\nRaven Studio true 680\ntrue"),
         ("ui_multi_damage_preview", "raven-ui-multi-damage.ppm", 400, 240, "24000 true"),
         ("ui_style_preview", "raven-ui-style.ppm", 420, 260, "4 true"),
+        ("ui_wrapped_paragraph_preview", "raven-ui-wrapped-paragraph.ppm", 800, 450, "false true true"),
         ("ui_dashboard_update_preview", "raven-dashboard.ppm", 360, 206, "3 1 820 true true"),
         ("ui_responsive_transaction_preview", "raven-responsive-transaction.ppm", 460, 190, "2 true 750 true"),
         ("tilemap_preview", "raven-tilemap.ppm", 320, 200, "256 4800 true"),
@@ -277,7 +278,8 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         cases += (("font_preview", "raven-font-preview.ppm", 560, 340, "true\ntrue\nfalse\ntrue"),)
     fallback_images = []
     if text_env is not None and text_env.get("RAVEN_TEST_SHAPING") == "1":
-        cases += (("bidi_preview", "raven-bidi-preview.ppm", 640, 360, "true\ntrue\nfalse\ntrue"),
+        cases += (("ui_wrapped_paragraph_preview", "raven-ui-wrapped-paragraph.ppm", 800, 450, "true true true"),
+                  ("bidi_preview", "raven-bidi-preview.ppm", 640, 360, "true\ntrue\nfalse\ntrue"),
                   ("ui_visual_caret_preview", "raven-visual-caret.ppm", 560, 230, "8 6 true\ntrue\nfalse\ntrue\n8"))
         shaping_probe = work / "shaping fallback.rvn"
         shaping_probe.write_text('println(gfx_font_available(),gfx_font_shaping_available());\n', encoding="utf-8")
@@ -311,6 +313,8 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
 
     for name, filename, width, height, expected in cases:
         case_env = text_env if name in ("font_preview", "bidi_preview", "ui_visual_caret_preview") else env
+        if name == "ui_wrapped_paragraph_preview":
+            case_env = text_env if expected.startswith("true") else no_font
         source = project / "examples" / "graphics" / (name + ".rvn")
         bytecode = project / "example.rvc"
         standalone = project / ("game executable" + suffix)
