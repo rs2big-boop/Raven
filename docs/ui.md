@@ -1000,3 +1000,17 @@ styles allocate no rounded paint buffer. `rounded_paint_capacity_bytes`
 in UI stats reports its reserved paint storage. Damage repaint
 respects ancestor scroll scissors and clips without drawing outside
 the dirty region.
+
+### Optional widget borders
+
+`gfx_ui_border(tree,node,width,[r,g,b])` (helper
+`graphics_ui_border`) sets a sparse 0..64 pixel visual inner border
+on a filled panel/control. Width zero clears it; a new full
+six-color palette resets both radius and border. The border follows
+the rounded geometry and clipping; focus changes the edge color to
+the accent while retaining its width. A thick border consumes the
+background if no inner area remains. It does not change text layout,
+hit testing or widget dimensions; reserve padding where needed.
+Labels and images are not bordered. Default `UiPaint` remains
+unchanged; sparse shape storage is released when the last radius
+and border are removed.

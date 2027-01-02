@@ -1802,7 +1802,8 @@ struct Tree {
     }
     bool set_style(NodeId id,WidgetStyle value){
         require_widget(id);
-        if(value.mask>63||value.corner_radius>64)throw std::runtime_error("Invalid UI style mask or radius.");
+        if(value.mask>63||value.corner_radius>64||value.border_width>64)throw std::runtime_error("Invalid UI style mask, radius or border width.");
+        if(!value.border_width)value.border={0,0,0,255};else value.border.a=255;
         for(std::size_t i=0;i<value.colors.size();++i){
             if(!(value.mask&(1u<<i)))value.colors[i]={0,0,0,255};
             else value.colors[i].a=255;
@@ -1810,7 +1811,7 @@ struct Tree {
         auto it=std::lower_bound(styles.begin(),styles.end(),id,
             [](const StyledWidget& item,NodeId n){return item.id<n;});
         if(it!=styles.end()&&it->id==id){
-            if(!value.mask&&!value.corner_radius){
+            if(!value.mask&&!value.corner_radius&&!value.border_width){
                 styles.erase(it);
                 if(styles.empty())std::vector<StyledWidget>().swap(styles);
             }else{
@@ -1818,10 +1819,10 @@ struct Tree {
                 it->value=value;
             }
         }else{
-            if(!value.mask&&!value.corner_radius)return false;
+            if(!value.mask&&!value.corner_radius&&!value.border_width)return false;
             styles.insert(it,{id,value});
         }
-        if(rounded_paint.capacity()&&std::none_of(styles.begin(),styles.end(),[](const StyledWidget& item){return item.value.corner_radius!=0;}))
+        if(rounded_paint.capacity()&&std::none_of(styles.begin(),styles.end(),[](const StyledWidget& item){return item.value.corner_radius!=0||item.value.border_width!=0;}))
             std::vector<UiRoundedPaint>().swap(rounded_paint);
         invalidate(id);return true;
     }
@@ -1830,6 +1831,12 @@ struct Tree {
         auto it=std::lower_bound(styles.begin(),styles.end(),id,[](const StyledWidget& item,NodeId n){return item.id<n;});
         auto value=it!=styles.end()&&it->id==id?it->value:WidgetStyle{};
         value.corner_radius=radius;return set_style(id,value);
+    }
+    bool set_border(NodeId id,std::uint8_t width,Color color){
+        require_widget(id);
+        auto it=std::lower_bound(styles.begin(),styles.end(),id,[](const StyledWidget& item,NodeId n){return item.id<n;});
+        auto value=it!=styles.end()&&it->id==id?it->value:WidgetStyle{};
+        value.border_width=width;value.border=color;return set_style(id,value);
     }
     bool render(Handle canvas,bool force){
         require_layout();
@@ -1919,8 +1926,8 @@ struct Tree {
                 s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret,selected,scroll,
                 static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
                 static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,s.text_align,s.kind==WidgetKind::Radio,s.kind==WidgetKind::Tab,s.kind==WidgetKind::Disclosure,s.kind==WidgetKind::Switch});
-            if(custom&&custom->corner_radius&&s.kind!=WidgetKind::Label&&s.kind!=WidgetKind::Image)
-                rounded_paint.push_back({paint.size()-1,custom->corner_radius});
+            if(custom&&(custom->corner_radius||custom->border_width)&&s.kind!=WidgetKind::Label&&s.kind!=WidgetKind::Image)
+                rounded_paint.push_back({paint.size()-1,custom->corner_radius,custom->border_width,custom->border});
             if(!scroll_states.empty())paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
             if(s.kind==WidgetKind::Image&&clip.width&&clip.height){
                 const auto image=image_at(w.id);
@@ -2132,6 +2139,9 @@ Stats stats(TreeHandle h){
 }
 bool corner_radius(TreeHandle h,NodeId id,std::uint8_t radius){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_corner_radius(id,radius);
+}
+bool border(TreeHandle h,NodeId id,std::uint8_t width,Color color){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_border(id,width,color);
 }
 bool style(TreeHandle h,NodeId id,WidgetStyle value){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_style(id,value);

@@ -6138,3 +6138,34 @@ TEST(GraphicsTest, OutlineAABuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[20, 80, 140, 255] [0, 0, 0, 0]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, SparseBorderWidgetStyleClipsAndReleasesStorage){
+    namespace u=gfx::ui;auto t=u::create({u::Direction::Column,0,0,0,6,0});
+    auto b=u::add(t,0,{u::Direction::Leaf,0,24,0,0,0});u::widget(t,b,{u::WidgetKind::Button,"",true,false});
+    ASSERT_TRUE(u::layout(t,80,40));const auto r=u::rect(t,b);
+    auto c=gfx::canvas(80,40);u::damage_repaint(t,true);u::render(t,c,true);
+    const gfx::Color color{190,80,40,255};
+    EXPECT_TRUE(u::border(t,b,3,color));EXPECT_FALSE(u::border(t,b,3,color));EXPECT_EQ(u::rect(t,b),r);
+    EXPECT_TRUE(u::render(t,c,false));EXPECT_EQ(gfx::get_pixel(c,r.x+20,r.y),color);
+    EXPECT_EQ(gfx::get_pixel(c,r.x+20,r.y+12),(gfx::Color{37,70,101}));
+    EXPECT_TRUE(u::corner_radius(t,b,10));EXPECT_TRUE(u::render(t,c,false));
+    EXPECT_EQ(gfx::get_pixel(c,r.x,r.y),(gfx::Color{14,21,34}));EXPECT_EQ(gfx::get_pixel(c,r.x+20,r.y),color);
+    EXPECT_TRUE(u::border(t,b,0,color));EXPECT_GT(u::stats(t).rounded_paint_capacity_bytes,0u);
+    EXPECT_TRUE(u::corner_radius(t,b,0));EXPECT_EQ(u::stats(t).rounded_paint_capacity_bytes,0u);
+    EXPECT_THROW(u::border(t,b,65,color),std::runtime_error);
+    u::close(t);gfx::close(c);
+}
+TEST(GraphicsTest, BorderWidgetStyleBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let t=gfx_ui_create(["column",0,0,0,6,0]);let b=gfx_ui_add(t,0,["leaf",0,24,0,0,0]);
+      gfx_ui_widget(t,b,["button","",true,false]);gfx_ui_layout(t,80,40);
+      let c=gfx_canvas(80,40);let r=gfx_ui_rect(t,b);
+      println(gfx_ui_border(t,b,3,[190,80,40]),gfx_ui_render(t,c,true),gfx_get_pixel(c,r[0]+20,r[1]));
+      println(gfx_ui_border(t,b,0,[0,0,0]),gfx_ui_stats(t).rounded_paint_capacity_bytes);gfx_ui_close(t);gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true true [190, 80, 40]\ntrue 0\n");EXPECT_EQ(ast.str(),out.str());
+}

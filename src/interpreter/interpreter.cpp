@@ -1095,6 +1095,11 @@ void Interpreter::register_builtins() {
         if(font)require_font_permission(interp,"gfx_ui_font");
         graphics::ui::set_font(ui_handle(a[0]),font);return Value();
     });
+    def("gfx_ui_border",4,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto rgb=graphics::script_input::fixed<3>(a[3],"UI border requires three RGB components.");
+        return Value(graphics::ui::border(ui_handle(a[0]),ui_node(a[1]),static_cast<std::uint8_t>(gfx_int(a[2],"border width",0,64)),
+            {static_cast<std::uint8_t>(gfx_int(rgb[0],"red",0,255)),static_cast<std::uint8_t>(gfx_int(rgb[1],"green",0,255)),static_cast<std::uint8_t>(gfx_int(rgb[2],"blue",0,255)),255}));
+    });
     def("gfx_ui_corner_radius",3,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
         return Value(graphics::ui::corner_radius(ui_handle(a[0]),ui_node(a[1]),static_cast<std::uint8_t>(gfx_int(a[2],"corner radius",0,64))));
     });

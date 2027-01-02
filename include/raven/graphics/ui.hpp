@@ -144,11 +144,13 @@ void widget(TreeHandle,NodeId,WidgetSpec);
 // disabled, foreground, accent. Unset mask bits inherit tree theme.
 struct WidgetStyle {
     std::array<Color,6> colors{};
-    std::uint8_t mask=0,corner_radius=0;
+    std::uint8_t mask=0,corner_radius=0,border_width=0;
+    Color border{};
     bool operator==(const WidgetStyle&)const=default;
 };
 bool style(TreeHandle,NodeId,WidgetStyle);
 bool corner_radius(TreeHandle,NodeId,std::uint8_t);
+bool border(TreeHandle,NodeId,std::uint8_t,Color);
 // Optional empty-field hint; not part of the editable value. Empty clears it.
 bool placeholder(TreeHandle,NodeId,std::string);
 // Borrow a live source canvas (0 unbinds). The caller owns the source.

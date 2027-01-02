@@ -225,7 +225,7 @@ struct UiImagePaint {
     UiImageRegion region{};
 };
 // Optional sparse background shapes, ordered by UiPaint index.
-struct UiRoundedPaint {std::size_t command;std::uint8_t radius;};
+struct UiRoundedPaint {std::size_t command;std::uint8_t radius;std::uint8_t border_width=0;Color border{};};
 // Bulk source-revision query under one engine lock; paint fields are ignored.
 void query_ui_image_revisions(std::span<UiImagePaint>);
 // Upper bound for raw off-screen geometry in explicitly clipped paint batches.

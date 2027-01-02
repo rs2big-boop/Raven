@@ -1715,8 +1715,9 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
     }
     std::size_t previous_rounded=0;bool first_rounded=true;
     for(const auto shape:rounded){
-        if(shape.command>=widgets.size()||(!first_rounded&&shape.command<=previous_rounded)||!shape.radius||shape.radius>64||!widgets[shape.command].fill)
-            throw std::runtime_error("Invalid rounded UI paint command.");
+        if(shape.command>=widgets.size()||(!first_rounded&&shape.command<=previous_rounded)||
+           (!shape.radius&&!shape.border_width)||shape.radius>64||shape.border_width>64||!widgets[shape.command].fill)
+            throw std::runtime_error("Invalid rounded or bordered UI paint command.");
         const auto same=std::lower_bound(images.begin(),images.end(),shape.command,[](const UiImagePaint& image,std::size_t i){return image.command<i;});
         if(same!=images.end()&&same->command==shape.command)throw std::runtime_error("Rounded image paint is unsupported.");
         previous_rounded=shape.command;first_rounded=false;
@@ -1739,7 +1740,9 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
         const auto& p=widgets[i];
         const UiImagePaint* image=nullptr;
         if(image_index<images.size()&&images[image_index].command==i)image=&images[image_index++];
-        const int radius=rounded_index<rounded.size()&&rounded[rounded_index].command==i?rounded[rounded_index++].radius:0;
+        const UiRoundedPaint* shape=nullptr;
+        if(rounded_index<rounded.size()&&rounded[rounded_index].command==i)shape=&rounded[rounded_index++];
+        const int radius=shape?shape->radius:0,border_width=shape?shape->border_width:0;
         int cx0=std::max(p.x,region.x),cy0=std::max(p.y,region.y);
         int cx1=std::min(p.x+p.width,rx),cy1=std::min(p.y+p.height,ry);
         if(!clips.empty()){
@@ -1753,7 +1756,19 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
             const int x1=std::min(x+w,cx1),y1=std::min(y+h,cy1);
             if(x0<x1&&y0<y1)fill_rect(c,x0,y0,x1-x0,y1-y0,color);
         };
-        if(radius){
+        if(border_width){
+            const int r=std::min({radius,p.width/2,p.height/2});
+            const auto edge=p.focus?p.accent:shape->border;
+            if(r)raster_rounded_ui(c,p.x,p.y,p.width,p.height,r,edge,cx0,cy0,cx1,cy1);
+            else clipped_rect(p.x,p.y,p.width,p.height,edge);
+            const int iw=p.width-2*border_width,ih=p.height-2*border_width;
+            if(iw>0&&ih>0){
+                const int ir=std::min({std::max(0,r-border_width),iw/2,ih/2});
+                const int ix=p.x+border_width,iy=p.y+border_width;
+                if(ir)raster_rounded_ui(c,ix,iy,iw,ih,ir,p.background,cx0,cy0,cx1,cy1);
+                else clipped_rect(ix,iy,iw,ih,p.background);
+            }
+        }else if(radius){
             const int r=std::min({radius,p.width/2,p.height/2});
             if(p.focus&&r){
                 raster_rounded_ui(c,p.x,p.y,p.width,p.height,r,p.accent,cx0,cy0,cx1,cy1);
@@ -1790,7 +1805,7 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
             }
             continue;
         }
-        if(p.focus&&(!radius||p.width<2||p.height<2)){
+        if(p.focus&&!border_width&&(!radius||p.width<2||p.height<2)){
             clipped_rect(p.x,p.y,p.width,1,p.accent);
             clipped_rect(p.x,p.y+p.height-1,p.width,1,p.accent);
             clipped_rect(p.x,p.y,1,p.height,p.accent);
