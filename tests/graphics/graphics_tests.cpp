@@ -5797,3 +5797,21 @@ TEST(GraphicsTest, BoundedDamageRegionsPreserveCoverageAndFallback){
     EXPECT_TRUE(planner.add({-10,-10,15,15},200,100));ASSERT_EQ(planner.regions().size(),1u);
     EXPECT_EQ(planner.regions()[0].width,5);EXPECT_EQ(planner.regions()[0].height,5);
 }
+
+TEST(GraphicsTest, DisjointUiDamageMatchesFullPaintAndCommitsOnce){
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto a=gfx::canvas(240,200),b=gfx::canvas(240,200);
+    auto t=ui::create({D::Column,0,0,0,0,0}),ref=ui::create({D::Column,0,0,0,0,0});
+    std::array<ui::NodeId,10> ids{},refs{};
+    for(size_t i=0;i<10;++i){ids[i]=ui::add(t,0,{D::Leaf,0,20,0,0,0});refs[i]=ui::add(ref,0,{D::Leaf,0,20,0,0,0});ui::widget(t,ids[i],{K::TextField,"start",true,false});ui::widget(ref,refs[i],{K::TextField,"start",true,false});}
+    ui::layout(t,240,200);ui::layout(ref,240,200);ui::damage_repaint(t,true);ui::multi_damage_repaint(t,true);
+    ui::render(t,a);ui::render(ref,b);const auto rev=gfx::canvas_revision(a);
+    for(auto i:{0u,9u}){ui::widget(t,ids[i],{K::TextField,"changed",true,false});ui::widget(ref,refs[i],{K::TextField,"changed",true,false});}
+    EXPECT_TRUE(ui::render(t,a));EXPECT_TRUE(ui::render(ref,b,true));
+    EXPECT_EQ(gfx::canvas_revision(a),rev+1);EXPECT_EQ(ui::stats(t).last_paint_pixels,9600u);
+    for(int y=0;y<200;++y)for(int x=0;x<240;++x)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    const auto current=gfx::canvas_revision(a);const std::array<gfx::UiDamage,2> invalid{{{0,0,10,10},{-1,0,10,10}}};
+    EXPECT_THROW(gfx::paint_ui_regions(a,240,200,{0,0,0,255},1,{},invalid,current),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(a),current);
+    ui::close(t);ui::close(ref);gfx::close(a);gfx::close(b);
+}

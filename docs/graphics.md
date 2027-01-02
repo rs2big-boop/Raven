@@ -944,3 +944,12 @@ reports actual texture update calls (0 skipped, 1 full, up to 8 partial).
 `last_upload_pixels` counts transferred pixels including overlaps,
 not merely the dirty bounding box. The software canvas is still the
 authoritative image and failed presentations keep all damage pending.
+
+
+For retained UIs, opt in with both `gfx_ui_damage(tree,true)` and
+`gfx_ui_multi_damage(tree,true)`. Multiple distant invalidated widgets
+can be painted as bounded disjoint rectangles under one graphics lock
+and one canvas revision. Existing single-region mode remains unchanged.
+Excessive fragmentation, viewport changes or external drawing rebuild
+the full surface. Paint and upload counters count actual touched regions,
+including overlaps, rather than only a combined bounding rectangle.

@@ -1,4 +1,5 @@
 #include "raven/graphics/ui.hpp"
+#include "raven/graphics/damage_regions.hpp"
 #include "raven/graphics/utf8.hpp"
 #include "raven/graphics/grapheme.hpp"
 
@@ -186,6 +187,8 @@ struct Tree {
     bool dirty=true,pointer_caret_enabled=false,damage_enabled=false,full_damage=true;
     bool focus_reveal_enabled=false;
     Rect damage{};
+    bool multi_damage_enabled=false;
+    detail::DamageRegions multi_damage;
     std::uint64_t partial_paints=0,paint_pixels=0,last_paint_pixels=0;
     int width=-1,height=-1;
     std::uint64_t passes=0,hits=0,paint_passes=0,paint_hits=0;
@@ -282,7 +285,12 @@ struct Tree {
         const int top=static_cast<int>((static_cast<std::int64_t>(s.offset)*travel+s.maximum/2)/s.maximum);
         return {track,{track.x,track.y+top,track.width,height}};
     }
-    void invalidate_all(){redraw=true;full_damage=true;damage={};}
+    void invalidate_all(){redraw=true;full_damage=true;damage={};multi_damage.reset();}
+    void mark_damage(Rect b){
+        if(full_damage)return;
+        damage=unite(damage,b);
+        if(multi_damage_enabled&&!multi_damage.add({b.x,b.y,b.width,b.height},width,height))invalidate_all();
+    }
     void invalidate(NodeId id){
         if(id==no_node)return;
         if(!dirty&&!visible.empty()&&id<nodes.size()){
@@ -292,7 +300,7 @@ struct Tree {
         redraw=true;
         if(!damage_enabled||full_damage)return;
         if(dirty||id>=nodes.size()){invalidate_all();return;}
-        damage=unite(damage,visible_bounds(id));
+        mark_damage(visible_bounds(id));
     }
     void invalidate_transition(NodeId old,NodeId current){
         if(old!=current){invalidate(old);invalidate(current);}
@@ -720,15 +728,15 @@ struct Tree {
             if(!translate_scroll_subtree(moved,displacement)){dirty=true;layout(width,height);}
         };
         if(!damage_enabled||full_damage||dirty){recompute();return;}
-        const auto old_damage=damage;
+        const auto old_damage=damage;const auto old_multi=multi_damage;
         const bool old_redraw=redraw;
         const auto old_hover=hover,old_focus=focus;
         const Rect hover_rect=old_hover==no_node?Rect{}:visible_bounds(old_hover);
         const Rect focus_rect=old_focus==no_node?Rect{}:visible_bounds(old_focus);
         recompute();
-        full_damage=false;damage=unite(old_damage,affected);redraw=old_redraw;
-        if(old_hover!=hover){damage=unite(damage,hover_rect);invalidate(hover);}
-        if(old_focus!=focus){damage=unite(damage,focus_rect);invalidate(focus);}
+        full_damage=false;damage=old_damage;multi_damage=old_multi;redraw=old_redraw;mark_damage(affected);
+        if(old_hover!=hover){mark_damage(hover_rect);invalidate(hover);}
+        if(old_focus!=focus){mark_damage(focus_rect);invalidate(focus);}
         if(damage.width&&damage.height)redraw=true;
     }
     bool set_virtual_start(NodeId id,int first){
@@ -1823,8 +1831,16 @@ struct Tree {
         const bool surface_matches=same_canvas&&(!damage_enabled||revision==last_revision);
         if(!force&&!redraw&&surface_matches){if(!damage_enabled)graphics::validate_ui_canvas(canvas,width,height);++paint_hits;return false;}
         const auto area=[](Rect b){return static_cast<std::uint64_t>(b.width)*b.height;};
-        const bool partial=damage_enabled&&!force&&!full_damage&&surface_matches&&area(damage)>0&&
-            area(damage)<=area({0,0,width,height})/2;
+        const auto regions=multi_damage.regions();
+        std::uint64_t planned=area(damage);
+        if(multi_damage_enabled){planned=0;for(auto r:regions)planned+=static_cast<std::uint64_t>(r.width)*r.height;}
+        const bool partial=damage_enabled&&!force&&!full_damage&&surface_matches&&planned>0&&planned<=area({0,0,width,height})/2;
+        const auto hits_damage=[&](Rect clip){
+            if(!partial)return true;
+            if(!multi_damage_enabled)return intersection(clip,damage).width>0;
+            for(auto r:regions)if(intersection(clip,{r.x,r.y,r.width,r.height}).width>0)return true;
+            return false;
+        };
         paint.clear();paint_clips.clear();image_paint.clear();
         // A large scrolling list may have only a few visible widgets.
         // Keep paint storage proportional to what is actually emitted.
@@ -1834,8 +1850,7 @@ struct Tree {
             if(hidden_count&&nodes[w.id].effective_hidden())continue;
             const auto b=nodes[w.id].bounds,clip=visible_bounds(w.id);
             if(!visible.empty()&&(!clip.width||!clip.height))continue;
-            if(partial&&(clip.x>=damage.x+damage.width||clip.y>=damage.y+damage.height||
-                         clip.x+clip.width<=damage.x||clip.y+clip.height<=damage.y))continue;
+            if(!hits_damage(clip))continue;
             while(style_it!=styles.end()&&style_it->id<w.id)++style_it;
             const auto* custom=style_it!=styles.end()&&style_it->id==w.id?&style_it->value:nullptr;
             const auto choose=[custom](std::size_t slot,Color inherited){
@@ -1909,7 +1924,7 @@ struct Tree {
         const auto emit_bar=[&](Rect b,Rect ancestor,Color color){
             const auto clip=intersection(b,ancestor);
             if(!clip.width||!clip.height)return;
-            if(partial&&!intersection(clip,damage).width)return;
+            if(!hits_damage(clip))return;
             paint.push_back(UiPaint{b.x,b.y,b.width,b.height,color,colors.foreground,colors.accent,
                              {},true,false,false,false});
             paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
@@ -1924,17 +1939,19 @@ struct Tree {
         }
         // UI registry -> graphics registry is the only lock order. The
         // renderer never calls back into the UI registry. No text copies.
-        const auto painted=graphics::paint_ui(canvas,width,height,colors.background,colors.scale,paint,
-            partial?std::optional<UiDamage>{{damage.x,damage.y,damage.width,damage.height}}:std::nullopt,
-            partial?std::optional<std::uint64_t>{last_revision}:std::nullopt,paint_clips,image_paint);
+        const auto painted=partial&&multi_damage_enabled?
+            graphics::paint_ui_regions(canvas,width,height,colors.background,colors.scale,paint,regions,last_revision,paint_clips,image_paint):
+            graphics::paint_ui(canvas,width,height,colors.background,colors.scale,paint,
+                partial?std::optional<UiDamage>{{damage.x,damage.y,damage.width,damage.height}}:std::nullopt,
+                partial?std::optional<std::uint64_t>{last_revision}:std::nullopt,paint_clips,image_paint);
         // Another headless canvas writer may race the preflight. Retry
         // full, never leave an incomplete partial frame.
         if(!painted)return render(canvas,true);
         for(const auto& image:image_paint)images[image.tag].revision=image.revision;
         last_revision=*painted;
-        last_paint_pixels=partial?area(damage):area({0,0,width,height});
+        last_paint_pixels=partial?planned:area({0,0,width,height});
         paint_pixels+=last_paint_pixels;if(partial)++partial_paints;
-        last_canvas=canvas;redraw=false;full_damage=false;damage={};++paint_passes;return true;
+        last_canvas=canvas;redraw=false;full_damage=false;damage={};multi_damage.reset();++paint_passes;return true;
     }
 };
 class Registry {
@@ -2241,6 +2258,10 @@ void set_font(TreeHandle h,font::Handle value){
 void damage_repaint(TreeHandle h,bool enabled){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     if(t.damage_enabled!=enabled){t.damage_enabled=enabled;t.invalidate_all();}
+}
+void multi_damage_repaint(TreeHandle h,bool enabled){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    if(t.multi_damage_enabled!=enabled){t.multi_damage_enabled=enabled;t.invalidate_all();}
 }
 void pointer_caret(TreeHandle h,bool enabled){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);t.pointer_caret_enabled=enabled;if(!enabled)t.drag=no_node;

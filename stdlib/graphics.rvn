@@ -442,3 +442,5 @@ fn graphics_camera2_adjust_at(canvas,anchor,zoom,angle){gfx_camera2_adjust_at(ca
 
 fn graphics_window_with_renderer(title,width,height,resizable=false,mode="auto"){return gfx_open_with_renderer(title,width,height,resizable,mode);}
 fn graphics_renderer_info(canvas){return gfx_renderer_info(canvas);}
+
+fn graphics_ui_multi_damage(tree,enabled){gfx_ui_multi_damage(tree,enabled);}

@@ -180,6 +180,7 @@ bool edit(TreeHandle,std::span<const TextEdit>);
 void theme(TreeHandle,Theme);
 void set_font(TreeHandle,font::Handle); // 0 restores the bitmap font
 void damage_repaint(TreeHandle,bool enabled); // auto-invalidates on canvas revision changes
+void multi_damage_repaint(TreeHandle,bool enabled); // opt-in disjoint partial paint
 void pointer_caret(TreeHandle,bool enabled); // opt-in text field click-to-position
 void focus_reveal(TreeHandle,bool enabled); // opt-in Tab traversal through offscreen scrollable controls
 // Explicit focus without activation; no_node clears. Optional reveal can scroll

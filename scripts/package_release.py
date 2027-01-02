@@ -174,6 +174,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("sphere_collision_preview", "raven-sphere-collision.ppm", 480, 320, "376 208\n[-340, 0]\n0.5 [0, 0, 0, -1]\ntrue"),
         ("ui_disclosure_preview", "raven-disclosures.ppm", 560, 360, "true false true\ntrue false\n0 Raven Studio\ntrue\nRaven Studio 650\ntrue"),
         ("ui_tabs_preview", "raven-tabs.ppm", 640, 340, "true 1\nfalse true false\ntrue\ntrue\nRaven Studio true 680\ntrue"),
+        ("ui_multi_damage_preview", "raven-ui-multi-damage.ppm", 400, 240, "24000 true"),
         ("ui_style_preview", "raven-ui-style.ppm", 420, 260, "4 true"),
         ("ui_dashboard_update_preview", "raven-dashboard.ppm", 360, 206, "3 1 820 true true"),
         ("ui_responsive_transaction_preview", "raven-responsive-transaction.ppm", 460, 190, "2 true 750 true"),

@@ -1077,3 +1077,19 @@ TEST(GraphicsSDL2ABI, DisjointPartialUploadsAvoidLargeUnionAndReadBackExactly){
     for(int y=0;y<120;++y)for(int x=0;x<200;++x)ASSERT_EQ(pixels[y*200+x],gfx::get_pixel(w,x,y));
     gfx::present(w);EXPECT_EQ(gfx::present_stats(w).last_upload_rectangles,0u);
 }
+
+TEST(GraphicsSDL2ABI, MultiWidgetDamagePaintAndUploadStayDisjoint){
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto w=gfx::open_window("Raven multiple widget damage",200,120,false,gfx::RendererMode::Software);
+    auto t=ui::create({D::Column,0,0,0,0,0});struct Guard{gfx::Handle w;ui::TreeHandle t;~Guard(){ui::close(t);gfx::close(w);}} guard{w,t};
+    std::array<ui::NodeId,6> ids{};for(auto& id:ids){id=ui::add(t,0,{D::Leaf,0,20,0,0,0});ui::widget(t,id,{K::TextField,"start",true,false});}
+    ui::layout(t,200,120);ui::damage_repaint(t,true);ui::multi_damage_repaint(t,true);ui::render(t,w);gfx::present(w);
+    ui::widget(t,ids.front(),{K::TextField,"first",true,false});ui::widget(t,ids.back(),{K::TextField,"last",true,false});
+    const auto rev=gfx::canvas_revision(w);ASSERT_TRUE(ui::render(t,w));EXPECT_EQ(gfx::canvas_revision(w),rev+1);
+    EXPECT_EQ(ui::stats(t).last_paint_pixels,8000u);gfx::present(w);auto stats=gfx::present_stats(w);
+    EXPECT_EQ(stats.last_upload_pixels,8000u);EXPECT_EQ(stats.last_upload_rectangles,2u);
+    SDL_Window* native=nullptr;for(Uint32 id=1;id<=4096&&!native;++id){auto* c=SDL_GetWindowFromID(id);if(c&&std::string_view(SDL_GetWindowTitle(c))=="Raven multiple widget damage")native=c;}
+    ASSERT_NE(native,nullptr);auto* renderer=SDL_GetRenderer(native);ASSERT_NE(renderer,nullptr);
+    std::vector<gfx::Color> pixels(200*120);ASSERT_EQ(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_RGBA32,pixels.data(),200*4),0);
+    for(int y=0;y<120;++y)for(int x=0;x<200;++x)ASSERT_EQ(pixels[y*200+x],gfx::get_pixel(w,x,y));
+}

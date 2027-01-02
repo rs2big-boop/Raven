@@ -214,6 +214,9 @@ inline constexpr int max_ui_geometry=1<<28;
 std::optional<std::uint64_t> paint_ui(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>,
               std::optional<UiDamage> damage=std::nullopt,std::optional<std::uint64_t> expected=std::nullopt,
               std::span<const UiDamage> clips={},std::span<UiImagePaint> images={});
+// Multi-region partial UI paint under one canvas lock and one revision.
+std::optional<std::uint64_t> paint_ui_regions(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>,
+              std::span<const UiDamage> regions,std::uint64_t expected,std::span<const UiDamage> clips={},std::span<UiImagePaint> images={});
 
 
 bool save_ppm(Handle, const std::string& path);

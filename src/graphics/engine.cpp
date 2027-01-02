@@ -1557,16 +1557,19 @@ std::uint64_t validate_ui_canvas(Handle id,int width,int height){
     if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
     return c.revision;
 }
-std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage,std::optional<std::uint64_t> expected,std::span<const UiDamage> clips,std::span<UiImagePaint> images){
+namespace {
+std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage,std::optional<std::uint64_t> expected,std::span<const UiDamage> clips,std::span<UiImagePaint> images,std::span<const UiDamage> multiple){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
     if(scale<1||scale>4)throw std::runtime_error("UI text scale must be 1..4.");
-    if(damage&&expected&&c.revision!=*expected)return std::nullopt;
-    const auto region=damage.value_or(UiDamage{0,0,width,height});
-    if(region.x<0||region.y<0||region.x>width||region.y>height||
+    const bool partial=damage.has_value()||!multiple.empty();
+    if(partial&&expected&&c.revision!=*expected)return std::nullopt;
+    const auto single=damage.value_or(UiDamage{0,0,width,height});
+    const auto regions=multiple.empty()?std::span<const UiDamage>(&single,1):multiple;
+    if(regions.size()>8)throw std::runtime_error("UI region count exceeds eight.");
+    for(const auto region:regions)if(region.x<0||region.y<0||region.x>width||region.y>height||
        region.width<0||region.height<0||region.width>width-region.x||region.height>height-region.y)
         throw std::runtime_error("Invalid UI damage rectangle.");
-    const int rx=region.x+region.width,ry=region.y+region.height;
     // Explicit per-command scissors allow raw geometry outside the canvas,
     // preserving text centering, borders and range tracks while scrolling.
     // Legacy batches retain their strict on-canvas geometry contract.
@@ -1616,9 +1619,13 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
         checked_image_region(source,image.region);
         image.revision=source.revision;previous=image.command;first=false;
     }
-    if(!region.width||!region.height)return c.revision;
-    c.mark_ui(damage);
-    if(!damage){std::fill(c.pixels.begin(),c.pixels.end(),background);c.reset_depth();}
+    bool marked=false;
+    for(const auto region:regions){
+    if(!region.width||!region.height)continue;
+    if(!marked){c.mark_ui(partial?std::optional<UiDamage>{region}:std::nullopt);marked=true;}
+    else if(!c.full_upload&&!c.upload_damage.add(region,width,height))c.full_upload=true;
+    const int rx=region.x+region.width,ry=region.y+region.height;
+    if(!partial){std::fill(c.pixels.begin(),c.pixels.end(),background);c.reset_depth();}
     else for(int y=region.y;y<ry;++y){
         const auto offset=static_cast<std::size_t>(y)*width+region.x;
         std::fill_n(c.pixels.begin()+offset,region.width,background);
@@ -1859,7 +1866,16 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
                 clipped_rect(cx,ty,1,std::min(p.font?line_height:7*scale,p.y+p.height-1-ty),p.accent);
         }
     }
+    }
     return c.revision;
+}
+}
+std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage,std::optional<std::uint64_t> expected,std::span<const UiDamage> clips,std::span<UiImagePaint> images){
+    return paint_ui_impl(id,width,height,background,scale,widgets,damage,expected,clips,images,{});
+}
+std::optional<std::uint64_t> paint_ui_regions(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::span<const UiDamage> regions,std::uint64_t expected,std::span<const UiDamage> clips,std::span<UiImagePaint> images){
+    if(regions.empty())throw std::runtime_error("UI region batch must not be empty.");
+    return paint_ui_impl(id,width,height,background,scale,widgets,std::nullopt,expected,clips,images,regions);
 }
 bool save_ppm(Handle id,const std::string& path) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);

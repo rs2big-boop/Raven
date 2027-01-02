@@ -1187,6 +1187,9 @@ void Interpreter::register_builtins() {
         gfx_require_window_permission(interp,"gfx_ui_wait");
         return window_ui_value(graphics::ui::wait_window(ui_handle(a[0]),gfx_handle(a[1]),gfx_int(a[2],"UI wait timeout",0,1000)));
     });
+    def("gfx_ui_multi_damage",2,[ui_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
+        graphics::ui::multi_damage_repaint(ui_handle(a[0]),ui_bool(a[1]));return Value();
+    });
     def("gfx_ui_damage",2,[ui_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::ui::damage_repaint(ui_handle(a[0]),ui_bool(a[1]));return Value();
     });
