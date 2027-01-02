@@ -1,7 +1,12 @@
 #include <filesystem>
+#include <fstream>
+#include <atomic>
+#include <chrono>
+#include <stdexcept>
 #include <gtest/gtest.h>
 
 #include "raven/platform/filesystem.hpp"
+#include "raven/platform/sockets.hpp"
 #include "raven/platform/crypto.hpp"
 #include "raven/platform/env.hpp"
 #include "raven/runtime/string_pool.hpp"
@@ -124,6 +129,80 @@ TEST(TaskSchedulerTest, SchedulesAndExecutesMassiveBatch) {
 
     scheduler.wait_all();
     EXPECT_EQ(counter.load(), task_count);
+}
+
+TEST(TaskSchedulerTest, WaitAllDoesNotLoseCompletionWakeups) {
+    raven::concurrency::TaskScheduler scheduler(2);
+    std::atomic<int> count{0};
+    for(int i=1;i<=5000;++i){
+        scheduler.submit([&]{++count;});
+        scheduler.wait_all();
+        ASSERT_EQ(count.load(),i);
+    }
+    EXPECT_EQ(scheduler.active_tasks(),0);
+}
+
+TEST(TaskSchedulerTest, ShutdownDrainsAndRejectsLateSubmissions) {
+    raven::concurrency::TaskScheduler scheduler(1);
+    std::atomic<int> count{0};
+    for(int i=0;i<100;++i)scheduler.submit([&]{
+        std::this_thread::sleep_for(std::chrono::microseconds(20));
+        ++count;
+    });
+    scheduler.shutdown();
+    EXPECT_EQ(count.load(),100);
+    EXPECT_EQ(scheduler.active_tasks(),0);
+    EXPECT_EQ(scheduler.worker_count(),0u);
+    EXPECT_THROW(scheduler.submit([]{}),std::runtime_error);
+    EXPECT_NO_THROW(scheduler.shutdown());
+    EXPECT_NO_THROW(scheduler.wait_all());
+    EXPECT_THROW(raven::concurrency::TaskScheduler(0),std::invalid_argument);
+}
+
+TEST(TaskSchedulerTest, ConcurrentShutdownDrainsEveryAcceptedTask) {
+    raven::concurrency::TaskScheduler scheduler(4);
+    std::atomic<int> accepted{0},completed{0};
+    std::vector<std::thread> producers;
+    for(int t=0;t<4;++t)producers.emplace_back([&]{
+        for(int i=0;i<500;++i){
+            try{
+                scheduler.submit([&]{++completed;});
+                ++accepted;
+            }catch(const std::runtime_error&){break;}
+        }
+    });
+    std::thread stop1([&]{scheduler.shutdown();});
+    std::thread stop2([&]{scheduler.shutdown();});
+    for(auto& producer:producers)producer.join();
+    stop1.join();stop2.join();
+    EXPECT_EQ(completed.load(),accepted.load());
+    EXPECT_EQ(scheduler.active_tasks(),0);
+    EXPECT_EQ(scheduler.worker_count(),0u);
+}
+
+TEST(TaskSchedulerTest, FailedTasksDoNotKillWorkersOrLoseLaterWork) {
+    raven::concurrency::TaskScheduler scheduler(2);
+    std::atomic<int> count{0};
+    scheduler.submit([]{throw std::runtime_error("task failed");});
+    scheduler.submit([&]{++count;});
+    EXPECT_THROW(scheduler.wait_all(),std::runtime_error);
+    EXPECT_EQ(count.load(),1);
+    EXPECT_NO_THROW(scheduler.wait_all()); // first error already delivered
+    scheduler.submit([&]{++count;});
+    EXPECT_NO_THROW(scheduler.wait_all());
+    EXPECT_EQ(count.load(),2);
+}
+
+TEST(TaskSchedulerTest, WorkerCannotWaitForOrShutdownItsOwnPool) {
+    raven::concurrency::TaskScheduler scheduler(1);
+    scheduler.submit([&]{scheduler.wait_all();});
+    EXPECT_THROW(scheduler.wait_all(),std::logic_error);
+    scheduler.submit([&]{scheduler.shutdown();});
+    EXPECT_THROW(scheduler.wait_all(),std::logic_error);
+    std::atomic<bool> ran=false;
+    scheduler.submit([&]{ran=true;});
+    EXPECT_NO_THROW(scheduler.wait_all());
+    EXPECT_TRUE(ran.load());
 }
 
 TEST(PlatformCryptoTest, Sha1HexOutputMatchesStandard) {
@@ -442,4 +521,87 @@ TEST(PlatformEnvTest, LoadEnvFileAndFind) {
 
     raven::platform::unset_env_var("ANINEXT_MODULE");
     raven::platform::unset_env_var("ANINEXT_SHARD");
+}
+
+TEST(PlatformSocketsTest, EphemeralLoopbackPortAndPoll) {
+    using namespace raven::platform;
+    struct Guard {
+        int fd;
+        ~Guard(){if(fd>=0)tcp_close(fd);}
+    };
+    Guard listener{tcp_listen("localhost",0)};
+    ASSERT_GE(listener.fd,0);
+    const int port=tcp_local_port(listener.fd);
+    ASSERT_GT(port,0);
+    EXPECT_LE(port,65535);
+    EXPECT_FALSE(tcp_poll_read(listener.fd,0));
+    Guard client{tcp_connect("127.0.0.1",port,1000)};
+    ASSERT_GE(client.fd,0);
+    EXPECT_GT(tcp_local_port(client.fd),0);
+    ASSERT_TRUE(tcp_poll_read(listener.fd,1000));
+    Guard accepted{tcp_accept(listener.fd)};
+    ASSERT_GE(accepted.fd,0);
+    EXPECT_EQ(tcp_local_port(accepted.fd),port);
+    ASSERT_EQ(tcp_send(client.fd,"ping"),4);
+    ASSERT_TRUE(tcp_poll_read(accepted.fd,1000));
+    EXPECT_EQ(tcp_recv(accepted.fd,4),"ping");
+    ASSERT_EQ(tcp_send(accepted.fd,"pong"),4);
+    ASSERT_TRUE(tcp_poll_read(client.fd,1000));
+    EXPECT_EQ(tcp_recv(client.fd,4),"pong");
+}
+
+TEST(PlatformSocketsTest, InvalidBindAddressAndPortAreRejected) {
+    using namespace raven::platform;
+    EXPECT_EQ(tcp_listen("not-an-ip",0),-1);
+    EXPECT_EQ(tcp_listen("127.0.0.1",65536),-1);
+    EXPECT_EQ(tcp_listen("127.0.0.1",-1),-1);
+    EXPECT_EQ(tcp_listen(std::string("127.0.0.1\0extra",15),0),-1);
+    EXPECT_EQ(udp_bind("not-an-ip",0),-1);
+    EXPECT_EQ(udp_bind("127.0.0.1",65536),-1);
+    EXPECT_EQ(tcp_local_port(-1),-1);
+}
+
+TEST(PlatformFilesystemTest, BoundedAssetReadsPreserveBinaryAndEmptyFiles) {
+    namespace fs=std::filesystem;
+    using raven::platform::fs_read_asset;
+    raven::platform::TemporaryDirectory temp;
+    ASSERT_FALSE(temp.path().empty());
+    const auto assets=temp.path()/"assets";
+    ASSERT_TRUE(fs::create_directories(assets/"sub"));
+    const std::string bytes("abc\0xyz",7);
+    { std::ofstream f(assets/"sub"/"sample.bin",std::ios::binary);f.write(bytes.data(),bytes.size()); }
+    { std::ofstream f(assets/"empty.bin",std::ios::binary); }
+    const auto root=assets.string();
+    EXPECT_EQ(fs_read_asset(root,"sub/sample.bin",7),bytes);
+    EXPECT_FALSE(fs_read_asset(root,"sub/sample.bin",6));
+    EXPECT_EQ(fs_read_asset(root,"empty.bin",0),std::string());
+    EXPECT_FALSE(fs_read_asset(root,"absent.bin",7));
+    EXPECT_FALSE(fs_read_asset(root,"sub",7));
+    EXPECT_FALSE(fs_read_asset(root,"sub/",7));
+    std::error_code ec;
+    fs::create_symlink(assets/"sub"/"sample.bin",assets/"linked.bin",ec);
+    if(!ec) { EXPECT_FALSE(fs_read_asset(root,"linked.bin",7)); }
+    fs::create_directory_symlink(assets/"sub",assets/"linked",ec);
+    if(!ec) { EXPECT_FALSE(fs_read_asset(root,"linked/sample.bin",7)); }
+}
+
+TEST(PlatformEnvTest, FormatLiteralRoundTripAndQuoteEscapeParity){
+    using namespace raven::platform;
+    const std::unordered_map<std::string,std::string> wanted{
+        {"DOLLAR","$RAVEN_TEST_CONFIG"},{"TRAIL_CR","a\r"},{"LEADING_QUOTE","'hello"},
+        {"LEADING_TICK","`hello"},{"BACKSLASH","\\$RAVEN_TEST_CONFIG"},{"MIX","a\\\n\r\t\"${RAVEN_TEST_CONFIG}"}
+    };
+    EXPECT_EQ(parse_env_string(format_env_string(wanted),{{"RAVEN_TEST_CONFIG","synthetic"}}),wanted);
+    const auto parsed=parse_env_string(R"ENV(RAVEN_TEST_CONFIG=synthetic
+A="\$RAVEN_TEST_CONFIG"
+B="\\$RAVEN_TEST_CONFIG"
+C="before
+\${RAVEN_TEST_CONFIG}
+after"
+D="${RAVEN_MISSING_SYNTH_297:-line\nline}"
+)ENV");
+    EXPECT_EQ(parsed.at("A"),"$RAVEN_TEST_CONFIG");
+    EXPECT_EQ(parsed.at("B"),"\\synthetic");
+    EXPECT_EQ(parsed.at("C"),"before\n${RAVEN_TEST_CONFIG}\nafter");
+    EXPECT_EQ(parsed.at("D"),"line\nline");
 }

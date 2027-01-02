@@ -20,6 +20,8 @@ print(add(10, 25)); // 35
 
 ## Default Parameters
 
+Defaults are evaluated in the called function’s lexical environment only when an argument is omitted. Earlier parameters are already bound, and the caller’s shadowed locals are not visible.
+
 Raven supports optional parameters with default fallback values:
 
 ```raven

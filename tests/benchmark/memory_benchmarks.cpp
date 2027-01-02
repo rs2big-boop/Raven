@@ -78,7 +78,7 @@ TEST(BenchmarkSuite, GCPauseTimeDistribution) {
     reg.clear();
 
     std::cout << "\n========================================================================================\n";
-    std::cout << "BENCHMARK 1: GC Stop-The-World (STW) Pause Latency Across Heap Root Counts\n";
+    std::cout << "BENCHMARK 1: Arc Root Snapshot Latency Across Root Counts (not full GC)\n";
     std::cout << "========================================================================================\n";
     std::cout << "| " << std::left << std::setw(32) << "Heap Root Count"
               << " | " << std::right << std::setw(8) << "Samples"

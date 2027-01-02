@@ -1,0 +1,33 @@
+// Headless Unicode shaping, RTL/Mixed scripts and visual caret preview.
+let W=640;let H=360;
+let t=gfx_ui_create(["column",0,0,0,16,10]);
+let a=gfx_ui_add(t,0,["leaf",0,44,0,0,0]);
+let b=gfx_ui_add(t,0,["leaf",0,46,0,0,0]);
+let c=gfx_ui_add(t,0,["leaf",0,46,0,0,0]);
+let d=gfx_ui_add(t,0,["leaf",0,46,0,0,0]);
+let e=gfx_ui_add(t,0,["leaf",0,46,0,0,0]);
+let f=gfx_ui_add(t,0,["leaf",0,44,0,0,0]);
+gfx_ui_widget(t,a,["label","Raven UI / Unicode shaping",true,false]);
+gfx_ui_widget(t,b,["text","שלום עולם",true,false]);
+gfx_ui_widget(t,c,["text","עברית (Raven 123)",true,false]);
+gfx_ui_widget(t,d,["label","שָׁלוֹם!  English 123",true,false]);
+gfx_ui_widget(t,e,["label","السلام عليكم - Raven",true,false]);
+gfx_ui_widget(t,f,["button","אישור / Apply",true,false]);
+gfx_ui_layout(t,W,H);
+let font=0;
+let shaped=false;
+let path=get_env("RAVEN_TEST_FONT");
+if(path!=""&&gfx_font_available()){
+    if(gfx_font_shaping_available()){
+        font=gfx_font_load_shaped(path,25);shaped=true;
+    }else{font=gfx_font_load(path,25);}
+    gfx_ui_font(t,font);
+}
+let ignored=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""]]});
+let frame=gfx_canvas(W,H);
+println(shaped);
+println(gfx_ui_render(t,frame,false));
+println(gfx_ui_render(t,frame,false));
+println(gfx_save_ppm(frame,"raven-bidi-preview.ppm"));
+gfx_close(frame);gfx_ui_close(t);
+if(font>0){gfx_font_close(font);}

@@ -1,0 +1,12 @@
+// Geometric selection works before drawing, using the same model transform.
+let c=gfx_canvas(640,400);gfx_clear(c,16,25,42);
+gfx_camera_ortho(c,[0,0,-5],[0,0,0],[0,1,0],5,0.05,50);
+let mesh=gfx_mesh3_create([[-2,-1.6,1],[2,-1.6,1],[0,1.5,1],[-1,-1,0],[1,-1,0],[0,1,0]],[[0,1,2,68,108,170],[3,4,5,73,184,166]]);
+let s=[1,1,1];let zero=[0,0,0];let h=gfx_mesh3_pick(c,mesh,[320,200],s,zero,zero);
+println(h.face,h.depth);println(h.position);println(h.uv==nil);println(gfx_mesh3_pick(c,mesh,[20,80],s,zero,zero)==nil);
+gfx_mesh3_draw(c,mesh,s,zero,zero);
+gfx_line(c,308,200,332,200,255,221,132);gfx_line(c,320,188,320,212,255,221,132);
+gfx_text(c,20,18,"RAVEN / MESH PICK",3,110,221,211);
+gfx_text(c,20,52,"Nearest geometric face selected",2,182,195,215);
+gfx_rect(c,390,288,226,84,29,47,66);gfx_text(c,402,301,"Selected face: "+str(h.face),2,255,221,132);gfx_text(c,402,328,"View depth: "+str(h.depth),2,211,231,234);
+println(abs(gfx_depth_at(c,320,200)-h.depth)<0.001);println(gfx_save_ppm(c,"raven-mesh-pick.ppm"));gfx_mesh3_close(mesh);gfx_close(c);

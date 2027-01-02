@@ -1,0 +1,47 @@
+// Procedural texture and Lambert-lit 3D geometry, no external assets.
+let frame = gfx_canvas(720, 540);
+gfx_clear(frame, 16, 23, 40);
+gfx_camera(frame, [4,3,-6], [0,-0.15,0], [0,1,0], 48, 0.1, 100);
+let tex = gfx_canvas(128,128);
+gfx_clear(tex, 39, 73, 112);
+let y = 0;
+while (y < 8) {
+    let x = 0;
+    while (x < 8) {
+        if ((x+y)%2 == 0) {
+            gfx_rect(tex,x*16,y*16,16,16,82,183,211);
+            gfx_rect(tex,x*16+2,y*16+2,12,2,153,224,231);
+        } else {
+            gfx_rect(tex,x*16+2,y*16+2,12,2,74,113,150);
+        }
+        x=x+1;
+    }
+    y=y+1;
+}
+let floor_tex=gfx_canvas(64,64);
+gfx_clear(floor_tex,36,49,66);
+gfx_rect(floor_tex,0,0,32,32,55,74,93);
+gfx_rect(floor_tex,32,32,32,32,55,74,93);
+gfx_triangle_tex(frame,floor_tex,[-4,-1.7,-4],[4,-1.7,-4],[4,-1.7,4],[0,0],[1,0],[1,1],190,200,220);
+gfx_triangle_tex(frame,floor_tex,[-4,-1.7,-4],[4,-1.7,4],[-4,-1.7,4],[0,0],[1,1],[0,1],190,200,220);
+let points=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+let faces=[[0,3,2,1],[4,5,6,7],[0,4,7,3],[1,2,6,5],[0,1,5,4],[3,7,6,2]];
+let vertices=[];
+for (let point in points) {
+    push(vertices,gfx_rotate3(gfx_rotate3(point,1,0.33),0,-0.2));
+}
+let light=[-2,4,-3];
+for (let face in faces) {
+    let a=vertices[face[0]]; let b=vertices[face[1]];
+    let c=vertices[face[2]]; let d=vertices[face[3]];
+    let tint=gfx_light3(a,b,c,light,0.27,255,255,255);
+    gfx_triangle_tex(frame,tex,a,b,c,[0,0],[1,0],[1,1],tint[0],tint[1],tint[2]);
+    gfx_triangle_tex(frame,tex,a,c,d,[0,0],[1,1],[0,1],tint[0],tint[1],tint[2]);
+}
+gfx_rect(frame,12,12,96,96,31,45,64);
+gfx_blit(frame, floor_tex, 28,28,255);
+gfx_line(frame,12,12,108,12,82,183,211);
+println(gfx_save_ppm(frame,"raven-textured-cube.ppm"));
+gfx_close(floor_tex);
+gfx_close(tex);
+gfx_close(frame);

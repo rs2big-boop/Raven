@@ -1,0 +1,39 @@
+// Deterministic stopwatch semantics and real monotonic smoke.
+import "stdlib/time";
+
+let t=100;let calls=0;
+let watch=create_stopwatch_with_clock(fn(){calls+=1;return t;});
+assert(watch.is_running() && calls==1,"starts running");
+assert(watch.elapsed_ms()==0 && calls==2,"initial elapsed");
+t=130;assert(watch.elapsed_ms()==30,"forward clock");
+t=120;assert(watch.elapsed_ms()==30,"backward clock clamped");
+assert(watch.pause() && !watch.is_running(),"pause");
+let paused_calls=calls;t=1000;
+assert(watch.elapsed_ms()==30 && !watch.pause() && calls==paused_calls,
+       "paused clock not sampled; idempotent pause");
+assert(watch.resume() && watch.is_running(),"resume");
+let resumed_calls=calls;assert(!watch.resume() && calls==resumed_calls,"idempotent resume");
+t=1007.5;assert(watch.elapsed_ms()==37.5,"fractional elapsed and excluded pause");
+watch.reset();assert(watch.is_running() && watch.elapsed_ms()==0,"reset running");
+t=1010;assert(watch.elapsed_ms()==2.5,"elapsed after running reset");
+assert(watch.pause(),"second pause");
+let reset_calls=calls;watch.reset();
+assert(!watch.is_running() && watch.elapsed_ms()==0 && calls==reset_calls,"reset paused");
+t=2000;assert(watch.resume(),"resume reset paused");
+t=2012;assert(watch.elapsed_ms()==12,"new elapsed");
+
+// Monotonic readings need not have a Unix epoch. Negative custom origins
+// are supported, and instances maintain separate state.
+let negative=-100;let first=create_stopwatch_with_clock(fn(){return negative;});
+negative=-80;let second=create_stopwatch_with_clock(fn(){return negative;});
+negative=-70;assert(first.elapsed_ms()==30 && second.elapsed_ms()==10,"independent origins");
+
+// Real clock smoke avoids wall sleeps and brittle timing thresholds.
+let seconds_before=clock();let start=monotonic_ms();let seconds_after=clock();
+assert(start>=seconds_before*1000 && start<=seconds_after*1000,"monotonic millisecond units");
+let elapsed=monotonic_since_ms(start);
+assert(type(start)=="number" && elapsed>=0,"monotonic nondecreasing");
+let actual=create_stopwatch();assert(actual.is_running() && actual.elapsed_ms()>=0,"default stopwatch");
+assert(actual.pause() && !actual.is_running(),"default pause");
+let stop=actual.elapsed_ms();assert(actual.elapsed_ms()==stop,"paused duration fixed");
+println("monotonic stopwatch PASS");

@@ -1,0 +1,14 @@
+// Shared counters for the standard testing adapters. A fresh interpreter
+// (one per raven test file) owns its own counters.
+let _test_passed_count=0;
+let _test_failed_count=0;
+
+fn testing_record(ok) {
+    if ok {_test_passed_count+=1;} else {_test_failed_count+=1;}
+}
+
+fn test_finish() {
+    println(str(_test_passed_count)+" passed, "+str(_test_failed_count)+" failed.");
+    if _test_failed_count>0 {throw "One or more tests failed";}
+    return true;
+}

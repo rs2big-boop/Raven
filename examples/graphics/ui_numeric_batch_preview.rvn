@@ -1,0 +1,9 @@
+// Dashboard updates a retained set of indicators in one call.
+let t=gfx_ui_create(["column",0,0,0,12,7]);
+let header=gfx_ui_add(t,0,["leaf",0,32,0,0,0]);gfx_ui_widget(t,header,["label","Build and download queue",true,false]);
+let cards=gfx_ui_add(t,0,["grid",0,0,1,6,5,2]);let updates=[];let ids=[];
+for i in range(0,8){let n=gfx_ui_add(t,cards,["leaf",0,0,1,0,0]);push(ids,n);gfx_ui_widget(t,n,["progress","Task "+str(i+1),true,false]);push(updates,[n,100+i*110]);}
+gfx_ui_layout(t,580,300);gfx_ui_damage(t,true);let c=gfx_canvas(580,300);
+println(gfx_ui_set_numbers(t,updates));println(gfx_ui_render(t,c,false));println(gfx_ui_set_numbers(t,updates));println(gfx_ui_render(t,c,false));
+println(gfx_ui_set_numbers(t,[[ids[0],933],[ids[0],100]]));println(gfx_ui_number(t,ids[0]),gfx_ui_number(t,ids[7]));
+println(gfx_ui_render(t,c,false));println(gfx_save_ppm(c,"raven-numeric-batch.ppm"));gfx_close(c);gfx_ui_close(t);

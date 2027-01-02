@@ -1,0 +1,662 @@
+// Raven Graphics helpers. Low-level gfx_* builtins are available without imports.
+fn graphics_window(title, width, height) { return gfx_open(title,width,height); }
+fn graphics_window_resizable(title,width,height) { return gfx_open_resizable(title,width,height); }
+fn graphics_window_set_size(window,width,height) { gfx_window_set_size(window,width,height); }
+fn graphics_canvas(width, height) { return gfx_canvas(width,height); }
+fn graphics_clear(handle, rgb) { gfx_clear(handle,rgb[0],rgb[1],rgb[2]); }
+fn graphics_fill_rect(handle, x, y, width, height, rgb) {
+    gfx_rect(handle,x,y,width,height,rgb[0],rgb[1],rgb[2]);
+}
+fn graphics_draw_line(handle, x0, y0, x1, y1, rgb) {
+    gfx_line(handle,x0,y0,x1,y1,rgb[0],rgb[1],rgb[2]);
+}
+fn graphics_finish_frame(handle) { gfx_present(handle); }
+fn graphics_close(handle) { gfx_close(handle); }
+
+fn graphics_camera(handle, eye, target, up, fov, near_plane, far_plane) {
+    gfx_camera(handle,eye,target,up,fov,near_plane,far_plane);
+}
+fn graphics_triangle3(handle, a, b, c, rgb) {
+    gfx_triangle3(handle,a,b,c,rgb[0],rgb[1],rgb[2]);
+}
+fn graphics_line3(handle, a, b, rgb) {
+    gfx_line3(handle,a,b,rgb[0],rgb[1],rgb[2]);
+}
+fn graphics_line4(handle, a, b, distance, rgb) {
+    gfx_line4(handle,a,b,distance,rgb[0],rgb[1],rgb[2]);
+}
+
+fn graphics_load_image(path) {
+    if len(path)>=4 && to_lower(slice(path,len(path)-4,len(path)))==".png" { return gfx_load_png(path); }
+    return gfx_load_ppm(path);
+}
+fn graphics_blit(handle, image, x, y, opacity) { gfx_blit(handle,image,x,y,opacity); }
+fn graphics_triangle_tex(handle, texture, a, b, c, uv_a, uv_b, uv_c, tint) {
+    gfx_triangle_tex(handle,texture,a,b,c,uv_a,uv_b,uv_c,tint[0],tint[1],tint[2]);
+}
+fn graphics_light3(a, b, c, direction, ambient, rgb) {
+    return gfx_light3(a,b,c,direction,ambient,rgb[0],rgb[1],rgb[2]);
+}
+
+fn graphics_text(handle, x, y, label, scale, rgb) {
+    gfx_text(handle,x,y,label,scale,rgb[0],rgb[1],rgb[2]);
+}
+fn graphics_text_size(label, scale) { return gfx_text_size(label,scale); }
+fn graphics_contains_point(px, py, x, y, width, height) {
+    return width > 0 && height > 0 && px >= x && px < x+width && py >= y && py < y+height;
+}
+fn graphics_hit_rect(input, x, y, width, height) {
+    return graphics_contains_point(input.mouse_x,input.mouse_y,x,y,width,height);
+}
+// Immediate-mode button: render and report one left-button press.
+fn graphics_button(handle, input, x, y, width, height, label) {
+    let hover = graphics_hit_rect(input,x,y,width,height);
+    if (hover) { gfx_rect(handle,x,y,width,height,49,128,190); }
+    else { gfx_rect(handle,x,y,width,height,43,77,119); }
+    let size = gfx_text_size(label,2);
+    gfx_text(handle,x+floor((width-size[0])/2),y+floor((height-size[1])/2),label,2,240,248,255);
+    return input.mouse_pressed % 2 == 1 &&
+        graphics_contains_point(input.left_press_x,input.left_press_y,x,y,width,height);
+}
+
+fn graphics_mesh3(handle, vertices, faces) { gfx_mesh3(handle,vertices,faces); }
+fn graphics_triangle4(handle, a, b, c, distance, rgb) {
+    gfx_triangle4(handle,a,b,c,distance,rgb[0],rgb[1],rgb[2]);
+}
+fn graphics_mesh4(handle, vertices, faces, distance) {
+    gfx_mesh4(handle,vertices,faces,distance);
+}
+
+fn graphics_load_obj(path, rgb) { return gfx_load_obj(path,rgb[0],rgb[1],rgb[2]); }
+
+fn graphics_mesh_tex3(handle, texture, vertices, uvs, uv_faces) {
+    gfx_mesh_tex3(handle,texture,vertices,uvs,uv_faces);
+}
+
+fn graphics_transform3(vertices, scale, angles, translation) {
+    return gfx_transform3(vertices,scale,angles,translation);
+}
+fn graphics_transform4(vertices, scale, angles, translation) {
+    return gfx_transform4(vertices,scale,angles,translation);
+}
+
+// Native retained layout tree; reusable node IDs and cached layout.
+fn graphics_ui_create(direction,padding,gap) {
+    return gfx_ui_create([direction,0,0,0,padding,gap]);
+}
+fn graphics_ui_add(tree,parent,direction,min_width,min_height,weight,padding,gap) {
+    return gfx_ui_add(tree,parent,[direction,min_width,min_height,weight,padding,gap]);
+}
+fn graphics_ui_resources() { return gfx_ui_resources(); }
+fn graphics_ui_layout(tree,width,height) { return gfx_ui_layout(tree,width,height); }
+fn graphics_ui_rect(tree,node) { return gfx_ui_rect(tree,node); }
+fn graphics_ui_shown(tree,node) { return gfx_ui_shown(tree,node); }
+fn graphics_ui_set_shown(tree,node,shown) { return gfx_ui_set_shown(tree,node,shown); }
+fn graphics_ui_set_layouts(tree,updates) { return gfx_ui_set_layouts(tree,updates); }
+fn graphics_ui_clicked(tree,node,input) {
+    return input.mouse_pressed%2==1 && gfx_ui_hit(tree,input.left_press_x,input.left_press_y)==node;
+}
+fn graphics_ui_widget(tree,node,kind,label,enabled,checked) {
+    gfx_ui_widget(tree,node,[kind,label,enabled,checked]);
+}
+fn graphics_ui_widget_aligned(tree,node,kind,label,enabled,checked,alignment) {
+    gfx_ui_widget(tree,node,[kind,label,enabled,checked,alignment]);
+}
+fn graphics_ui_placeholder(tree,node,text) { return gfx_ui_placeholder(tree,node,text); }
+fn graphics_ui_image(tree,node,canvas,fit,opacity) { return gfx_ui_image(tree,node,canvas,fit,opacity); }
+fn graphics_ui_image_region(tree,node,canvas,region,fit,opacity) { return gfx_ui_image_region(tree,node,canvas,region,fit,opacity); }
+fn graphics_ui_focused(tree) { return gfx_ui_focused(tree); }
+fn graphics_ui_set_focus(tree,node,reveal) { return gfx_ui_set_focus(tree,node,reveal); }
+fn graphics_ui_render(tree,canvas,force) { return gfx_ui_render(tree,canvas,force); }
+fn graphics_ui_dispatch(tree,input,tab,activate) {
+    return gfx_ui_dispatch(tree,input,tab,activate);
+}
+
+fn graphics_ui_value(tree,node) { return gfx_ui_value(tree,node); }
+fn graphics_ui_set_value(tree,node,value) { return gfx_ui_set_value(tree,node,value); }
+fn graphics_ui_set_values(tree,updates) { return gfx_ui_set_values(tree,updates); }
+fn graphics_ui_enabled(tree,node) { return gfx_ui_enabled(tree,node); }
+fn graphics_ui_set_enabled(tree,node,enabled) { return gfx_ui_set_enabled(tree,node,enabled); }
+fn graphics_ui_set_checked(tree,node,checked) { return gfx_ui_set_checked(tree,node,checked); }
+fn graphics_ui_edit(tree,events) { return gfx_ui_edit(tree,events); }
+fn graphics_text_input(window,enabled) { gfx_text_input(window,enabled); }
+
+fn graphics_ui_input(window,enabled) { gfx_ui_input(window,enabled); }
+fn graphics_ui_dispatch_events(tree,input) { return gfx_ui_dispatch_events(tree,input); }
+
+fn graphics_font_available() { return gfx_font_available(); }
+fn graphics_font_load(path,pixels) { return gfx_font_load(path,pixels); }
+fn graphics_font_close(font) { gfx_font_close(font); }
+fn graphics_font_measure(font,text) { return gfx_font_measure(font,text); }
+fn graphics_ui_font(tree,font) { gfx_ui_font(tree,font); }
+
+fn graphics_font_shaping_available() { return gfx_font_shaping_available(); }
+fn graphics_font_load_shaped(path,pixels) { return gfx_font_load_shaped(path,pixels); }
+fn graphics_font_caret(font,text,byte_offset) { return gfx_font_caret(font,text,byte_offset); }
+
+fn graphics_ui_caret(tree,node) { return gfx_ui_caret(tree,node); }
+
+fn graphics_ui_pointer_caret(tree,enabled) { gfx_ui_pointer_caret(tree,enabled); }
+fn graphics_font_hit_caret(font,text,x) { return gfx_font_hit_caret(font,text,x); }
+
+fn graphics_ui_selection(tree,node) { return gfx_ui_selection(tree,node); }
+fn graphics_ui_set_selection(tree,node,anchor,caret) { return gfx_ui_set_selection(tree,node,anchor,caret); }
+
+fn graphics_ui_drag_input(window,enabled) { return gfx_ui_drag_input(window,enabled); }
+
+fn graphics_ui_poll(tree,window) { return gfx_ui_poll(tree,window); }
+
+fn graphics_ui_clipboard_input(window,enabled) { return gfx_ui_clipboard_input(window,enabled); }
+
+fn graphics_ui_wait(tree,window,timeout_ms) { return gfx_ui_wait(tree,window,timeout_ms); }
+
+fn graphics_ui_damage(tree,enabled) { gfx_ui_damage(tree,enabled); }
+
+fn graphics_present_stats(window) { return gfx_present_stats(window); }
+
+fn graphics_ui_number(tree,node) { return gfx_ui_number(tree,node); }
+fn graphics_ui_set_number(tree,node,value) { return gfx_ui_set_number(tree,node,value); }
+
+// Reusable fixed-height button-row pool for large logical lists. The model
+// stays in the application: bind_row(tree,slot,index) supplies visible data.
+// Consume activation mappings before calling refresh after each event poll.
+fn graphics_ui_virtual_list(tree,column,count,row_height,pool_size) {
+    assert(type(pool_size)=="number","Virtual pool size must be an integer");
+    assert(pool_size>=1&&pool_size<=8191&&floor(pool_size)==pool_size,"Virtual pool size must be 1..8191");
+    gfx_ui_scrollable(tree,column,true);gfx_ui_scrollbar(tree,column,true);
+    gfx_ui_virtual_rows(tree,column,count,row_height);
+    let slots=[];let i=0;
+    while i<pool_size {
+        let slot=gfx_ui_add(tree,column,["leaf",0,row_height,0,0,0]);
+        gfx_ui_widget(tree,slot,["button","",false,false]);push(slots,slot);i+=1;
+    }
+    return {tree:tree,column:column,slots:slots,first:-1,count:count,row_height:row_height};
+}
+fn graphics_ui_virtual_refresh(list,bind_row,force=false) {
+    assert(type(bind_row)=="function","Virtual row binder must be a function");
+    let rows=gfx_ui_virtual_range(list.tree,list.column);
+    if rows[1]-rows[0]>len(list.slots) {
+        // A resize can invalidate a previously sufficient pool. Do not
+        // leave old rows interactive when the caller catches this error.
+        list.first=-1;
+        for slot in list.slots {gfx_ui_set_enabled(list.tree,slot,false);}
+        panic("Virtual row pool is too small for the viewport");
+    }
+    if(!force&&list.first==rows[0]){return false;}
+    // Rebinding changes logical index but not data; bind every active slot
+    // before the next event poll/render. If binding throws, leave first
+    // invalid so that callers can retry the complete refresh.
+    list.first=-1;
+    for slot in list.slots {gfx_ui_set_enabled(list.tree,slot,false);}
+    try {
+        gfx_ui_virtual_start(list.tree,list.column,rows[0]);
+        // Owned slots are consecutive siblings, and the engine forbids
+        // direct virtual-row reordering. Resolve the first actual index
+        // once (including any preceding siblings), then walk linearly.
+        let index=gfx_ui_virtual_index(list.tree,list.column,list.slots[0]);
+        if index>=0 {
+            for slot in list.slots {
+                if index>=list.count {break;}
+                gfx_ui_set_enabled(list.tree,slot,true);
+                bind_row(list.tree,slot,index);
+                index+=1;
+            }
+        }
+    } catch(err) {
+        // A partially rebound pool must not activate stale data if the
+        // caller catches the error. A later refresh retries all slots.
+        for slot in list.slots {gfx_ui_set_enabled(list.tree,slot,false);}
+        list.first=-1;throw err;
+    }
+    list.first=rows[0];return true;
+}
+fn graphics_ui_virtual_activation(list,node) {
+    return gfx_ui_virtual_index(list.tree,list.column,node);
+}
+
+
+fn graphics_ui_virtual_scroll_to(list,index,alignment="nearest") {
+    return gfx_ui_virtual_scroll_to(list.tree,list.column,index,alignment);
+}
+
+
+// Replace the logical model dimensions without adding retained slots.
+// Call layout and refresh after this operation, before polling input.
+fn graphics_ui_virtual_reconfigure(list,count,row_height) {
+    assert(type(row_height)=="number"&&row_height>=1&&floor(row_height)==row_height,
+        "Virtual row height must be a positive integer");
+    gfx_ui_virtual_rows(list.tree,list.column,count,row_height);
+    for slot in list.slots {gfx_ui_set_enabled(list.tree,slot,false);}
+    list.count=count;list.row_height=row_height;list.first=-1;
+}
+fn graphics_ui_virtual_focused_index(list) {
+    let node=gfx_ui_focused(list.tree);
+    if node<0 {return -1;}
+    return gfx_ui_virtual_index(list.tree,list.column,node);
+}
+// Consume prior activations before using this convenience function. Focus
+// is distinct from activating/selecting an application record.
+fn graphics_ui_virtual_focus(list,index,bind_row,alignment="nearest") {
+    if index<0||index>=list.count{return false;}
+    graphics_ui_virtual_scroll_to(list,index,alignment);
+    graphics_ui_virtual_refresh(list,bind_row);
+    let first=gfx_ui_virtual_index(list.tree,list.column,list.slots[0]);
+    if first<0||index<first||index-first>=len(list.slots){return false;}
+    let slot=list.slots[index-first];
+    if gfx_ui_virtual_index(list.tree,list.column,slot)!=index||!gfx_ui_enabled(list.tree,slot){return false;}
+    gfx_ui_set_focus(list.tree,slot,false);
+    return gfx_ui_focused(list.tree)==slot;
+}
+
+// Gamepad helpers keep the low-level fixed snapshot available for hot loops.
+// Match names without building a map or allocating a temporary list.
+fn graphics_gamepads_available(){return gfx_gamepads_available();}
+fn graphics_gamepads_open(){return gfx_gamepads_open();}
+fn graphics_gamepads_poll(){return gfx_gamepads_poll();}
+fn graphics_gamepads_close(){return gfx_gamepads_close();}
+fn graphics_gamepad_find(snapshot,id){
+    for pad in snapshot.pads {if pad[0]==id{return pad;}}
+    return nil;
+}
+fn graphics_gamepad_axis(pad,axis,deadzone=0.1){
+    let index=match(axis){
+        "left_x"=>0,"left_y"=>1,"right_x"=>2,"right_y"=>3,
+        "left_trigger"=>4,"right_trigger"=>5,_=>-1
+    };
+    if index<0 {panic("Unknown gamepad axis");}
+    if type(deadzone)!="number"||deadzone!=deadzone||deadzone<0||deadzone>=1 {panic("Gamepad deadzone must be in [0,1)");}
+    let raw=pad[1][index];
+    let value=raw/32767;
+    if raw<0 {value=raw/32768;}
+    let magnitude=abs(value);
+    if magnitude<=deadzone{return 0;}
+    let scaled=clamp((magnitude-deadzone)/(1-deadzone),0,1);
+    if value<0{return -scaled;}
+    return scaled;
+}
+fn graphics_gamepad_button(pad,button,edge="held"){
+    let bit=match(button){
+        "a"=>1,"b"=>2,"x"=>4,"y"=>8,"back"=>16,"guide"=>32,"start"=>64,
+        "left_stick"=>128,"right_stick"=>256,"left_shoulder"=>512,"right_shoulder"=>1024,
+        "up"=>2048,"down"=>4096,"left"=>8192,"right"=>16384,_=>0
+    };
+    if bit==0 {panic("Unknown gamepad button");}
+    let mask=match(edge){"held"=>pad[2],"pressed"=>pad[3],"released"=>pad[4],_=>nil};
+    if mask==nil {panic("Gamepad edge must be held, pressed or released");}
+    return floor(mask/bit)%2==1;
+}
+
+// Source and destination rectangles are [x,y,width,height].
+fn graphics_sprite(src,dst,opacity=255,flip_x=false,flip_y=false){
+    return [src[0],src[1],src[2],src[3],dst[0],dst[1],dst[2],dst[3],opacity,flip_x,flip_y];
+}
+fn graphics_rotated_sprite(src,dst,angle,opacity=255,flip_x=false,flip_y=false){
+    return [src[0],src[1],src[2],src[3],dst[0],dst[1],dst[2],dst[3],opacity,flip_x,flip_y,angle];
+}
+fn graphics_draw_sprites(canvas,atlas,commands){gfx_blit_sprites(canvas,atlas,commands);}
+fn graphics_draw_rotated_sprites(canvas,atlas,commands){gfx_blit_rotated_sprites(canvas,atlas,commands);}
+fn graphics_clear_rgba(canvas,rgba){gfx_clear_rgba(canvas,rgba[0],rgba[1],rgba[2],rgba[3]);}
+fn graphics_ui_grid_create(columns,padding=0,gap=0){
+    return gfx_ui_create(["grid",0,0,0,padding,gap,columns]);
+}
+fn graphics_ui_grid_add(tree,parent,columns,min_width=0,min_height=0,weight=0,padding=0,gap=0){
+    return gfx_ui_add(tree,parent,["grid",min_width,min_height,weight,padding,gap,columns]);
+}
+
+fn graphics_ui_reorder(tree,node,before=-1){return gfx_ui_reorder(tree,node,before);}
+fn graphics_ui_tab_order(tree,order){return gfx_ui_tab_order(tree,order);}
+
+fn graphics_ui_set_alignment(tree,node,x,y){return gfx_ui_set_alignment(tree,node,x,y);}
+
+fn graphics_ui_set_numbers(tree,updates) { return gfx_ui_set_numbers(tree,updates); }
+
+fn graphics_mesh3_pick(canvas,mesh,screen,scale,angles,translation) { return gfx_mesh3_pick(canvas,mesh,screen,scale,angles,translation); }
+
+fn graphics_mesh3_draw_lit(canvas,mesh,scale,angles,translation,light,ambient) { gfx_mesh3_draw_lit(canvas,mesh,scale,angles,translation,light,ambient); }
+fn graphics_mesh_tex3_draw_lit(canvas,texture,mesh,scale,angles,translation,light,ambient) { gfx_mesh_tex3_draw_lit(canvas,texture,mesh,scale,angles,translation,light,ambient); }
+
+// Native tab strip in a caller-owned column with retained, independently populated pages.
+fn graphics_ui_tabs_create(t,labels,parent) {
+    if type(labels)!="array"||len(labels)<1||len(labels)>16 {panic("Tab labels require an array of 1..16 strings");}
+    for label in labels {if type(label)!="string"||len(label)<1||len(label)>64 {panic("Tab labels require 1..64 bytes");}}
+    let strip=gfx_ui_add(t,parent,["row",0,38,0,0,4]);
+    let deck=gfx_ui_add(t,parent,["column",0,0,1,0,0]);
+    let buttons=[];let pages=[];let i=0;
+    for label in labels {
+        let button=gfx_ui_add(t,strip,["leaf",0,0,1,0,0]);
+        gfx_ui_widget(t,button,["tab",label,true,i==0,"center"]);push(buttons,button);
+        let page=gfx_ui_add(t,deck,["column",0,0,1,12,8]);gfx_ui_widget(t,page,["panel","",true,false]);
+        if i!=0 {gfx_ui_set_shown(t,page,false);}push(pages,page);i+=1;
+    }
+    return {"tree":t,"strip":strip,"deck":deck,"buttons":buttons,"pages":pages,"active":0};
+}
+fn graphics_ui_tabs_select(tabs,index) {
+    if type(index)!="number"||index!=index||floor(index)!=index||index<0||index>=len(tabs.pages) {panic("Invalid tab index");}
+    if tabs.active==index {return false;}
+    gfx_ui_set_checked(tabs.tree,tabs.buttons[index],true);
+    gfx_ui_set_layouts(tabs.tree,[[tabs.pages[tabs.active],nil,false],[tabs.pages[index],nil,true]]);
+    tabs.active=index;return true;
+}
+fn graphics_ui_tabs_dispatch(tabs,event) {
+    let selected=-1;
+    if map_has_key(event,"activations") {
+        for activation in event.activations {
+            for i in range(0,len(tabs.buttons)) {if activation[0]==tabs.buttons[i]&&activation[1] {selected=i;break;}}
+        }
+    } else if map_has_key(event,"activated") {
+        for i in range(0,len(tabs.buttons)) {if event.activated==tabs.buttons[i] {selected=i;break;}}
+    }
+    if selected<0 {return false;}
+    return graphics_ui_tabs_select(tabs,selected);
+}
+
+fn graphics_mesh4_draw_lit(canvas,mesh,scale,angles,translation,distance,light,ambient) { gfx_mesh4_draw_lit(canvas,mesh,scale,angles,translation,distance,light,ambient); }
+
+fn graphics_mesh3_draw_batch(canvas,mesh,instances) { gfx_mesh3_draw_batch(canvas,mesh,instances); }
+fn graphics_mesh_tex3_draw_batch(canvas,texture,mesh,instances) { gfx_mesh_tex3_draw_batch(canvas,texture,mesh,instances); }
+
+// Collapsible section retains body state without taking layout space when hidden.
+fn graphics_ui_disclosure_create(tree,parent,label,expanded) {
+    if type(label)!="string"||len(label)<1||len(label)>256||type(expanded)!="bool" {panic("Disclosure needs a label of 1..256 bytes and boolean expanded state");}
+    let group=gfx_ui_add(tree,parent,["column",0,0,0,0,4]);
+    let header=gfx_ui_add(tree,group,["leaf",0,32,0,0,0]);
+    gfx_ui_widget(tree,header,["disclosure",label,true,expanded]);
+    let body=gfx_ui_add(tree,group,["column",0,0,0,8,6]);gfx_ui_widget(tree,body,["panel","",true,false]);
+    gfx_ui_set_shown(tree,body,expanded);
+    return {"tree":tree,"group":group,"header":header,"body":body,"expanded":expanded};
+}
+fn graphics_ui_disclosure_set(section,expanded) {
+    if type(expanded)!="bool" {panic("Disclosure expanded state must be boolean");}
+    let changed=section.expanded!=expanded;
+    gfx_ui_set_checked(section.tree,section.header,expanded);gfx_ui_set_shown(section.tree,section.body,expanded);
+    section.expanded=expanded;return changed;
+}
+fn graphics_ui_disclosure_dispatch(section,event) {
+    let activated=false;
+    if map_has_key(event,"activations") {
+        for activation in event.activations {if activation[0]==section.header {activated=true;}}
+    }else if map_has_key(event,"activated") {activated=event.activated==section.header;}
+    if !activated {return false;}
+    return graphics_ui_disclosure_set(section,gfx_ui_checked(section.tree,section.header));
+}
+
+fn graphics_mesh4_draw_batch(canvas,mesh,instances,distance) { gfx_mesh4_draw_batch(canvas,mesh,instances,distance); }
+
+fn graphics_mesh3_draw_batch_lit(canvas,mesh,instances,light,ambient) { gfx_mesh3_draw_batch_lit(canvas,mesh,instances,light,ambient); }
+fn graphics_mesh_tex3_draw_batch_lit(canvas,texture,mesh,instances,light,ambient) { gfx_mesh_tex3_draw_batch_lit(canvas,texture,mesh,instances,light,ambient); }
+fn graphics_mesh4_draw_batch_lit(canvas,mesh,instances,distance,light,ambient) { gfx_mesh4_draw_batch_lit(canvas,mesh,instances,distance,light,ambient); }
+
+fn graphics_ui_spinbox(tree,node,label,enabled) { gfx_ui_widget(tree,node,["spinbox",label,enabled,false,"center"]); }
+
+fn graphics_mesh3_draw_wireframe(canvas,mesh,scale,angles,translation,color) { gfx_mesh3_draw_wireframe(canvas,mesh,scale,angles,translation,color[0],color[1],color[2]); }
+fn graphics_mesh3_draw_batch_wireframe(canvas,mesh,instances,color) { gfx_mesh3_draw_batch_wireframe(canvas,mesh,instances,color[0],color[1],color[2]); }
+fn graphics_mesh4_draw_wireframe(canvas,mesh,scale,angles,translation,distance,color) { gfx_mesh4_draw_wireframe(canvas,mesh,scale,angles,translation,distance,color[0],color[1],color[2]); }
+fn graphics_mesh4_draw_batch_wireframe(canvas,mesh,instances,distance,color) { gfx_mesh4_draw_batch_wireframe(canvas,mesh,instances,distance,color[0],color[1],color[2]); }
+
+fn graphics_mesh3_pick_batch(canvas,mesh,screen,instances) { return gfx_mesh3_pick_batch(canvas,mesh,screen,instances); }
+
+fn graphics_ui_switch(tree,node,label,enabled,checked) { gfx_ui_widget(tree,node,["switch",label,enabled,checked]); }
+
+fn graphics_ui_set_checks(tree,updates) { return gfx_ui_set_checks(tree,updates); }
+
+fn graphics_draw_sprite_layers(canvas,commands){gfx_blit_sprite_layers(canvas,commands); }
+
+fn graphics_ui_style(tree,node,style) { return gfx_ui_style(tree,node,style); }
+
+fn graphics_ui_set_enabled_many(tree,updates) { return gfx_ui_set_enabled_many(tree,updates); }
+fn graphics_ui_set_label(tree,node,text) { return gfx_ui_set_label(tree,node,text); }
+fn graphics_ui_set_labels(tree,updates) { return gfx_ui_set_labels(tree,updates); }
+
+fn graphics_tilemap_create(atlas,tile_width,tile_height,columns,rows,cells){return gfx_tilemap_create(atlas,tile_width,tile_height,columns,rows,cells);}
+fn graphics_tilemap_update(map,updates){return gfx_tilemap_update(map,updates);}
+fn graphics_draw_tilemap(canvas,map,x,y,width,height,opacity=255){return gfx_tilemap_draw(canvas,map,x,y,width,height,opacity);}
+fn graphics_tilemap_close(map){gfx_tilemap_close(map);}
+
+fn graphics_tilemap_query(map,world_rect,origin,tile_size){return gfx_tilemap_query(map,world_rect,origin,tile_size);}
+
+fn graphics_animation_create(atlas,frames){return gfx_animation_create(atlas,frames);}
+fn graphics_animation_sample(clip,elapsed,mode="loop"){return gfx_animation_sample(clip,elapsed,mode);}
+fn graphics_draw_animation(canvas,clip,elapsed,mode,x,y,w,h,opacity=255){
+    return gfx_animation_draw_batch(canvas,[[clip,elapsed,mode,x,y,w,h,opacity]]);
+}
+fn graphics_animation_close(clip){gfx_animation_close(clip);}
+
+// Deterministic bounded fixed-step scheduling. Keep remainders in integer
+// milliseconds * tick-rate units; no cumulative fractional delta drift.
+fn _graphics_step_integer(value,min_value,max_value) {
+    return type(value)=="number" && value==value && value>=min_value && value<=max_value && floor(value)==value;
+}
+fn graphics_fixed_step_create(hz,max_steps=8) {
+    if !_graphics_step_integer(hz,1,1000) || !_graphics_step_integer(max_steps,1,64) { panic("Fixed step rate 1..1000 Hz and catch-up 1..64 required"); }
+    return {"hz":hz,"max_steps":max_steps,"remainder":0};
+}
+fn graphics_fixed_step_advance(state,elapsed_ms) {
+    if type(state)!="map" || !_graphics_step_integer(state.hz,1,1000) || !_graphics_step_integer(state.max_steps,1,64) || !_graphics_step_integer(state.remainder,0,999) {
+        panic("Invalid fixed step state");
+    }
+    if !_graphics_step_integer(elapsed_ms,0,86400000) { panic("Elapsed time must be an integer millisecond count in 0..86400000"); }
+    let units=state.remainder+elapsed_ms*state.hz;
+    let whole=floor(units/1000);
+    let remainder=units-whole*1000;
+    let steps=min(whole,state.max_steps);
+    state.remainder=remainder;
+    return {"steps":steps,"dropped":whole-steps,"alpha":remainder/1000,"dt":1/state.hz};
+}
+fn graphics_fixed_step_reset(state) { state.remainder=0; }
+
+fn graphics_camera2(canvas,center,zoom=1,angle=0){gfx_camera2(canvas,center,zoom,angle);}
+fn graphics_world_to_screen2(canvas,point){return gfx_project2(canvas,point);}
+fn graphics_screen_to_world2(canvas,point){return gfx_unproject2(canvas,point);}
+
+fn graphics_draw_world_sprites(canvas,atlas,commands){return gfx_blit_world_sprites(canvas,atlas,commands);}
+
+fn graphics_draw_world_tilemap(canvas,map,x,y,w,h,opacity=255){return gfx_tilemap_draw_world(canvas,map,x,y,w,h,opacity);}
+
+fn graphics_camera2_get(canvas){return gfx_camera2_get(canvas);}
+fn graphics_camera2_pan(canvas,delta){gfx_camera2_pan(canvas,delta);}
+fn graphics_camera2_adjust_at(canvas,anchor,zoom,angle){gfx_camera2_adjust_at(canvas,anchor,zoom,angle);}
+
+fn graphics_window_with_renderer(title,width,height,resizable=false,mode="auto"){return gfx_open_with_renderer(title,width,height,resizable,mode);}
+fn graphics_renderer_info(canvas){return gfx_renderer_info(canvas);}
+
+fn graphics_ui_multi_damage(tree,enabled){gfx_ui_multi_damage(tree,enabled);}
+
+fn graphics_ui_accessibility(tree,include_text_values=false){return gfx_ui_accessibility(tree,include_text_values);}
+
+fn graphics_save_png(canvas,path){return gfx_save_png(canvas,path);}
+
+fn graphics_png_available(){return gfx_png_available();}
+fn graphics_load_png(path){return gfx_load_png(path);}
+
+// Nine-slice image scaling for resizable panels/buttons. Corners retain
+// pixel dimensions unless the destination is too small; then compress the
+// two borders proportionally and collapse the center, without overlap.
+fn _graphics_nine_axis(total,before,after) {
+    let border=before+after;
+    if total>=border { return [before,total-border,after]; }
+    let a=floor(total*before/border);return [a,0,total-a];
+}
+fn graphics_draw_nine_slice(canvas,atlas,source,destination,borders,opacity=255) {
+    if type(source)!="array" || len(source)!=4 || type(destination)!="array" || len(destination)!=4 || type(borders)!="array" || len(borders)!=4 { panic("Nine-slice requires source, destination and border arrays of length four"); }
+    let sx=source[0];let sy=source[1];let sw=source[2];let sh=source[3];
+    let x=destination[0];let y=destination[1];let w=destination[2];let h=destination[3];
+    let l=borders[0];let t=borders[1];let r=borders[2];let b=borders[3];
+    if !_graphics_step_integer(sx,0,4095)||!_graphics_step_integer(sy,0,4095)||!_graphics_step_integer(sw,1,4096)||!_graphics_step_integer(sh,1,4096) { panic("Invalid nine-slice source"); }
+    if !_graphics_step_integer(w,1,4096)||!_graphics_step_integer(h,1,4096)||!_graphics_step_integer(x,-2147483648,2147483647-w+1)||!_graphics_step_integer(y,-2147483648,2147483647-h+1)||!_graphics_step_integer(opacity,0,255) { panic("Invalid nine-slice destination or opacity"); }
+    for let v in borders { if !_graphics_step_integer(v,0,4095) {panic("Invalid nine-slice border");} }
+    if l+r>=sw || t+b>=sh { panic("Nine-slice source must have a nonempty center"); }
+    let size=gfx_canvas_size(atlas);
+    if sx+sw>size[0] || sy+sh>size[1] { panic("Nine-slice source exceeds atlas"); }
+    let src_x=[l,sw-l-r,r];let src_y=[t,sh-t-b,b];
+    let dst_x=_graphics_nine_axis(w,l,r);let dst_y=_graphics_nine_axis(h,t,b);
+    let commands=[];let yy=0;let src_top=sy;let dst_top=y;
+    while yy<3 {
+        let xx=0;let src_left=sx;let dst_left=x;
+        while xx<3 {
+            if src_x[xx]>0 && src_y[yy]>0 && dst_x[xx]>0 && dst_y[yy]>0 {
+                push(commands,[src_left,src_top,src_x[xx],src_y[yy],dst_left,dst_top,dst_x[xx],dst_y[yy],opacity]);
+            }
+            src_left+=src_x[xx];dst_left+=dst_x[xx];xx+=1;
+        }
+        src_top+=src_y[yy];dst_top+=dst_y[yy];yy+=1;
+    }
+    gfx_blit_sprites(canvas,atlas,commands);
+}
+
+fn graphics_fill_rounded_rect(canvas,x,y,width,height,radius,rgba) {
+    gfx_rounded_rect_rgba(canvas,x,y,width,height,radius,rgba[0],rgba[1],rgba[2],rgba[3]);
+}
+
+fn graphics_fill_ellipse(canvas,x,y,width,height,rgba) {
+    gfx_ellipse_rgba(canvas,x,y,width,height,rgba[0],rgba[1],rgba[2],rgba[3]);
+}
+
+fn graphics_blend_ellipse(canvas,x,y,width,height,rgba) {
+    gfx_ellipse_aa_rgba(canvas,x,y,width,height,rgba[0],rgba[1],rgba[2],rgba[3]);
+}
+
+fn graphics_blend_rounded_rect(canvas,x,y,width,height,radius,rgba) {
+    gfx_rounded_rect_aa_rgba(canvas,x,y,width,height,radius,rgba[0],rgba[1],rgba[2],rgba[3]);
+}
+
+fn graphics_ui_corner_radius(tree,node,radius){return gfx_ui_corner_radius(tree,node,radius);}
+
+fn graphics_gradient_rect(canvas,x,y,width,height,start,end,vertical=true){
+    gfx_gradient_rect(canvas,x,y,width,height,start,end,vertical);
+}
+
+fn graphics_fill_polygon(canvas,points,rgba){gfx_fill_polygon(canvas,points,rgba);}
+
+fn graphics_blend_polygon(canvas,points,rgba){gfx_fill_polygon_aa(canvas,points,rgba);}
+
+fn graphics_outline_ellipse(canvas,x,y,width,height,thickness,rgba){gfx_ellipse_outline_aa_rgba(canvas,x,y,width,height,thickness,rgba[0],rgba[1],rgba[2],rgba[3]);}
+fn graphics_outline_rounded_rect(canvas,x,y,width,height,radius,thickness,rgba){gfx_rounded_outline_aa_rgba(canvas,x,y,width,height,radius,thickness,rgba[0],rgba[1],rgba[2],rgba[3]);}
+
+fn graphics_ui_border(tree,node,width,rgb){return gfx_ui_border(tree,node,width,rgb);}
+
+fn graphics_gradient_radial(canvas,x,y,width,height,center,edge){gfx_gradient_radial(canvas,x,y,width,height,center,edge);}
+
+fn graphics_mesh3_box(half_extents,rgb){return gfx_mesh3_box(half_extents,rgb[0],rgb[1],rgb[2]);}
+fn graphics_mesh3_sphere(radius,segments,stacks,rgb){return gfx_mesh3_sphere(radius,segments,stacks,rgb[0],rgb[1],rgb[2]);}
+fn graphics_mesh4_tesseract(half_extents,rgb){return gfx_mesh4_tesseract(half_extents,rgb[0],rgb[1],rgb[2]);}
+
+fn graphics_mesh3_frustum(bottom,top,half_height,segments,rgb){return gfx_mesh3_frustum(bottom,top,half_height,segments,rgb[0],rgb[1],rgb[2]);}
+fn graphics_mesh4_simplex(radius,rgb){return gfx_mesh4_simplex(radius,rgb[0],rgb[1],rgb[2]);}
+fn graphics_mesh4_cross_polytope(radius,rgb){return gfx_mesh4_cross_polytope(radius,rgb[0],rgb[1],rgb[2]);}
+
+fn graphics_mesh3_torus(major,minor,segments,rings,rgb){return gfx_mesh3_torus(major,minor,segments,rings,rgb[0],rgb[1],rgb[2]);}
+fn graphics_mesh4_duoprism(radius_a,radius_b,sides_a,sides_b,rgb){return gfx_mesh4_duoprism(radius_a,radius_b,sides_a,sides_b,rgb[0],rgb[1],rgb[2]);}
+
+fn graphics_mesh3_heightfield(columns,rows,spacing,heights,rgb){return gfx_mesh3_heightfield(columns,rows,spacing,heights,rgb[0],rgb[1],rgb[2]);}
+
+fn graphics_mesh3_draw_smooth_lit(canvas,mesh,scale,angles,translation,light,ambient){gfx_mesh3_draw_smooth_lit(canvas,mesh,scale,angles,translation,light,ambient);}
+
+fn graphics_set_backface_culling(canvas,enabled){return gfx_set_backface_culling(canvas,enabled);}
+fn graphics_backface_culling(canvas){return gfx_backface_culling(canvas);}
+
+fn graphics_triangle_profile_enable(canvas,enabled){return gfx_triangle_profile_enable(canvas,enabled);}
+fn graphics_triangle_profile_reset(canvas){return gfx_triangle_profile_reset(canvas);}
+fn graphics_triangle_profile(canvas){return gfx_triangle_profile(canvas);}
+
+fn graphics_mesh4_pick(canvas,mesh,screen,scale,angles,translation,distance){return gfx_mesh4_pick(canvas,mesh,screen,scale,angles,translation,distance);}
+
+fn graphics_mesh4_pick_batch(canvas,mesh,screen,instances,distance){return gfx_mesh4_pick_batch(canvas,mesh,screen,instances,distance);}
+
+fn graphics_ui_paragraph(tree,node,text,alignment){gfx_ui_widget(tree,node,["paragraph",text,true,false,alignment]);}
+
+fn graphics_ui_wrapped_paragraph(tree,node,text,alignment){gfx_ui_widget(tree,node,["wrapped_paragraph",text,true,false,alignment]);}
+
+// Inline retained choice control, composed from a disclosure and radio group.
+// It expands in the owning layout; this is not a floating native popup.
+fn graphics_ui_choice_create(tree,parent,label,labels,selected=0,close_on_select=true){
+    if type(label)!="string"||len(label)<1||len(label)>64 {panic("Choice label requires 1..64 bytes");}
+    if type(labels)!="array"||len(labels)<1||len(labels)>32 {panic("Choice requires 1..32 option labels");}
+    if type(selected)!="number"||selected!=selected||floor(selected)!=selected||selected<0||selected>=len(labels) {panic("Invalid choice index");}
+    if type(close_on_select)!="bool" {panic("Choice close_on_select must be boolean");}
+    let names=[];
+    for name in labels {
+        if type(name)!="string"||len(name)<1||len(name)>64 {panic("Choice option labels require 1..64 bytes");}
+        push(names,name);
+    }
+    // All user label/index checks precede adding the retained controls.
+    let section=graphics_ui_disclosure_create(tree,parent,label+": "+names[selected],false);
+    let buttons=[];let i=0;
+    for name in names {
+        let node=gfx_ui_add(tree,section.body,["leaf",0,30,0,0,0]);
+        gfx_ui_widget(tree,node,["radio",name,true,i==selected]);push(buttons,node);i+=1;
+    }
+    return {"tree":tree,"section":section,"label":label,"labels":names,"buttons":buttons,"selected":selected,"close_on_select":close_on_select};
+}
+fn graphics_ui_choice_value(choice){return choice.labels[choice.selected];}
+fn graphics_ui_choice_set_open(choice,open){return graphics_ui_disclosure_set(choice.section,open);}
+fn graphics_ui_choice_select(choice,index,close=false){
+    if type(index)!="number"||index!=index||floor(index)!=index||index<0||index>=len(choice.buttons) {panic("Invalid choice index");}
+    if type(close)!="bool" {panic("Choice close flag must be boolean");}
+    let changed=choice.selected!=index;
+    let checked_changed=gfx_ui_set_checked(choice.tree,choice.buttons[index],true);
+    let label_changed=gfx_ui_set_label(choice.tree,choice.section.header,choice.label+": "+choice.labels[index]);
+    changed=changed||checked_changed||label_changed;choice.selected=index;
+    if close {return graphics_ui_choice_set_open(choice,false)||changed;}
+    return changed;
+}
+fn graphics_ui_choice_dispatch(choice,event){
+    let selected=choice.selected;let expanded=choice.section.expanded;let option_hit=false;let handled=false;
+    if map_has_key(event,"activations"){
+        for activation in event.activations{
+            if activation[0]==choice.section.header {expanded=activation[1];handled=true;}
+            else{
+                for i in range(0,len(choice.buttons)){
+                    if activation[0]==choice.buttons[i]&&activation[1]{
+                        selected=i;option_hit=true;handled=true;
+                        if choice.close_on_select {expanded=false;}
+                        break;
+                    }
+                }
+            }
+        }
+    }else if map_has_key(event,"activated"){
+        if event.activated==choice.section.header{
+            expanded=gfx_ui_checked(choice.tree,choice.section.header);handled=true;
+        }else{
+            for i in range(0,len(choice.buttons)){
+                if event.activated==choice.buttons[i]&&gfx_ui_checked(choice.tree,choice.buttons[i]){
+                    selected=i;option_hit=true;handled=true;
+                    if choice.close_on_select {expanded=false;}
+                    break;
+                }
+            }
+        }
+    }
+    if !handled {return false;}
+    let changed=graphics_ui_choice_select(choice,selected,false);
+    // Restore keyboard focus before hiding an active option; the event
+    // dispatcher provides focus while the current layout is still valid.
+    if option_hit&&!expanded&&map_has_key(event,"focus"){
+        for node in choice.buttons {
+            if node==event.focus {gfx_ui_set_focus(choice.tree,choice.section.header,false);break;}
+        }
+    }
+    return graphics_ui_choice_set_open(choice,expanded)||changed;
+}
+
+fn graphics_mesh3_draw_batch_smooth_lit(canvas,mesh,instances,light,ambient){gfx_mesh3_draw_batch_smooth_lit(canvas,mesh,instances,light,ambient);}
+
+fn graphics_draw_sprites_smooth(canvas,atlas,commands){gfx_blit_sprites_smooth(canvas,atlas,commands);}
+
+fn graphics_set_texture_filter(canvas,filter){return gfx_set_texture_filter(canvas,filter);}
+fn graphics_texture_filter(canvas){return gfx_texture_filter(canvas);}
+
+fn graphics_camera_ray3(canvas,screen){return gfx_camera_ray3(canvas,screen);}
+fn graphics_surface_point3(canvas,x,y){return gfx_surface_point3(canvas,x,y);}
+
+fn graphics_project3_batch(canvas,points){return gfx_project3_batch(canvas,points);}
+fn graphics_unproject3_batch(canvas,points){return gfx_unproject3_batch(canvas,points);}
+
+fn graphics_surface_point3_batch(canvas,pixels){return gfx_surface_point3_batch(canvas,pixels);}
+
+fn graphics_project4_screen_batch(canvas,points,distance){return gfx_project4_screen_batch(canvas,points,distance);}
+fn graphics_unproject4_screen_batch(canvas,points,distance){return gfx_unproject4_screen_batch(canvas,points,distance);}
+
+fn graphics_rect_batch(canvas,commands){return gfx_rect_batch(canvas,commands);}
+
+fn graphics_copy_region(dst,src,sx,sy,width,height,dx,dy){return gfx_copy_region(dst,src,sx,sy,width,height,dx,dy);}

@@ -1,0 +1,10 @@
+// Run with raven --vm on a quiet pinned CPU. Both cases use one retained mesh.
+let n=48;let points=[];let faces=[];
+for y in range(0,n){for x in range(0,n){push(points,[(x-(n-1)*0.5)*0.04,(y-(n-1)*0.5)*0.04,0.12*sin(x*0.3+y*0.1),0.35*cos(x*0.2-y*0.15)]);}}
+for y in range(0,n-1){for x in range(0,n-1){let a=y*n+x;let b=a+1;let c=a+n;let d=c+1;push(faces,[a,b,d,80+x*2,80+y*2,180]);push(faces,[a,d,c,80+x*2,80+y*2,180]);}}
+let mesh=gfx_mesh4_create(points,faces);let canvas=gfx_canvas(96,72);
+gfx_camera_ortho(canvas,[0,0,-5],[0,0,0],[0,1,0],4,0.1,100);
+fn trial(c,m,variant,path){let start=time();for f in range(0,80){gfx_clear(c,10,20,30);let x=0;if variant==1{x=100;}gfx_mesh4_draw(c,m,[1,1,1,1],[0.1,0.2,0.1,0.2,0.1,0.3],[x,0,0,0],4);}let elapsed=time()-start;gfx_save_ppm(c,path);return elapsed;}
+trial(canvas,mesh,0,"warm-visible.ppm");trial(canvas,mesh,1,"warm-culled.ppm");
+for i in range(0,7){if i%2==0{println("visible",trial(canvas,mesh,0,"visible.ppm"));println("offscreen",trial(canvas,mesh,1,"offscreen.ppm"));}else{println("offscreen",trial(canvas,mesh,1,"offscreen.ppm"));println("visible",trial(canvas,mesh,0,"visible.ppm"));}}
+gfx_mesh4_close(mesh);gfx_close(canvas);

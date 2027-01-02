@@ -1,0 +1,27 @@
+// A 4D hypercube: 16 vertices, 32 edges, rotations in two independent planes.
+// First projects the fourth coordinate to 3D, then uses the 3D camera.
+let frame = gfx_canvas(480, 360);
+gfx_clear(frame, 14, 18, 31);
+gfx_camera(frame, [3.1, 2.2, -7], [0,0,0], [0,1,0], 48, 0.1, 100);
+let vertices = [];
+let i = 0;
+while (i < 16) {
+    let p = [2*(i % 2)-1, 2*(int(i/2) % 2)-1, 2*(int(i/4) % 2)-1, 2*(int(i/8) % 2)-1];
+    push(vertices, gfx_rotate4(gfx_rotate4(p, 0, 3, 0.62), 1, 2, 0.28));
+    i = i + 1;
+}
+let colors = [[255,120,120],[100,240,190],[125,170,255],[240,150,255]];
+let stride = 1; let axis = 0;
+while (axis < 4) {
+    let c = colors[axis];
+    i = 0;
+    while (i < 16) {
+        if (int(i/stride) % 2 == 0) {
+            gfx_line4(frame, vertices[i], vertices[i+stride], 3.6, c[0],c[1],c[2]);
+        }
+        i = i + 1;
+    }
+    stride = stride * 2; axis = axis + 1;
+}
+println(gfx_save_ppm(frame, "raven-tesseract4d.ppm"));
+gfx_close(frame);

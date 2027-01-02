@@ -1,0 +1,31 @@
+// Headless rendering of an application-style interface using Raven Graphics.
+let frame=gfx_canvas(720,440);
+gfx_clear(frame,13,21,34);
+gfx_rect(frame,0,0,720,64,24,36,54);
+gfx_rect(frame,0,0,6,440,83,200,212);
+gfx_text(frame,24,18,"RAVEN",3,83,200,212);
+gfx_text(frame,145,24,"Graphics / Dashboard",2,213,226,243);
+gfx_rect(frame,24,88,320,126,24,36,54);
+gfx_rect(frame,360,88,336,126,24,36,54);
+gfx_text(frame,42,108,"Render mode",2,160,180,206);
+gfx_text(frame,42,147,"Software 3D",3,235,242,250);
+gfx_rect(frame,42,188,272,5,57,153,178);
+gfx_text(frame,378,108,"Geometry",2,160,180,206);
+gfx_text(frame,378,147,"2D / 3D / 4D",3,235,242,250);
+gfx_rect(frame,378,188,300,5,104,123,218);
+gfx_rect(frame,24,238,672,178,24,36,54);
+gfx_text(frame,42,256,"Engine capabilities",2,213,226,243);
+let labels=["Canvas & sprites","Depth & textures","Input & bitmap text"];
+let colors=[[83,200,212],[104,123,218],[60,177,124]];
+let widths=[476,408,344];
+let i=0;
+while(i<3){
+    let y=292+i*36;
+    gfx_text(frame,42,y,labels[i],1,180,199,224);
+    gfx_rect(frame,180,y,486,12,34,50,71);
+    let c=colors[i];
+    gfx_rect(frame,180,y,widths[i],12,c[0],c[1],c[2]);
+    i=i+1;
+}
+println(gfx_save_ppm(frame,"raven-dashboard.ppm"));
+gfx_close(frame);

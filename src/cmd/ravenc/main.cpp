@@ -18,12 +18,15 @@
 #include "raven/optimizer.hpp"
 #include "raven/parser.hpp"
 #include "raven/platform/filesystem.hpp"
+#include "raven/platform/artifact_transaction.hpp"
+#include "raven/runtime/source_bundle.hpp"
 
 namespace fs = std::filesystem;
 using namespace raven;
 
 static const char RAVEN_NATIVE_MAGIC[16] = "RAVEN_NATIVE_V1";
 static const char RAVEN_NATIVE_SRC_MAGIC[16] = "RAVEN_NATIVE_S1";
+static const char RAVEN_NATIVE_BUNDLE_MAGIC[16] = "RAVEN_NATIVE_S2";
 
 class RuntimeFeatureDetector : public StmtVisitor<void> {
 public:
@@ -73,6 +76,7 @@ void print_usage() {
               << "Usage: ravenc [options] <input.rvn>\n\n"
               << "Options:\n"
               << "  -o <file>       Output compiled file (default: <input>.rvc or executable)\n"
+              << "  --bundle        Package a portable interpreted .rvb file (with imports)\n"
               << "  --native        Package a standalone executable with Raven's own engine (no host C++ compiler)\n"
               << "  --emit-object   Emit a host object for text pipelines (LLVM build)\n"
               << "  --c-backend     (Optional) Compile using host C++ compiler\n"
@@ -130,6 +134,7 @@ int main(int argc, char* argv[]) {
     bool native = false;
     bool emit_c = false;
     bool c_backend = false;
+    bool portable_bundle = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -142,6 +147,8 @@ int main(int argc, char* argv[]) {
             disasm = true;
         } else if (arg == "--native" || arg == "--standalone") {
             native = true;
+        } else if (arg == "--bundle") {
+            portable_bundle = true;
         } else if (arg == "--emit-object") {
             emit_object = true;
         } else if (arg == "--c-backend") {
@@ -152,11 +159,12 @@ int main(int argc, char* argv[]) {
         } else if (arg == "-o" && i + 1 < argc) {
             output_path = argv[++i];
         } else if (arg == "-o") {
-            // Trailing -o without filename: leave output_path empty to use default
-        } else if (arg[0] == '-') {
+            std::cerr<<"Error: -o requires an output path.\n";return 1;
+        } else if (arg.empty() || arg[0] == '-') {
             std::cerr << "Unknown option: " << arg << "\n";
             return 1;
         } else {
+            if(!input_path.empty()){std::cerr<<"Error: expected one input source.\n";return 1;}
             input_path = arg;
         }
     }
@@ -168,7 +176,8 @@ int main(int argc, char* argv[]) {
 
     if (output_path.empty()) {
         auto output = fs::path(input_path);
-        if (emit_object) output.replace_extension(".o");
+        if (portable_bundle) output.replace_extension(".rvb");
+        else if (emit_object) output.replace_extension(".o");
         else if (emit_c) output.replace_extension(".cpp");
         else if (!native) output.replace_extension(".rvc");
 #ifdef _WIN32
@@ -178,6 +187,24 @@ int main(int argc, char* argv[]) {
         else output += ".bin";
 #endif
         output_path = output.string();
+    }
+
+    const auto runtime_template=find_rvm_runtime();
+#ifdef _WIN32
+    const auto wrapper_name="raven.exe";
+#else
+    const auto wrapper_name="raven";
+#endif
+    const auto wrapper=fs::path(platform::fs_executable_dir())/wrapper_name;
+    if(platform::same_existing_file(input_path,output_path)||
+       platform::same_existing_file(platform::fs_executable_path(),output_path)||
+       platform::same_existing_file(runtime_template,output_path)||
+       platform::same_existing_file(wrapper,output_path)){
+        std::cerr<<"Error: output would overwrite the input or Raven tool.\n";return 1;
+    }
+    if(portable_bundle&&(native||emit_c||emit_object||disasm||optimize)){
+        std::cerr<<"--bundle is an interpreted artifact; cannot combine with other output modes, optimization or disassembly.\n";
+        return 1;
     }
 
     if (emit_object) {
@@ -196,6 +223,19 @@ int main(int argc, char* argv[]) {
 #endif
     }
 
+    if(portable_bundle){
+        try{
+            std::error_code ec;
+            if(fs::equivalent(input_path,output_path,ec)){
+                std::cerr<<"Bundle output would overwrite source.\n";return 1;
+            }
+            const auto bundle=modules::collect_source_bundle(input_path);
+            modules::save_portable_bundle(output_path,bundle);
+            std::cout<<"Created portable interpreted source bundle '"<<output_path<<"' ("<<bundle.modules.size()<<" modules). Run with rvm.\n";
+            return 0;
+        }catch(const std::exception& e){std::cerr<<"Error: "<<e.what()<<"\n";return 1;}
+    }
+
     std::ifstream file(input_path);
     if (!file.is_open()) {
         std::cerr << "Error: Could not open source file '" << input_path << "'\n";
@@ -204,6 +244,7 @@ int main(int argc, char* argv[]) {
 
     std::ostringstream ss;
     ss << file.rdbuf();
+
 
     Lexer lexer(ss.str());
     auto tokens = lexer.tokenize();
@@ -241,12 +282,15 @@ int main(int argc, char* argv[]) {
     }
 
     if (native && !c_backend) {
-        std::string rvm_path = find_rvm_runtime();
+        const std::string& rvm_path = runtime_template;
         if (rvm_path.empty()) {
             std::cerr << "Error: Could not locate Raven runtime engine template ('rvm').\n";
             return 1;
         }
 
+        if(platform::same_existing_file(rvm_path,output_path)){
+            std::cerr<<"Error: output would overwrite the runtime template.\n";return 1;
+        }
         std::ifstream rvm_in(rvm_path, std::ios::binary);
         if (!rvm_in.is_open()) {
             std::cerr << "Error: Failed to read runtime template '" << rvm_path << "'\n";
@@ -255,10 +299,24 @@ int main(int argc, char* argv[]) {
 
         std::string payload;
         const char* magic = RAVEN_NATIVE_MAGIC;
+        const auto package_source=[&] {
+            try {
+                auto bundle=modules::collect_source_bundle(input_path,ss.str());
+                if(bundle.modules.size()==1&&bundle.modules[0].imports.empty()){
+                    payload=std::move(bundle.modules[0].source);
+                    magic=RAVEN_NATIVE_SRC_MAGIC;
+                }else{
+                    payload=modules::encode_source_bundle(bundle);
+                    magic=RAVEN_NATIVE_BUNDLE_MAGIC;
+                }
+                return true;
+            }catch(const std::exception& error){
+                std::cerr<<"Error: "<<error.what()<<"\n";return false;
+            }
+        };
 
         if (detector.needs_full_runtime) {
-            payload = ss.str();
-            magic = RAVEN_NATIVE_SRC_MAGIC;
+            if(!package_source())return 1;
         } else {
             Chunk chunk;
             Compiler compiler(chunk);
@@ -266,8 +324,7 @@ int main(int argc, char* argv[]) {
                 // The AST runtime can execute valid language features that the
                 // bytecode compiler cannot yet lower faithfully.
                 std::cerr << compiler.error_message() << "; packaging source instead.\n";
-                payload = ss.str();
-                magic = RAVEN_NATIVE_SRC_MAGIC;
+                if(!package_source())return 1;
             } else {
                 if (disasm) chunk.disassemble(std::cout, input_path);
                 std::ostringstream payload_stream(std::ios::binary);
@@ -281,7 +338,9 @@ int main(int argc, char* argv[]) {
 
         uint64_t payload_size = static_cast<uint64_t>(payload.size());
 
-        std::ofstream out(output_path, std::ios::binary);
+        platform::ArtifactTransaction artifact(output_path);
+        if(!artifact){std::cerr<<"Error: Cannot stage standalone output.\n";return 1;}
+        std::ofstream out(artifact.file(), std::ios::binary);
         if (!out.is_open()) {
             std::cerr << "Error: Cannot open output executable '" << output_path << "' for writing.\n";
             return 1;
@@ -292,10 +351,11 @@ int main(int argc, char* argv[]) {
         out.write(magic, 16);
         out.write(reinterpret_cast<const char*>(&payload_size), sizeof(payload_size));
         out.close();
-
+        if(!out||rvm_in.bad()){std::cerr<<"Error: Cannot write complete standalone output.\n";return 1;}
 #if !defined(_WIN32) && !defined(_WIN64)
-        chmod(output_path.c_str(), 0755);
+        if(chmod(artifact.file().c_str(),0755)!=0){std::cerr<<"Error: Cannot mark standalone artifact executable.\n";return 1;}
 #endif
+        if(!artifact.commit()){std::cerr<<"Error: Cannot publish standalone output.\n";return 1;}
 
         std::cout << "⚡ Successfully compiled standalone executable with Raven engine: '" << output_path << "'\n"
                   << "   Binary size: " << fs::file_size(output_path) << " bytes\n"
@@ -321,7 +381,7 @@ int main(int argc, char* argv[]) {
     if (detector.needs_full_runtime) {
         std::cerr << "Error: Program uses features (e.g. classes, structs, or module imports) that require\n"
                   << "       the native runtime environment. To compile as a standalone native binary,\n"
-                  << "       run with '--native' or use 'raven build " << input_path << "'.\n";
+                  << "       run with '--native' (or '--bundle' for portable interpreted output) or use 'raven build " << input_path << "'.\n";
         return 1;
     }
 

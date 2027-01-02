@@ -1,37 +1,52 @@
 // stdlib/unicode.rvn - Unicode and character classification (inspired by Go's unicode package)
 
 fn unicode_is_digit(ch) {
-    return is_digit(ch);
+    return utf8_is_digit(ch);
 }
 
 fn unicode_is_alpha(ch) {
-    return is_alpha(ch);
+    return utf8_is_alpha(ch);
 }
 
 fn unicode_is_space(ch) {
-    return is_space(ch);
+    return utf8_is_space(ch);
 }
 
 fn unicode_is_upper(ch) {
-    return is_upper(ch);
+    return utf8_is_upper(ch);
 }
 
 fn unicode_is_lower(ch) {
-    return is_lower(ch);
+    return utf8_is_lower(ch);
 }
 
 fn unicode_to_upper(s) {
-    return to_upper(s);
+    return utf8_to_upper(s);
 }
 
 fn unicode_to_lower(s) {
-    return to_lower(s);
+    return utf8_to_lower(s);
 }
 
-fn unicode_code_point(ch) {
-    return char_code(ch);
-}
+// Strict UTF-8 scalar operations. Byte-oriented char/char_code remain
+// available directly. Scalar classification and default casing use Unicode 15.0.
+fn unicode_code_point(ch) { return utf8_codepoint(ch); }
+fn unicode_from_code(code) { return utf8_from_codepoint(code); }
+fn unicode_is_valid(s){return utf8_is_valid(s);}
+fn unicode_length(s){return utf8_length(s);}
+fn unicode_code_points(s){return utf8_codepoints(s);}
+fn unicode_from_code_points(codes){return utf8_from_codepoints(codes);}
+fn unicode_reverse(s){return utf8_reverse(s);}
 
-fn unicode_from_code(code) {
-    return char(code);
-}
+fn unicode_nfc(s){return utf8_nfc(s);}
+fn unicode_nfd(s){return utf8_nfd(s);}
+
+fn unicode_nfkc(s){return utf8_nfkc(s);}
+fn unicode_nfkd(s){return utf8_nfkd(s);}
+fn unicode_casefold(s){return utf8_casefold(s);}
+
+fn unicode_grapheme_count(s){return utf8_grapheme_count(s);}
+fn unicode_graphemes(s){return utf8_graphemes(s);}
+fn unicode_grapheme_reverse(s){return utf8_grapheme_reverse(s);}
+
+fn unicode_grapheme_slice(s,start,end){return utf8_grapheme_slice(s,start,end);}

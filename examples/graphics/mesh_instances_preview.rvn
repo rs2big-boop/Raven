@@ -1,0 +1,35 @@
+// Native immutable geometry uploaded once, then drawn with many transforms.
+let frame=gfx_canvas(640,420);
+gfx_clear(frame,15,23,42);
+gfx_camera_ortho(frame,[5,5,-8],[0,0,0],[0,1,0],7.5,0.1,100);
+let points=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],
+            [-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+let faces=[[0,1,2,3],[4,5,6,7],[0,4,7,3],[1,5,6,2],[0,1,5,4],[3,2,6,7]];
+let colors=[[90,150,212],[55,96,151],[51,139,155],[80,183,173],[64,77,105],[229,172,112]];
+let triangles=[];let i=0;
+while(i<len(faces)){
+    let f=faces[i];let c=colors[i];
+    push(triangles,[f[0],f[1],f[2],c[0],c[1],c[2]]);
+    push(triangles,[f[0],f[2],f[3],c[0],c[1],c[2]]);
+    i+=1;
+}
+let mesh=gfx_mesh3_create(points,triangles);
+let instances=[];let y=0;
+while(y<5){
+    let x=0;
+    while(x<5){
+        let height=0.22+0.12*((x*3+y*2)%5);
+        push(instances,[[0.4,height,0.4],[0,0,0],[x-2,height-0.8,y-2]]);
+        x+=1;
+    }
+    y+=1;
+}
+gfx_mesh3_draw_batch(frame,mesh,instances);
+gfx_text(frame,20,16,"RAVEN / MESH INSTANCING",3,111,210,206);
+gfx_text(frame,20,47,"One immutable asset / one ordered draw batch",2,177,195,218);
+let stats=gfx_mesh3_stats(mesh);
+println(stats.vertices,stats.faces);
+println(gfx_save_ppm(frame,"raven-mesh-instances.ppm"));
+gfx_mesh3_close(mesh);
+println(gfx_mesh3_resources().count);
+gfx_close(frame);

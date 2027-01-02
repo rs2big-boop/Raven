@@ -47,6 +47,16 @@ print(type([1, 2]));    // "array"
 print(type({}));        // "map"
 ```
 
+### Integer conversion
+
+`int(number)` truncates toward zero (including negative fractions). It
+requires a finite value within the signed 64-bit integer range:
+`-2^63 <= number < 2^63`. Invalid numeric inputs raise a runtime error.
+String conversion preserves the existing integer-prefix parsing and
+returns zero if parsing or the fallback conversion fails. Raven's number
+representation is a double, so values beyond the exact integer precision
+of a double can be rounded.
+
 ---
 
 ## Struct Declarations

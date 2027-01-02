@@ -16,15 +16,10 @@ fn map_del(m, key) {
     return map_delete(m, key);
 }
 
+// One native locked snapshot; nested references remain shared.
 fn map_copy(m) {
-    let res = {};
-    let ks = keys(m);
-    let i = 0;
-    while (i < len(ks)) {
-        res[ks[i]] = m[ks[i]];
-        i += 1;
-    }
-    return res;
+    if type(m)!="map" { panic("map_copy expects a map"); }
+    return map_merge(m,nil);
 }
 
 fn map_invert(m) {
@@ -39,6 +34,7 @@ fn map_invert(m) {
 }
 
 fn map_equal(a, b) {
+    if type(a)=="map" && type(b)=="map" {return a==b;}
     let ka = keys(a);
     let kb = keys(b);
     if (len(ka) != len(kb)) { return false; }

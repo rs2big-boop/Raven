@@ -1,56 +1,46 @@
-// Raven Collections: BitSet
-
-fn create_bit_set(initial_size) {
-    if (initial_size <= 0) { initial_size = 64; }
-    let bits = {};
-    let bs = {};
-
-    bs.set = fn(idx) {
-        bits[str(idx)] = true;
+// Sparse packed bit set: each map entry represents 32 consecutive bits.
+// All integers and powers of two below 2^32 are exact Raven numbers.
+fn create_bit_set(initial_size=64) {
+    if type(initial_size)!="number" || initial_size<0 || initial_size>9007199254740991 || floor(initial_size)!=initial_size {panic("Invalid bit set size hint");}
+    // Sparse storage does not allocate up to the hint.
+    let words={};let total=0;
+    let powers=[1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576,2097152,4194304,8388608,16777216,33554432,67108864,134217728,268435456,536870912,1073741824,2147483648];
+    let validate=fn(idx) {
+        if type(idx)!="number" || idx<0 || idx>9007199254740991 || floor(idx)!=idx { panic("Bit index requires a nonnegative exact integer"); }
     };
-
-    bs.clear_bit = fn(idx) {
-        bits[str(idx)] = nil;
+    let update=fn(idx,mode) {
+        validate(idx);
+        let key=str(floor(idx/32));let word=words[key];if word==nil {word=0;}
+        let mask=powers[idx%32];let present=floor(word/mask)%2==1;
+        let desired=mode==2 || (mode==0 && !present);
+        if mode==1 {desired=false;}
+        if desired==present {return nil;}
+        if desired {word+=mask;total+=1;} else {word-=mask;total-=1;}
+        if word==0 {map_delete(words,key);} else {words[key]=word;}
     };
-
-    bs.get = fn(idx) {
-        let val = bits[str(idx)];
-        return val == true;
+    let bs={};
+    bs.set=fn(idx) {update(idx,2);};
+    bs.clear_bit=fn(idx) {update(idx,1);};
+    bs.toggle=fn(idx) {update(idx,0);};
+    bs.get=fn(idx) {
+        validate(idx);let word=words[str(floor(idx/32))];
+        if word==nil {return false;}
+        return floor(word/powers[idx%32])%2==1;
     };
-
-    bs.toggle = fn(idx) {
-        if (bs.get(idx)) {
-            bs.clear_bit(idx);
-        } else {
-            bs.set(idx);
-        }
-    };
-
-    bs.count = fn() {
-        let c = 0;
-        let k_list = keys(bits);
-        for (let k in k_list) {
-            if (bits[k] == true) {
-                c += 1;
+    bs.count=fn(){return total;};
+    bs.word_count=fn(){return len(words);};
+    bs.to_array=fn(){
+        let indexes=[];for let key in keys(words){push(indexes,num(key));}
+        sort_arr(indexes);let result=[];
+        for let index in indexes {
+            let word=words[str(index)];let offset=0;
+            while word>0 {
+                if word%2==1 {push(result,index*32+offset);}
+                word=floor(word/2);offset+=1;
             }
         }
-        return c;
+        return result;
     };
-
-    bs.to_array = fn() {
-        let res = [];
-        let k_list = keys(bits);
-        for (let k in k_list) {
-            if (bits[k] == true) {
-                push(res, num(k));
-            }
-        }
-        return res;
-    };
-
-    bs.clear = fn() {
-        bits = {};
-    };
-
+    bs.clear=fn(){words={};total=0;};
     return bs;
 }

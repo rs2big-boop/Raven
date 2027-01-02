@@ -1,0 +1,5 @@
+let c=gfx_canvas(400,240);let tree=gfx_ui_create(["column",0,0,0,0,0]);let nodes=[];let i=0;
+while i<8 {let n=gfx_ui_add(tree,0,["leaf",0,30,0,0,0]);gfx_ui_widget(tree,n,["button","Panel "+str(i+1),true,false]);push(nodes,n);i+=1;}
+gfx_ui_layout(tree,400,240);gfx_ui_damage(tree,true);gfx_ui_multi_damage(tree,true);gfx_ui_render(tree,c,false);
+gfx_ui_set_label(tree,nodes[0],"UPDATED FIRST PANEL");gfx_ui_set_label(tree,nodes[7],"UPDATED LAST PANEL");gfx_ui_render(tree,c,false);
+let s=gfx_ui_stats(tree);println(s.last_paint_pixels,gfx_save_ppm(c,"raven-ui-multi-damage.ppm"));gfx_ui_close(tree);gfx_close(c);

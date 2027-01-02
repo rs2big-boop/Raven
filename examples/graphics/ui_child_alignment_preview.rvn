@@ -1,0 +1,25 @@
+// Per-child alignment uses measured intrinsic size on each cross axis.
+// The wide grid's independent track index handles gaps around aligned cards.
+let t=gfx_ui_create(["column",0,0,0,14,10]);
+let title=gfx_ui_add(t,0,["leaf",0,38,0,0,0]);
+gfx_ui_widget(t,title,["label","Alignment and flexible layout",true,false]);
+let row=gfx_ui_add(t,0,["row",0,75,0,6,8]);
+gfx_ui_widget(t,row,["panel","",true,false]);
+let a=gfx_ui_add(t,row,["leaf",80,30,1,0,0,"stretch","start"]);
+let b=gfx_ui_add(t,row,["leaf",80,38,1,0,0,"stretch","center"]);
+let c=gfx_ui_add(t,row,["leaf",80,30,1,0,0,"stretch","end"]);
+gfx_ui_widget(t,a,["button","Start",true,false]);gfx_ui_widget(t,b,["button","Center",true,false]);gfx_ui_widget(t,c,["button","End",true,false]);
+let grid=gfx_ui_add(t,0,["grid",0,0,1,7,5,4]);
+gfx_ui_widget(t,grid,["panel","",true,false]);
+for i in range(0,16){
+ let align="center";
+ if i%4==0{align="start";}else if i%4==3{align="end";}
+ let card=gfx_ui_add(t,grid,["leaf",68,24,0,0,0,align,"center"]);
+ gfx_ui_widget(t,card,["button",str(i+1),true,false]);
+}
+gfx_ui_layout(t,620,310);
+println(gfx_ui_rect(t,a),gfx_ui_rect(t,b),gfx_ui_rect(t,c));
+println(gfx_ui_set_alignment(t,c,"stretch","center"));
+gfx_ui_layout(t,620,310);println(gfx_ui_rect(t,c));
+let canvas=gfx_canvas(620,310);gfx_ui_render(t,canvas,true);
+println(gfx_save_ppm(canvas,"raven-child-alignment.ppm"));gfx_ui_close(t);gfx_close(canvas);

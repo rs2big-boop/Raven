@@ -1,0 +1,12 @@
+// Two independently generated sprite atlases composited in submission order.
+let a=gfx_canvas(16,16);let b=gfx_canvas(16,16);gfx_clear_rgba(a,0,0,0,0);gfx_clear_rgba(b,0,0,0,0);
+for y in range(0,16){for x in range(0,16){
+    if abs(x-7)+abs(y-7)<=7 {gfx_pixel_rgba(a,x,y,70+x*8,200,210,210);}
+    if ((x-7)*(x-7)+(y-7)*(y-7)<=49) {gfx_pixel_rgba(b,x,y,240,90+y*7,100+x*6,175+x*4);}
+}}
+let c=gfx_canvas(420,220);gfx_clear(c,15,23,40);
+for y in range(0,11){for x in range(0,21){if ((x+y)%2==0){gfx_rect(c,x*20,y*20,20,20,24,38,58);}}}
+gfx_text(c,20,14,"MULTI-ATLAS / ORDERED RGBA",2,225,239,248);
+gfx_blit_sprite_layers(c,[[a,0,0,16,16,34,44,130,130,255],[b,0,0,16,16,96,66,128,128,230],[b,0,0,16,16,230,44,130,130,255],[a,0,0,16,16,286,66,128,128,230,true,false]]);
+gfx_text(c,30,191,"A THEN B",1,220,234,239);gfx_text(c,230,191,"B THEN A",1,220,234,239);
+println(gfx_get_pixel_rgba(c,99,88)[3]==255);println(gfx_save_ppm(c,"raven-sprite-layers.ppm"));gfx_close(a);gfx_close(b);gfx_close(c);

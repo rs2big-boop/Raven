@@ -1,0 +1,27 @@
+// Keyboard focus reveals an offscreen control.
+let t=gfx_ui_create(["column",0,0,0,16,8]);
+let title=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+gfx_ui_widget(t,title,["label","Raven UI / Tab to item 9",true,false]);
+let list=gfx_ui_add(t,0,["column",0,0,1,4,6]);
+gfx_ui_widget(t,list,["panel","",true,false]);
+gfx_ui_scrollable(t,list,true);
+gfx_ui_scrollbar(t,list,true);
+gfx_ui_focus_reveal(t,true);
+let i=0;let target=0;
+while(i<12){
+    let row=gfx_ui_add(t,list,["leaf",0,32,0,0,0]);
+    gfx_ui_widget(t,row,["button","Item "+str(i+1),true,false]);
+    if(i==8){target=row;gfx_ui_widget(t,row,["button","Selected item 9",true,false]);}
+    i+=1;
+}
+gfx_ui_layout(t,480,260);
+println(gfx_ui_scroll_info(t,list));
+let keys=[];let j=0;
+while(j<9){push(keys,[8,0,0,""]);j+=1;}
+let result=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":keys});
+println(result.focus==target);
+println(gfx_ui_scroll_info(t,list));
+let canvas=gfx_canvas(480,260);
+println(gfx_ui_render(t,canvas,false));
+println(gfx_save_ppm(canvas,"raven-focus-reveal.ppm"));
+gfx_close(canvas);gfx_ui_close(t);

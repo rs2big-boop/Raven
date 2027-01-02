@@ -1,0 +1,30 @@
+// Exact broadphase pairs: touching edges are not collisions.
+// Red boxes overlap another box; blue boxes are isolated.
+let frame=gfx_canvas(460,260);gfx_clear(frame,13,22,35);
+gfx_text(frame,16,12,"AABB BROADPHASE / 2D",2,219,236,246);
+let boxes=[
+    [[24,52],[94,104]],[[74,80],[134,128]],
+    [[170,52],[220,104]],[[220,52],[269,104]],
+    [[305,56],[395,110]],[[338,81],[418,139]],
+    [[46,166],[106,218]],[[150,156],[210,204]],[[190,183],[242,232]],
+    [[292,166],[364,220]]
+];
+let colliding=[false,false,false,false,false,false,false,false,false,false];
+let pairs=phys_aabb_pairs(boxes);
+for pair in pairs {colliding[pair[0]]=true;colliding[pair[1]]=true;}
+let i=0;
+while i<len(boxes) {
+    let b=boxes[i];let x=b[0][0];let y=b[0][1];let w=b[1][0]-x;let h=b[1][1]-y;
+    if colliding[i] {gfx_rect(frame,x,y,w,h,150,58,65);}
+    else {gfx_rect(frame,x,y,w,h,35,93,131);}
+    gfx_line(frame,x,y,x+w-1,y,211,232,242);
+    gfx_line(frame,x,y,x,y+h-1,211,232,242);
+    gfx_text(frame,x+5,y+5,str(i),1,245,246,248);
+    i+=1;
+}
+gfx_text(frame,16,240,"STRICT OVERLAPS: "+str(len(pairs))+" / BLUE = FREE",1,208,226,240);
+println(pairs);
+let higher=[[[0,0,0,0],[1,1,1,1]],[[0.5,0,0,0],[1.5,1,1,1]],[[0,0,0,1],[1,1,1,2]]];
+println(phys_aabb_pairs(higher),phys_aabb_pairs([]));
+println(gfx_save_ppm(frame,"raven-broadphase.ppm"));
+gfx_close(frame);

@@ -1,0 +1,16 @@
+// Retain one workspace while moving between narrow and wide breakpoints.
+let t=gfx_ui_create(["column",0,0,0,10,8]);
+let title=gfx_ui_add(t,0,["leaf",0,32,0,0,0]);gfx_ui_widget(t,title,["label","RAVEN WORKSPACE",true,false,"center"]);
+let deck=gfx_ui_add(t,0,["column",0,0,1,0,8]);
+let left=gfx_ui_add(t,deck,["column",0,0,1,8,6]);gfx_ui_widget(t,left,["panel","",true,false]);
+let mode=gfx_ui_add(t,left,["leaf",0,33,0,0,0]);gfx_ui_widget(t,mode,["switch","Auto save",true,true]);
+let quality=gfx_ui_add(t,left,["leaf",0,40,0,0,0]);gfx_ui_widget(t,quality,["slider","Quality",true,false]);gfx_ui_set_number(t,quality,750);
+let right=gfx_ui_add(t,deck,["column",0,0,1,8,6]);gfx_ui_widget(t,right,["panel","",true,false]);
+let heading=gfx_ui_add(t,right,["leaf",0,30,0,0,0]);gfx_ui_widget(t,heading,["label","Preview",true,false,"center"]);
+let go=gfx_ui_add(t,right,["leaf",0,36,0,0,0]);gfx_ui_widget(t,go,["button","Build project",true,false,"center"]);
+gfx_ui_layout(t,240,260);
+let changes=gfx_ui_set_layouts(t,[[deck,["row",0,0,1,0,8],nil],[left,["column",0,0,1,8,8],nil],[right,nil,true]]);
+gfx_ui_layout(t,460,190);
+let canvas=gfx_canvas(460,190);gfx_ui_render(t,canvas,true);
+println(changes,gfx_ui_checked(t,mode),gfx_ui_number(t,quality),gfx_save_ppm(canvas,"raven-responsive-transaction.ppm"));
+gfx_close(canvas);gfx_ui_close(t);

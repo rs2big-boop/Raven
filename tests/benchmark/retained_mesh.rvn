@@ -1,0 +1,60 @@
+// Compare the same indexed mesh, transforms and final pixels through the
+// immediate script-array path and a retained native asset. Run on quiet CPU.
+let side=40;
+let points=[];let faces=[];
+let y=0;
+while(y<=side){
+    let x=0;
+    while(x<=side){
+        push(points,[(x-side/2)/10,(y-side/2)/10,0]);
+        x+=1;
+    }
+    y+=1;
+}
+y=0;
+while(y<side){
+    let x=0;
+    while(x<side){
+        let a=y*(side+1)+x;let b=a+1;let c=a+side+1;let d=c+1;
+        let red=40+x*4;let green=40+y*4;
+        push(faces,[a,b,d,red,green,140]);
+        push(faces,[a,d,c,red,green,140]);
+        x+=1;
+    }
+    y+=1;
+}
+let retained=gfx_mesh3_create(points,faces);
+let stats=gfx_mesh3_stats(retained);
+println("vertices",stats.vertices,"faces",stats.faces,"asset_bytes",stats.storage_bytes);
+let immediate_canvas=gfx_canvas(160,120);let retained_canvas=gfx_canvas(160,120);
+gfx_camera_ortho(immediate_canvas,[0,0,-5],[0,0,0],[0,1,0],5,0.1,100);
+gfx_camera_ortho(retained_canvas,[0,0,-5],[0,0,0],[0,1,0],5,0.1,100);
+fn batch(canvas,asset,points,faces,use_retained) {
+    let start=time();let frame=0;
+    while(frame<20){
+        gfx_clear(canvas,10,12,14);
+        let scale=[1,1,1];let angles=[0,frame*0.01,frame*0.03];let offset=[0,0,0];
+        if(use_retained){gfx_mesh3_draw(canvas,asset,scale,angles,offset);}
+        else {gfx_mesh3(canvas,gfx_transform3(points,scale,angles,offset),faces);}
+        frame+=1;
+    }
+    return time()-start;
+}
+batch(immediate_canvas,retained,points,faces,false);
+batch(retained_canvas,retained,points,faces,true);
+let sample=0;
+while(sample<5){
+    if(sample%2==0){
+        println("immediate_ms",batch(immediate_canvas,retained,points,faces,false));
+        println("retained_ms",batch(retained_canvas,retained,points,faces,true));
+    }else{
+        println("retained_ms",batch(retained_canvas,retained,points,faces,true));
+        println("immediate_ms",batch(immediate_canvas,retained,points,faces,false));
+    }
+    sample+=1;
+}
+assert(gfx_save_ppm(immediate_canvas,"mesh-immediate.ppm"),"save immediate image");
+assert(gfx_save_ppm(retained_canvas,"mesh-retained.ppm"),"save retained image");
+println("scratch_bytes",gfx_mesh3_resources().scratch_bytes);
+gfx_mesh3_close(retained);gfx_close(immediate_canvas);gfx_close(retained_canvas);
+println("remaining_assets",gfx_mesh3_resources().count);

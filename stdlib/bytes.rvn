@@ -1,40 +1,18 @@
 // stdlib/bytes.rvn - Byte slices and buffer operations (inspired by Go's bytes package)
 
-fn bytes_from_string(s) {
-    let result = [];
-    let i = 0;
-    while (i < len(s)) {
-        push(result, char_code(slice(s, i, i + 1)));
-        i += 1;
-    }
-    return result;
-}
-
-fn bytes_to_string(b_arr) {
-    let s = "";
-    let i = 0;
-    while (i < len(b_arr)) {
-        s += char(b_arr[i]);
-        i += 1;
-    }
-    return s;
-}
+fn bytes_from_string(s) { return string_to_bytes(s); }
+fn bytes_to_string(b_arr) { return string_from_bytes(b_arr); }
 
 fn create_buffer() {
     let buf = [];
     let obj = {};
 
     obj.write_string = fn(s) {
-        let b = bytes_from_string(s);
-        let i = 0;
-        while (i < len(b)) {
-            push(buf, b[i]);
-            i += 1;
-        }
+        bytes_append_text(buf,s);
     };
 
     obj.write_byte = fn(b) {
-        push(buf, b);
+        bytes_append_byte(buf,b);
     };
 
     obj.string = fn() {

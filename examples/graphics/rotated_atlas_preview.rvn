@@ -1,0 +1,26 @@
+// Rotated atlas sprites preserve transparency and use the same source-over
+// as axis-aligned batches. Positive angles rotate clockwise around center.
+let atlas=gfx_canvas(20,12);
+gfx_clear_rgba(atlas,0,0,0,0);
+gfx_rect(atlas,1,4,14,5,80,210,181);
+gfx_rect(atlas,10,1,5,11,100,220,191);
+gfx_rect(atlas,15,4,4,4,250,181,75);
+gfx_rect(atlas,3,5,2,2,18,48,71);
+gfx_pixel_rgba(atlas,2,3,120,240,210,128);
+let frame=gfx_canvas(620,300);
+gfx_clear(frame,18,28,43);
+gfx_text(frame,18,14,"Raven rotating sprites",3,235,245,252);
+gfx_text(frame,18,48,"Same atlas, different angles and scales",2,143,179,200);
+let commands=[];
+for i in range(0,8){
+    let x=25+(i%4)*150;
+    let y=88+int(i/4)*104;
+    gfx_rect(frame,x,y,138,96,30,47,65);
+    let angle=i*45;
+    push(commands,[0,0,20,12,x+38,y+14,64,40,255,false,i%2==1,angle]);
+    gfx_text(frame,x+10,y+73,str(angle)+" deg",2,235,245,252);
+}
+gfx_blit_rotated_sprites(frame,atlas,commands);
+println(gfx_get_pixel_rgba(atlas,0,0));
+println(gfx_save_ppm(frame,"raven-rotated-atlas.ppm"));
+gfx_close(atlas);gfx_close(frame);

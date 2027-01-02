@@ -54,7 +54,19 @@ std::string opcode_name(OpCode op) {
         case OpCode::Length:        return "LENGTH";
         case OpCode::CheckType:     return "CHECK_TYPE";
         case OpCode::CheckTypeLong: return "CHECK_TYPE_LONG";
+        case OpCode::CheckTypeValue: return "CHECK_TYPE_VALUE";
         case OpCode::Call:          return "CALL";
+        case OpCode::CallCore:      return "CALL_CORE";
+        case OpCode::MakeClosure:   return "MAKE_CLOSURE";
+        case OpCode::GetUpvalue:    return "GET_UPVALUE";
+        case OpCode::SetUpvalue:    return "SET_UPVALUE";
+        case OpCode::RebindLocal:   return "REBIND_LOCAL";
+        case OpCode::ArrayAppend:   return "ARRAY_APPEND";
+        case OpCode::ArraySpread:   return "ARRAY_SPREAD";
+        case OpCode::MapInsert:     return "MAP_INSERT";
+        case OpCode::MapSpread:     return "MAP_SPREAD";
+        case OpCode::DestructureArrayGet: return "DESTRUCTURE_ARRAY_GET";
+        case OpCode::DestructureMapGet: return "DESTRUCTURE_MAP_GET";
         case OpCode::Return:        return "RETURN";
         default:                    return "UNKNOWN";
     }
@@ -72,9 +84,15 @@ int opcode_operand_count(OpCode op) {
         case OpCode::BuildMap:
         case OpCode::CheckType:
         case OpCode::Call:
+        case OpCode::CallCore:
         case OpCode::SliceChecked:
+        case OpCode::GetUpvalue:
+        case OpCode::SetUpvalue:
+        case OpCode::RebindLocal:
             return 1;
 
+        case OpCode::MakeClosure:
+            return 6;
         case OpCode::ConstantLong:
         case OpCode::DefineGlobalLong:
         case OpCode::GetGlobalLong:

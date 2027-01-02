@@ -5,6 +5,12 @@ $ErrorActionPreference = "Stop"
 
 $Repo = "rs2big-boop/Raven"
 $InstallDir = if ($env:RAVEN_INSTALL_PREFIX) { $env:RAVEN_INSTALL_PREFIX } else { Join-Path $HOME ".raven" }
+# Resolve against PowerShell's current location (not the process working
+# directory), including a relative prefix that does not exist yet.
+$InstallProvider = $null
+$InstallDrive = $null
+$InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir, [ref]$InstallProvider, [ref]$InstallDrive)
+if ($InstallProvider.Name -ne "FileSystem") { throw "Raven installation prefix must be a FileSystem path." }
 $BinDir = Join-Path $InstallDir "bin"
 $StdlibDir = Join-Path $InstallDir "stdlib"
 
@@ -103,7 +109,7 @@ try {
             if ($LASTEXITCODE -ne 0) { Write-Warning "Editor integration skipped." }
         } catch { Write-Warning "Editor integration skipped: $_" }
     }
-    Write-Host "Raven installed to $BinDir. Standard library: $StdlibDir" -ForegroundColor Green
+    Write-Output "Raven installed to $BinDir. Standard library: $StdlibDir"
 } finally {
     if ($TempRoot -and (Test-Path $TempRoot)) { Remove-Item -LiteralPath $TempRoot -Recurse -Force }
 }

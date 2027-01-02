@@ -46,7 +46,21 @@ fn tcp_listen(host, port) {
 
     let server = {};
     server.fd = server_fd;
+    // Port 0 asks the OS for a free port; expose the actual assigned port.
+    server.port = net_tcp_local_port(server_fd);
+    if (server.port <= 0) {
+        net_tcp_close(server_fd);
+        return nil;
+    }
     server.closed = false;
+
+    // Poll the listener before accept() in a single-acceptor event loop.
+    // The timeout is milliseconds; a timeout does not close the listener.
+    server.poll = fn(timeout) {
+        if (server.closed) { return false; }
+        if (timeout == nil) { timeout = 100; }
+        return net_tcp_poll_read(server.fd, timeout);
+    };
 
     server.accept = fn() {
         if (server.closed) { return nil; }

@@ -1,0 +1,30 @@
+// Two retained image views borrow the same transparent 32x32 atlas tile.
+let atlas=gfx_canvas(34,34);gfx_clear(atlas,220,35,165);
+// Transparent blue texels deliberately test premultiplied filtering;
+// the bright opaque atlas border must never bleed into either view.
+gfx_rounded_rect_rgba(atlas,1,1,32,32,0,0,0,255,0);
+gfx_ellipse_aa_rgba(atlas,3,3,28,28,34,78,109,236);
+gfx_ellipse_aa_rgba(atlas,8,6,14,14,246,218,153,255);
+gfx_ellipse_aa_rgba(atlas,15,5,10,12,34,78,109,255);
+gfx_pixel_rgba(atlas,24,10,230,239,224,240);gfx_pixel_rgba(atlas,20,14,230,239,224,210);gfx_pixel_rgba(atlas,10,17,230,239,224,230);
+gfx_ellipse_aa_rgba(atlas,7,20,20,8,152,207,214,235);
+gfx_ellipse_aa_rgba(atlas,11,16,9,11,168,217,220,235);
+gfx_ellipse_aa_rgba(atlas,17,18,8,9,168,217,220,235);
+let W=752;let H=436;let t=gfx_ui_create(["column",0,0,0,18,10]);
+gfx_ui_theme(t,[[15,26,39],[28,43,58],[49,74,93],[58,86,112],[59,97,116],[39,49,63],[218,233,240],[111,209,191],2]);
+let title=gfx_ui_add(t,0,["leaf",0,38,0,0,0]);gfx_ui_widget(t,title,["label","RAVEN / IMAGE STUDIO",true,false]);
+let body=gfx_ui_add(t,0,["row",0,0,1,0,12]);
+let cards=[];for i in [0,1]{
+    let card=gfx_ui_add(t,body,["column",0,0,1,10,6]);gfx_ui_widget(t,card,["panel","",true,false]);gfx_ui_corner_radius(t,card,12);gfx_ui_border(t,card,1,[49,74,93]);push(cards,card);
+    let label=gfx_ui_add(t,card,["leaf",0,30,0,0,0]);let title_text="NEAREST / PIXEL ART";if i==1{title_text="SMOOTH / UI IMAGES";}
+    gfx_ui_widget(t,label,["label",title_text,true,false,"center"]);
+    let image=gfx_ui_add(t,card,["leaf",0,0,1,0,0]);gfx_ui_widget(t,image,["image","",true,false]);
+    let fit="contain";if i==1{fit="contain_smooth";}
+    gfx_ui_image_region(t,image,atlas,[1,1,32,32],fit,255);
+    let note=gfx_ui_add(t,card,["leaf",0,34,0,0,0]);let text="Crisp texel edges";if i==1{text="Alpha-safe / no halos";}
+    gfx_ui_widget(t,note,["label",text,true,false,"center"]);
+}
+let foot=gfx_ui_add(t,0,["leaf",0,32,0,0,0]);gfx_ui_widget(t,foot,["label","One borrowed atlas / no copies / retained damage",true,false,"center"]);
+gfx_ui_layout(t,W,H);gfx_ui_damage(t,true);let c=gfx_canvas(W,H);
+println(gfx_ui_stats(t).images,gfx_ui_render(t,c,false),gfx_ui_render(t,c,false),gfx_save_ppm(c,"raven-ui-image-filter.ppm"));
+gfx_ui_close(t);gfx_close(c);gfx_close(atlas);

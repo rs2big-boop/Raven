@@ -1,0 +1,22 @@
+// Programmatic scrolling with visible hit testing and nested viewport clips.
+let t=gfx_ui_create(["column",0,0,0,16,8]);
+let title=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+gfx_ui_widget(t,title,["label","Raven UI / Scrollable list",true,false]);
+let list=gfx_ui_add(t,0,["column",0,0,1,4,6]);
+gfx_ui_widget(t,list,["panel","",true,false]);
+gfx_ui_scrollable(t,list,true);
+let i=0;
+while(i<12){
+    let row=gfx_ui_add(t,list,["leaf",0,32,0,0,0]);
+    gfx_ui_widget(t,row,["button","Item "+str(i+1),true,false]);
+    i+=1;
+}
+gfx_ui_layout(t,480,260);
+println(gfx_ui_scroll_info(t,list));
+println(gfx_ui_set_scroll(t,list,45));
+gfx_ui_dispatch_events(t,{"mouse_x":30,"mouse_y":75,"ui_events":[[26,30,75,"",48]]});
+println(gfx_ui_scroll_info(t,list));
+let canvas=gfx_canvas(480,260);
+println(gfx_ui_render(t,canvas,false));
+println(gfx_save_ppm(canvas,"raven-scroll.ppm"));
+gfx_close(canvas);gfx_ui_close(t);

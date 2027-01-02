@@ -1,0 +1,28 @@
+// Broadphase query around a proposed player rectangle.
+// Applications decide which tiles are solid; here tile 1 is a wall.
+let atlas=gfx_canvas(16,8);
+gfx_clear(atlas,44,91,75);gfx_rect(atlas,8,0,8,8,131,116,96);gfx_rect(atlas,8,0,8,1,170,151,126);
+let cells=[];let row=0;
+while row<8 {let col=0;while col<12 {
+ let tile=0;if ((row+col)%3==0) {tile=-1;} else if ((row*2+col)%5==0) {tile=1;}
+ push(cells,tile);col+=1;
+} row+=1;}
+let map=gfx_tilemap_create(atlas,8,8,12,8,cells);
+let canvas=gfx_canvas(208,144);gfx_clear(canvas,21,36,43);
+gfx_tilemap_draw(canvas,map,8,8,16,16,255);
+let world=[70,54,40,30];
+let hits=gfx_tilemap_query(map,world,[8,8],[16,16]);
+let walls=0;
+for hit in hits {if hit[2]==1 {
+ let left=8+16*hit[0];let top=8+16*hit[1];walls+=1;
+ gfx_line(canvas,left,top,left+15,top,255,210,100);
+ gfx_line(canvas,left+15,top,left+15,top+15,255,210,100);
+ gfx_line(canvas,left+15,top+15,left,top+15,255,210,100);
+ gfx_line(canvas,left,top+15,left,top,255,210,100);
+}}
+gfx_line(canvas,70,54,109,54,230,243,255);
+gfx_line(canvas,109,54,109,83,230,243,255);
+gfx_line(canvas,109,83,70,83,230,243,255);
+gfx_line(canvas,70,83,70,54,230,243,255);
+println(len(hits),walls,gfx_save_ppm(canvas,"raven-tilemap-query.ppm"));
+gfx_tilemap_close(map);gfx_close(canvas);gfx_close(atlas);

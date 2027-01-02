@@ -59,6 +59,15 @@ library and matching `llvm-config` (17–19). Testing used LLVM 17 on Linux
 x86-64. Supply `-DRAVEN_LLVM_CONFIG=/path/to/llvm-config` if necessary.
 Use the regular build on systems that disallow executable memory.
 
+The optional C++ AOT backend links the matching LLVM library when the
+Raven core was built with JIT support. For a relocated source-built
+toolchain, set `RAVEN_LLVM_LIB` to the matching shared library (or its
+Windows import library). On Unix the generated executable also records
+the selected library directory as a runtime search path; moving it to
+another machine still requires a compatible LLVM runtime. Standard
+non-LLVM builds do not acquire this dependency.
+
+
 Loops handled by the default numeric path do not require LLVM.
 After 4,096 consecutive visits to the same loop header, a VM invocation
 attempts one compilation. Eligible loops compare a numeric local to another
@@ -125,8 +134,19 @@ service label. Each implementation reads and writes real files. A Python
 driver checks every output byte against an independent reference after
 each execution. Timing includes process startup, file I/O, Raven source
 compilation and shutdown. Fixture creation and validation are outside the
-timer. It reports six timed runs per implementation after a warmup. The
-filesystem cache is not flushed.
+timer. It reports six timed runs per implementation after one warmup by
+default. Implementations rotate through all positions in each full cycle;
+the next cycle reverses direction. The filesystem cache is not flushed.
+Use `--runs N` (1–100) and `--warmup N` (0–20) to control repetitions;
+a multiple of the number of implementations balances measured positions.
+Optional `--cpu ID` pins the driver and child processes on Linux; the CPU
+must be in the process's allowed affinity set. `--json` emits absolute
+command paths, raw millisecond samples, actual execution orders (zero-based
+implementation indexes), fixture SHA-256 hashes, and effective affinity
+when available. The driver validates output and unchanged input after each
+execution, including warmups. Optional `--timeout N` limits child processes
+to N seconds; leave it unset for benchmarking short processes, since
+Python's timed wait can introduce polling overhead.
 
 ```sh
 cmake --build build/base --target rvm

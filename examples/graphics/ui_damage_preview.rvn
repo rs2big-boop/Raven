@@ -1,0 +1,18 @@
+// Only the changed field region needs repainting.
+let t=gfx_ui_create(["column",0,0,0,0,0]);
+let title=gfx_ui_add(t,0,["leaf",0,50,0,0,0]);
+let a=gfx_ui_add(t,0,["leaf",0,70,0,0,0]);
+let status=gfx_ui_add(t,0,["leaf",0,60,0,0,0]);
+gfx_ui_widget(t,title,["label","Raven UI / Damage repaint",true,false]);
+gfx_ui_widget(t,a,["text","Before",true,false]);
+gfx_ui_widget(t,status,["label","Only the field is repainted",true,false]);
+gfx_ui_layout(t,480,180);gfx_ui_damage(t,true);
+let canvas=gfx_canvas(480,180);
+gfx_ui_render(t,canvas,false);
+gfx_ui_widget(t,a,["text","After",true,false]);
+println(gfx_ui_render(t,canvas,false));
+let stats=gfx_ui_stats(t);
+println(stats.partial_paints,stats.last_paint_pixels);
+println(gfx_ui_render(t,canvas,false));
+println(gfx_save_ppm(canvas,"raven-damage.ppm"));
+gfx_close(canvas);gfx_ui_close(t);

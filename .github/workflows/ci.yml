@@ -13,20 +13,43 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Fetch pinned text test font
+      run: python scripts/fetch_test_font.py --out "${{ runner.temp }}/raven-text-font/DejaVuSans.ttf"
 
     - name: Install Dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y cmake g++ libgtest-dev libssl-dev
+        sudo apt-get install -y cmake g++ libgtest-dev libssl-dev libsdl2-dev libfreetype-dev libharfbuzz-dev libfribidi-dev
 
     - name: Configure CMake
-      run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+      run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON
 
     - name: Build Raven Toolchain (raven, ravenc, rvm)
       run: cmake --build build --config Release
 
     - name: Run Full Test Suite
+      env:
+        RAVEN_TEST_FONT: ${{ runner.temp }}/raven-text-font/DejaVuSans.ttf
+        RAVEN_TEST_SHAPING: "1"
       run: ctest --test-dir build --output-on-failure --no-tests=error
+
+    - name: Test SDL2 window lifecycle (dummy video driver)
+      env:
+        SDL_VIDEODRIVER: dummy
+        SDL_RENDER_DRIVER: software
+      run: |
+        output=$(./build/raven run examples/graphics/window_smoke.rvn)
+        test "$output" = "[255, 120, 0]"
+        ./build/graphics_tests --gtest_filter=GraphicsTest.OptionalSDL2DummyWindow
+        output=$(RAVEN_UI_SMOKE=1 ./build/raven run examples/graphics/ui_multiwindow.rvn)
+        test "$output" = $'750 750\n[360, 180] [400, 180]\n0'
+        ./build/ravenc examples/graphics/ui_multiwindow.rvn -o /tmp/multiwindow.rvc
+        output=$(RAVEN_UI_SMOKE=1 ./build/rvm /tmp/multiwindow.rvc)
+        test "$output" = $'750 750\n[360, 180] [400, 180]\n0'
+
 
     - name: Test Native AOT Compiler (ravenc --native / raven build)
       run: |
@@ -105,22 +128,27 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch pinned text test font
+        run: python scripts/fetch_test_font.py --out "${{ runner.temp }}/raven-text-font/DejaVuSans.ttf"
 
       - name: Install Windows dependencies
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          vcpkg install openssl:x64-windows gtest:x64-windows
+          vcpkg install openssl:x64-windows gtest:x64-windows sdl2:x64-windows freetype:x64-windows harfbuzz:x64-windows fribidi:x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
+          cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          brew install googletest openssl@3
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+          brew install googletest openssl@3 sdl2 sdl3 freetype harfbuzz fribidi
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DRAVEN_TEST_SDL2_ABI=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DSDL2_DIR="$(brew --prefix sdl2)/lib/cmake/SDL2" -DSDL3_DIR="$(brew --prefix sdl3)/lib/cmake/SDL3" -DRAVEN_FREETYPE_INCLUDE_DIR="$(brew --prefix freetype)/include/freetype2" -DRAVEN_HARFBUZZ_INCLUDE_DIR="$(brew --prefix harfbuzz)/include/harfbuzz" -DRAVEN_FRIBIDI_INCLUDE_DIR="$(brew --prefix fribidi)/include/fribidi"
 
       - name: Build all tools and tests
         run: cmake --build build --config Release --parallel 2
@@ -135,11 +163,20 @@ jobs:
           if errorlevel 1 exit /b 1
           rem Standalone binaries still need the runtime's shared dependencies.
           set "PATH=%CD%\build\Release;%VCPKG_INSTALLATION_ROOT%\installed\x64-windows\bin;%PATH%"
+          set "RAVEN_TEST_FONT=%RUNNER_TEMP%\raven-text-font\DejaVuSans.ttf"
+          set "RAVEN_TEST_SHAPING=1"
           ctest --test-dir build -C Release --output-on-failure --no-tests=error
 
       - name: Run tests on macOS
         if: runner.os == 'macOS'
-        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+        env:
+          RAVEN_TEST_FONT: ${{ runner.temp }}/raven-text-font/DejaVuSans.ttf
+          RAVEN_TEST_SHAPING: "1"
+        run: |
+          export RAVEN_FREETYPE_LIBRARY="$(brew --prefix freetype)/lib/libfreetype.6.dylib"
+          export RAVEN_HARFBUZZ_LIBRARY="$(brew --prefix harfbuzz)/lib/libharfbuzz.0.dylib"
+          export RAVEN_FRIBIDI_LIBRARY="$(brew --prefix fribidi)/lib/libfribidi.0.dylib"
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
 
   llvm-text:
     name: LLVM object and JIT checks
@@ -156,6 +193,11 @@ jobs:
         run: |
           ctest --test-dir llvm-build -R DifferentialTest --output-on-failure --no-tests=error
           python3 tests/cli/llvm_object.py llvm-build/ravenc llvm-build/libraven_text.a g++
+          source="$RUNNER_TEMP/llvm core smoke.rvn"
+          output="$RUNNER_TEMP/llvm core smoke"
+          printf '%s\n' 'let a=[1,2,3]; println(len(a), 6*7);' > "$source"
+          llvm-build/ravenc --c-backend "$source" -o "$output"
+          test "$("$output")" = "3 42"
       - name: Compare native log normalization with output verification
         run: |
           llvm-build/ravenc --emit-object tests/benchmark/logs/normalize.rvn -o llvm-build/logs.o

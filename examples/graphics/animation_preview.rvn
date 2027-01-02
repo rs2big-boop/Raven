@@ -1,0 +1,20 @@
+// Three independently timed characters share one atlas animation.
+let atlas=gfx_canvas(48,16);gfx_clear_rgba(atlas,0,0,0,0);
+let i=0;
+while i<3 {
+ let base=16*i;
+ gfx_rect(atlas,base+3,3,10,10,89,178,155);
+ gfx_rect(atlas,base+5,5,2,2,230,248,231);
+ gfx_rect(atlas,base+9,5,2,2,230,248,231);
+ gfx_rect(atlas,base+4,11,3,3,50,98,86);
+ if i==0 {gfx_rect(atlas,base+9,12,3,2,50,98,86);}
+ else if i==1 {gfx_rect(atlas,base+9,10,3,4,50,98,86);}
+ else {gfx_rect(atlas,base+9,12,4,2,50,98,86);}
+ i+=1;
+}
+let clip=gfx_animation_create(atlas,[[0,0,16,16,90],[16,0,16,16,130],[32,0,16,16,90]]);
+let canvas=gfx_canvas(280,144);gfx_clear(canvas,21,35,43);
+gfx_text(canvas,10,12,"ATLAS ANIMATION",2,225,244,233);
+let commands=[[clip,0,"loop",20,46,64,64,255],[clip,100,"loop",108,46,64,64,255],[clip,230,"loop",196,46,64,64,255,true,false]];
+println(gfx_animation_draw_batch(canvas,commands),gfx_animation_sample(clip,310,"loop")[0],gfx_save_ppm(canvas,"raven-animation.ppm"));
+gfx_animation_close(clip);gfx_close(canvas);gfx_close(atlas);

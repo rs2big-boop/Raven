@@ -4,8 +4,34 @@ All notable changes to the Raven programming language are documented in this fil
 
 ## [Unreleased]
 
+### Added
+- Opt-in pointer-to-grapheme caret positioning in retained text fields, including shaped bidi affinity and horizontal scroll.
+- Visual Left/Right navigation for shaped text fields, mixed-direction caret affinity and grapheme-safe ligature-internal caret stops.
+- Unicode 17 default extended-grapheme navigation, deletion and insertion-boundary snapping in retained text fields, with a compact generated table and ASCII fast path.
+- Optional HarfBuzz and FriBidi single-line shaping, visual RTL/mixed script runs, cluster-based caret positions and bounded shaped-layout cache.
+- Optional FreeType scalable Unicode glyph rasterization, bounded LRU glyph masks, and retained UI font selection with bitmap fallback.
+- Opt-in ordered GUI input routing for mixed text, Tab and pointer events within one SDL2 poll.
+- Single-line retained text fields with bounded ordered SDL2 UTF-8 edit events, codepoint-safe caret and headless editing.
+- Retained UI panel, label, button and checkbox controls, focus/event routing, theme colors and cached single-lock clipped painting.
+- Retained native GUI layout trees, weighted row/column containers, cached geometry and hit testing for Raven Graphics applications.
+- Bounded batch model-to-world scale, rotation and translation for 3D and 4D vertex arrays.
+- OBJ per-corner texture coordinates and validated indexed textured mesh batching, with a procedural textured model demo.
+- Bounded geometry-only Wavefront OBJ import with relative indices, planar concave polygon triangulation, and a model gallery demo.
+- Validated indexed 3D/4D meshes and filled 4D surface triangles clipped before 4D-to-3D projection, with solid tesseract demos.
+- Headless 2D/3D/4D AABB and hypersphere collision queries, continuous swept-box contact and restitution response, with fixed-step graphics demos.
+- Built-in ASCII bitmap text, fixed-cell text measurement, and keyboard/mouse snapshot press/release edges, with labeled UI and dashboard demos.
+- P6 image loading, clipped opacity sprite blits, perspective-correct textured triangles, and flat Lambert directional lighting with a procedural textured cube demo.
+- Depth-tested 3D software triangles and lines, look-at cameras and frustum clipping, plus 4D plane rotations and perspective tesseract projection.
+- Initial Raven Graphics 2D software framebuffer, optional SDL2 window/input presentation, framebuffer export and game/UI examples.
+
 ### Fixed
+- TaskScheduler completion and shutdown update wait predicates under the controlling mutex, drain accepted tasks, reject late submission and propagate task failures on wait_all.
+- Trace live interpreted closures and bound receivers during cycle collection; protect default arguments, temporary receivers, binary operands, and iteration snapshots across explicit collection.
+- Keep temporary collection values reachable during explicit GC calls in later argument evaluation, array/map construction, and higher-order callback snapshots and results.
 - Corvus propagates errors from higher-order callbacks (map/filter/reduce) instead of continuing with corrupted results; unwind callback frames and operands before another execution. Validate callback arity and snapshot arrays before iteration so callbacks can safely mutate the original array.
+- Write bytecode format version 2 so older VMs cannot accidentally execute incompatible opcodes. Version 1 had two incompatible opcode tables; reject it by default, and offer explicit release-1.2.0 and development compatibility modes in `rvm`.
+- Preserve outer GC mutator registration across nested VM callbacks; park registered GC coordinators while waiting for ownership and restore owner state on completion or timeout. Establish the collection barrier even when no threads have registered yet.
+- Native C++ compilation now binds shared file and string builtins as callable values, preserving binary data, argument validation and lexical shadowing.
 - Use checked, finite numeric indices and saturating slice bounds across interpreter, Corvus and C++ backend; reject out-of-bounds reads and assignments instead of silently returning nil or skipping writes.
 - Optional indexing/slicing short-circuits nil receivers without evaluating index expressions; distinguish omitted slice endpoints from explicit nil, and verify encoded slice flags.
 - Large integral numbers outside signed 64-bit range are formatted without an undefined narrowing conversion.

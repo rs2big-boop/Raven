@@ -35,6 +35,28 @@ inline size_t slice_bound(const Value& value, size_t size, const char* error) {
     return static_cast<size_t>(offset);
 }
 
+// Destructuring is deliberately not strict indexing: missing values and
+// sources of the wrong kind bind nil, strings split into bytes, and map
+// methods are copied raw rather than bound to the original receiver.
+inline Value destructure_array_element(const Value& obj,size_t index){
+    if(obj.is_array()&&obj.as_array()){
+        const auto& items=*obj.as_array();
+        std::lock_guard lock(concurrency::ContainerLock::get_mutex(obj.as_array().get()));
+        if(index<items.size())return items[index];
+    }else if(obj.is_string()){
+        const auto& text=obj.as_string();if(index<text.size())return Value(std::string(1,text[index]));
+    }
+    return Value();
+}
+inline Value destructure_map_element(const Value& obj,const std::string& name){
+    if(obj.is_map()&&obj.as_map()){
+        const auto& map=*obj.as_map();
+        std::lock_guard lock(concurrency::ContainerLock::get_mutex(obj.as_map().get()));
+        const auto it=map.find(name);if(it!=map.end())return it->second;
+    }
+    return Value();
+}
+
 // Declared by the interpreter runtime; property accesses bind receiver methods.
 Value bind_if_method(const Value& receiver, const Value& property);
 
@@ -42,9 +64,13 @@ inline Value collection_property_get(const Value& obj, const Value& key, bool op
     if (obj.is_map()) {
         const auto& map = *obj.as_map();
         Value property;
+        // Compound key display may traverse the receiver or an aliased lock
+        // stripe. Never format a key while holding the receiver lock.
+        const auto converted=key.is_string()?std::string{}:key.to_string();
+        const auto& name=key.is_string()?key.as_string():converted;
         {
             std::lock_guard<std::mutex> lock(concurrency::ContainerLock::get_mutex(obj.as_map().get()));
-            const auto it = key.is_string() ? map.find(key.as_string()) : map.find(key.to_string());
+            const auto it = map.find(name);
             if (it == map.end()) return Value();
             property = it->second;
         }
@@ -77,8 +103,9 @@ inline Value collection_index_set(const Value& obj, const Value& key, const Valu
         return value;
     }
     if (obj.is_map()) {
+        auto name=key.to_string();
         std::lock_guard<std::mutex> lock(concurrency::ContainerLock::get_mutex(obj.as_map().get()));
-        (*obj.as_map())[key.to_string()] = value;
+        (*obj.as_map())[std::move(name)] = value;
         return value;
     }
     if (property_only) throw std::runtime_error("Property assignment requires a map/object.");

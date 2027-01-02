@@ -134,6 +134,12 @@ To eliminate competing allocators and double-free hazards, Raven enforces a **Si
 
 ## 5. Precise GC Root Tracking & Safepoint Protocol
 
+The current cycle collector follows explicit Raven callable references,
+including interpreted closure environments, class methods and bound receivers.
+It deduplicates callable and environment traversal to handle recursive closures.
+Opaque host function captures still require explicit GC roots, and local
+temporaries must be kept reachable across possible collection points.
+
 ### 5.1 The Safepoint Protocol
 No GC cycle may scan or modify the heap while mutator threads are actively executing bytecode:
 1. **Safepoint Triggers**: Loop back-edges and function call sites.

@@ -1,0 +1,76 @@
+// A camera ray intersects the same world-space ground plane in two projections.
+// Default headless comparison; RAVEN_RAY_STUDIO_WINDOW=1 enables mouse input.
+let window=get_env("RAVEN_RAY_STUDIO_WINDOW")=="1";
+let page=nil;if window{page=gfx_open("Raven / Ray Studio",780,446);}else{page=gfx_canvas(780,446);}
+let left=gfx_canvas(364,300);let right=gfx_canvas(364,300);
+let target=[1.35,0,0.65];let eye=[5.0,5.5,-8.0];let aim=[0,0,0];
+let box=gfx_mesh3_box([1.0,1.0,1.0],126,192,202);
+fn camera(canvas,ortho){
+    if ortho{gfx_camera_ortho(canvas,eye,aim,[0,1,0],8.2,0.1,50);}
+    else{gfx_camera(canvas,eye,aim,[0,1,0],50,0.1,50);}
+}
+fn intersection(canvas,screen){
+    let ray=gfx_camera_ray3(canvas,screen);if ray==nil{return nil;}
+    if abs(ray.direction[1])<0.0000001{return nil;}
+    let t=-ray.origin[1]/ray.direction[1];if t<ray.near||t>ray.far{return nil;}
+    let hit=[ray.origin[0]+ray.direction[0]*t,0,ray.origin[2]+ray.direction[2]*t];
+    if abs(hit[0])>4||abs(hit[2])>4{return nil;}
+    return hit;
+}
+fn panel(canvas,ortho){
+    camera(canvas,ortho);gfx_clear(canvas,24,42,56);
+    gfx_triangle3(canvas,[-4,-0.03,-4],[4,-0.03,-4],[4,-0.03,4],29,53,65);
+    gfx_triangle3(canvas,[-4,-0.03,-4],[4,-0.03,4],[-4,-0.03,4],29,53,65);
+    for i in [-4,-3,-2,-1,0,1,2,3,4]{
+        gfx_line3(canvas,[i,0,-4],[i,0,4],59,94,106);
+        gfx_line3(canvas,[-4,0,i],[4,0,i],59,94,106);
+    }
+    gfx_mesh3_draw_lit(canvas,box,[0.65,0.65,0.65],[0,0.25,0],[-1.8,0.325,-1.2],[-1,2,-1],0.35);
+    gfx_mesh3_draw_lit(canvas,box,[0.8,0.8,0.8],[0,-0.35,0],[1.8,0.4,2.0],[-1,2,-1],0.35);
+    let projected=gfx_project3(canvas,target);let hit=intersection(canvas,[projected[0],projected[1]]);
+    assert(hit!=nil,"ray intersects ground");
+    assert(abs(hit[0]-target[0])<0.000001&&abs(hit[2]-target[2])<0.000001,"same ground hit");
+    let x=hit[0];let z=hit[2];
+    gfx_line3(canvas,[x-0.34,0.02,z],[x+0.34,0.02,z],255,211,117);
+    gfx_line3(canvas,[x,0.02,z-0.34],[x,0.02,z+0.34],255,211,117);
+    gfx_line3(canvas,[x,0.02,z],[x,1.2,z],255,211,117);
+    let top=gfx_project3(canvas,[x,1.2,z]);
+    gfx_ellipse_aa_rgba(canvas,round(top[0])-5,round(top[1])-5,10,10,255,211,117,255);
+}
+fn draw(){
+    panel(left,false);panel(right,true);gfx_clear(page,13,24,35);
+    gfx_text(page,18,13,"RAVEN / WORLD RAY STUDIO",3,146,224,211);
+    gfx_text(page,18,48,"TWO CAMERAS / ONE GROUND INTERSECTION",2,170,191,207);
+    gfx_rounded_rect_rgba(page,18,80,364,32,8,40,65,78,255);
+    gfx_rounded_rect_rgba(page,398,80,364,32,8,40,65,78,255);
+    gfx_text(page,29,89,"PERSPECTIVE RAY",2,228,238,231);
+    gfx_text(page,409,89,"PARALLEL RAY",2,228,238,231);
+    gfx_blit(page,left,18,112,255);gfx_blit(page,right,398,112,255);
+    gfx_text(page,18,424,"MOVE CURSOR INSIDE EITHER VIEW / R: RESET / ESC: EXIT",1,167,199,206);
+    gfx_present(page);
+}
+draw();
+if window{
+    let running=true;let lastx=-1;let lasty=-1;
+    while running{
+        let input=gfx_poll(page);if input.quit||gfx_key(page,"Escape"){running=false;continue;}
+        let x=input.mouse_x;let y=input.mouse_y;let changed=false;
+        if x!=lastx||y!=lasty{
+            lastx=x;lasty=y;let hit=nil;
+            if y>=112&&y<412{
+                if x>=18&&x<382{hit=intersection(left,[x-18,y-112]);}
+                if x>=398&&x<762{hit=intersection(right,[x-398,y-112]);}
+            }
+            if hit!=nil{target=hit;changed=true;}
+        }
+        if gfx_key_pressed(page,"R"){target=[1.35,0,0.65];changed=true;}
+        if changed{draw();}else if input.exposed{gfx_present(page);}
+        sleep(12);
+    }
+}else{
+    let p=gfx_project3(left,target);let q=gfx_project3(right,target);
+    let a=intersection(left,[p[0],p[1]]);let b=intersection(right,[q[0],q[1]]);
+    println(abs(a[0]-b[0])<0.000001,abs(a[2]-b[2])<0.000001,gfx_save_ppm(page,"raven-ray-studio.ppm"));
+}
+gfx_mesh3_close(box);gfx_close(left);gfx_close(right);gfx_close(page);
+if !window{println(gfx_mesh_resources().count,gfx_canvas_resources().count);}

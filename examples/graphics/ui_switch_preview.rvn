@@ -1,0 +1,10 @@
+// Retained 2-state app settings; each switch is independent.
+let t=gfx_ui_create(["column",0,0,0,12,8]);
+let title=gfx_ui_add(t,0,["leaf",0,38,0,0,0]);gfx_ui_widget(t,title,["label","Raven Studio / Preferences",true,false,"center"]);
+let a=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);gfx_ui_widget(t,a,["switch","Sound effects",true,false]);
+let b=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);gfx_ui_widget(t,b,["switch","Autosave",true,true]);
+let d=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);gfx_ui_widget(t,d,["switch","Experimental rendering",false,false]);
+gfx_ui_layout(t,460,240);gfx_ui_damage(t,true);gfx_ui_set_focus(t,a,false);
+let e=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[10,0,0,""],[10,0,0,""]]});
+println(len(e.activations),e.activations[0][1],e.activations[1][1],gfx_ui_checked(t,b));
+gfx_ui_set_checks(t,[[a,true],[b,true]]);let c=gfx_canvas(460,240);println(gfx_ui_render(t,c,false));println(gfx_ui_render(t,c,false));println(gfx_save_ppm(c,"raven-switch.ppm"));gfx_ui_close(t);gfx_close(c);

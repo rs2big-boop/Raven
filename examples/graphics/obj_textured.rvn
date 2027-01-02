@@ -1,0 +1,48 @@
+// OBJ position and per-corner UV indices, with a procedural texture canvas.
+let model=gfx_load_obj("examples/graphics/assets/crate.obj",255,255,255);
+let texture=gfx_canvas(128,128);
+gfx_clear(texture,91,104,111);
+let i=0;
+while(i<8){
+    gfx_rect(texture,0,i*16,128,2,49,64,77);
+    gfx_rect(texture,0,i*16+2,128,1,130,146,151);
+    i=i+1;
+}
+gfx_rect(texture,0,0,128,9,30,50,66);
+gfx_rect(texture,0,119,128,9,30,50,66);
+gfx_rect(texture,0,0,9,128,30,50,66);
+gfx_rect(texture,119,0,9,128,30,50,66);
+gfx_rect(texture,14,30,100,60,20,42,60);
+gfx_rect(texture,14,30,100,2,85,198,207);
+gfx_text(texture,23,40,"RAVEN",2,85,198,207);
+gfx_text(texture,22,65,"CARGO 04",1,223,236,244);
+gfx_rect(texture,26,80,76,2,85,198,207);
+gfx_rect(texture,12,12,5,5,224,180,85);
+gfx_rect(texture,111,12,5,5,224,180,85);
+gfx_rect(texture,12,111,5,5,224,180,85);
+gfx_rect(texture,111,111,5,5,224,180,85);
+let frame=gfx_canvas(800,500);
+gfx_clear(frame,15,24,40);
+gfx_camera(frame,[4.5,3.1,-7.7],[0,-0.1,0],[0,1,0],46,0.1,100);
+gfx_triangle3(frame,[-6,-1.1,-4],[6,-1.1,-4],[6,-1.1,5],32,48,67);
+gfx_triangle3(frame,[-6,-1.1,-4],[6,-1.1,5],[-6,-1.1,5],32,48,67);
+let instances=[[-1.4,1,-0.25,0.16],[1.43,0.75,0.55,-0.38]];
+for(let p in instances){
+    let vertices=gfx_transform3(model.vertices,[p[1],p[1],p[1]],[0,p[3],0],
+        [p[0],-1.1+p[1],p[2]]);
+    let faces=[];
+    for(let f in model.uv_faces){
+        let tint=gfx_light3(vertices[f[0]],vertices[f[1]],vertices[f[2]],[-3,4,-5],0.32,255,255,255);
+        push(faces,[f[0],f[1],f[2],f[3],f[4],f[5],tint[0],tint[1],tint[2]]);
+    }
+    gfx_mesh_tex3(frame,texture,vertices,model.uvs,faces);
+}
+gfx_rect(frame,0,0,800,74,19,30,47);
+gfx_text(frame,20,16,"RAVEN / Textured OBJ",3,83,200,212);
+gfx_text(frame,20,48,"Per-corner UV seams / perspective-correct sampling",2,180,199,224);
+gfx_rect(frame,0,452,800,48,19,30,47);
+gfx_text(frame,20,468,str(len(model.vertices))+" vertices / "+str(len(model.uv_faces))+" triangles / 2 instances",2,213,226,243);
+gfx_blit(frame,texture,650,86,255);
+println(len(model.uv_faces));
+println(gfx_save_ppm(frame,"raven-textured-obj.ppm"));
+gfx_close(texture);gfx_close(frame);

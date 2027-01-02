@@ -1,0 +1,63 @@
+// Raven Hypermatch: select projected four-dimensional crystals in W order.
+// Mouse click selects actual mesh surfaces, R restarts, Esc quits.
+// RAVEN_HYPERMATCH_SMOKE=1 runs a deterministic headless playthrough.
+let smoke=get_env("RAVEN_HYPERMATCH_SMOKE")=="1";
+let page=nil;if smoke{page=gfx_canvas(760,440);}else{page=gfx_open("Raven Hypermatch",760,440);}
+let field=gfx_canvas(720,300);
+gfx_camera_ortho(field,[0,0,-9],[0,0,0],[0,1,0],4.8,0.1,60);
+let mesh=gfx_mesh4_tesseract([0.83,0.83,0.83,0.83],112,190,208);
+let distance=5;let centers=[[-2.8,0,0,-0.75],[0,0,0,0],[2.2,0,0,0.75]];
+let sequence=[2,0,1];let names=["NEGATIVE W","ZERO W","POSITIVE W"];
+let step=0;let misses=0;let selected=-1;
+fn instances(){
+    let angle=[0.23,0.18,-0.21,0.34+step*0.12,-0.3,0.19];
+    let result=[];for p in centers{push(result,[[0.78,0.78,0.78,0.78],angle,p]);}return result;
+}
+fn center(i){return gfx_project3(field,gfx_project4(centers[i],distance));}
+fn draw(){
+    gfx_clear(page,17,26,39);gfx_clear(field,26,42,56);
+    gfx_text(page,24,15,"RAVEN / HYPERMATCH",3,173,230,219);
+    gfx_text(page,24,49,"Select 4D crystals in the requested W order",2,180,197,211);
+    gfx_mesh4_draw_batch_lit(field,mesh,instances(),distance,[-3,4,-5],0.42);
+    let i=0;while i<3{
+        let p=center(i);let x=round(p[0]);let y=round(p[1]);
+        let color=[159,186,199];if selected==i{color=[252,211,124];}
+        gfx_rect(field,x-28,y+91,56,4,color[0],color[1],color[2]);
+        gfx_text(field,x-24,y+101,names[i],1,color[0],color[1],color[2]);
+        i+=1;
+    }
+    gfx_blit(page,field,20,76,255);
+    gfx_rounded_rect_rgba(page,20,386,720,40,11,34,50,65,255);
+    if step==3{gfx_text(page,35,397,"COMPLETE!  R: RESTART",2,245,216,141);}
+    else{gfx_text(page,35,397,"FIND: "+names[sequence[step]],2,221,238,234);}
+    gfx_text(page,515,397,"HITS "+str(step)+"/3  MISSES "+str(misses),1,189,209,223);
+    gfx_present(page);
+}
+fn choose(x,y){
+    if step==3||x<0||y<0||x>=720||y>=300{return false;}
+    let hit=gfx_mesh4_pick_batch(field,mesh,[x,y],instances(),distance);
+    if hit==nil{return false;}
+    selected=hit.instance;
+    if selected==sequence[step]{step+=1;}else{misses+=1;}
+    return true;
+}
+fn reset(){step=0;misses=0;selected=-1;draw();}
+if smoke{
+    draw();assert(!choose(-2,-3),"outside field");
+    let p=center(0);assert(choose(round(p[0]),round(p[1]))&&misses==1&&step==0,"wrong crystal");
+    for i in sequence{let q=center(i);assert(choose(round(q[0]),round(q[1])),"actual projected surface");}
+    assert(step==3&&misses==1,"puzzle complete");draw();
+    println(step,misses,gfx_save_ppm(page,"raven-hypermatch.ppm"));
+}else{
+    draw();let running=true;
+    while running{
+        let input=gfx_poll(page);
+        if input.quit||gfx_key(page,"Escape"){running=false;continue;}
+        if gfx_key_pressed(page,"R"){reset();}
+        else if input.mouse_pressed%2==1{if choose(input.left_press_x-20,input.left_press_y-76){draw();}}
+        else if input.exposed{gfx_present(page);}
+        sleep(12);
+    }
+}
+gfx_mesh4_close(mesh);gfx_close(field);gfx_close(page);
+if smoke{println(gfx_mesh_resources().count);}

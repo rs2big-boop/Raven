@@ -1,15 +1,3 @@
-// stdlib/compress/gzip.rvn - Gzip compression (inspired by Go's compress/gzip package)
-
-fn gzip_compress_string(s) {
-    let tmp = "/tmp/_raven_gz_in.txt";
-    write_file(tmp, s);
-    let out = exec("gzip -c \"" + tmp + "\" 2>/dev/null | base64");
-    return trim(out);
-}
-
-fn gzip_decompress_string(b64_str) {
-    let tmp = "/tmp/_raven_gz_in.b64";
-    write_file(tmp, b64_str);
-    let out = exec("base64 -d \"" + tmp + "\" 2>/dev/null | gzip -d -c 2>/dev/null");
-    return out;
-}
+// Portable optional zlib codec: no shell commands or temporary files.
+fn gzip_compress_string(s) { return base64_encode(gzip_compress_bytes(s,6)); }
+fn gzip_decompress_string(b64_str) { return gzip_decompress_bytes(base64_decode(b64_str),67108864); }

@@ -1,0 +1,29 @@
+// Isometric-style 3D scene: parallel projection, depth-tested grid and blocks.
+let frame=gfx_canvas(640,420);
+gfx_clear(frame,15,23,36);
+gfx_camera_ortho(frame,[5,5,-8],[0,0,0],[0,1,0],7.5,0.1,100);
+let i=-4;
+while(i<=4){
+    gfx_line3(frame,[i,-1,-4],[i,-1,4],42,58,79);
+    gfx_line3(frame,[-4,-1,i],[4,-1,i],42,58,79);
+    i+=1;
+}
+let points=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],
+            [-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+let faces=[[0,1,2,3],[4,5,6,7],[0,4,7,3],[1,5,6,2],[0,1,5,4],[3,2,6,7]];
+let colors=[[69,133,191],[55,96,151],[43,146,142],[76,174,166],[64,77,105],[238,184,100]];
+let triangles=[];i=0;
+while(i<len(faces)){
+    let f=faces[i];let c=colors[i];
+    push(triangles,[f[0],f[1],f[2],c[0],c[1],c[2]]);
+    push(triangles,[f[0],f[2],f[3],c[0],c[1],c[2]]);
+    i+=1;
+}
+gfx_mesh3(frame,gfx_transform3(points,[0.75,0.75,0.75],[0,0,0],[-1.6,-0.25,-1.1]),triangles);
+gfx_mesh3(frame,gfx_transform3(points,[0.75,0.75,0.75],[0,0,0],[1.4,-0.25,1.4]),triangles);
+gfx_mesh3(frame,gfx_transform3(points,[0.65,1.2,0.65],[0,0,0],[0.1,0.2,-0.1]),triangles);
+gfx_text(frame,20,16,"RAVEN / ORTHOGRAPHIC",3,111,210,206);
+gfx_text(frame,20,47,"Parallel 3D camera / depth-tested geometry",2,177,195,218);
+gfx_text(frame,20,392,"Equal-sized blocks stay equal at different depths.",2,177,195,218);
+println(gfx_save_ppm(frame,"raven-orthographic.ppm"));
+gfx_close(frame);

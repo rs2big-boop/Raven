@@ -1,0 +1,12 @@
+// Bounded window smoke test. Also works with SDL_VIDEODRIVER=dummy.
+let window = gfx_open("Raven Window Smoke", 96, 64);
+let frame = 0;
+while (frame < 3) {
+    gfx_clear(window, 24, 32, 48);
+    gfx_rect(window, 8 + frame * 4, 8, 30, 25, 255, 120, 0);
+    gfx_present(window);
+    gfx_poll(window);
+    frame = frame + 1;
+}
+println(gfx_get_pixel(window, 16, 8));
+gfx_close(window);

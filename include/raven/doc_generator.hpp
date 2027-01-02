@@ -6,11 +6,13 @@
 namespace raven {
 
 struct DocItem {
-    std::string kind;        // "fn", "struct"
+    std::string kind;        // "fn", "struct", "class"
     std::string name;
     std::vector<std::string> params;
     std::string comment;
     int line;
+    bool is_async=false;
+    std::string return_type;
 };
 
 class DocGenerator {

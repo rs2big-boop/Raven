@@ -4,21 +4,45 @@
 
 namespace raven {
 
+namespace {
+// Collect names that can be declared in this particular environment.
+// Nested blocks and for-in iterations have their own environments. A
+// closure created before a shadowing declaration must not bind the outer
+// variable permanently, so unsupported forward captures are rejected.
+void collect_potential_locals(const Stmt& stmt,std::unordered_set<std::string>& names){
+    if(auto* var=dynamic_cast<const VarDeclStmt*>(&stmt))names.insert(var->name.lexeme);
+    else if(auto* destruct=dynamic_cast<const DestructureStmt*>(&stmt)){
+        for(const auto& name:destruct->names)names.insert(name.lexeme);
+    }
+    else if(auto* branch=dynamic_cast<const IfStmt*>(&stmt)){
+        if(branch->then_branch)collect_potential_locals(*branch->then_branch,names);
+        if(branch->else_branch)collect_potential_locals(*branch->else_branch,names);
+    }else if(auto* loop=dynamic_cast<const WhileStmt*>(&stmt)){
+        if(loop->body)collect_potential_locals(*loop->body,names);
+    }else if(auto* fn=dynamic_cast<const FunctionStmt*>(&stmt))names.insert(fn->name.lexeme);
+}
+}
 Compiler::Compiler(Chunk& chunk) : chunk_(chunk) {}
 
 bool Compiler::compile(const std::vector<std::shared_ptr<Stmt>>& statements) {
     error_message_.clear();
+    global_name_constants_.clear();
+    potential_locals_.clear();
+    potential_locals_.emplace_back(); // global names are late-bound, not captured
     try {
         for (const auto& stmt : statements) {
             if (stmt) stmt->accept(*this);
         }
         emit_op(OpCode::Return);
+        global_name_constants_.clear();
         return true;
     } catch (const std::runtime_error& error) {
         error_message_ = error.what();
         chunk_ = Chunk{};
+        global_name_constants_.clear();
         locals_.clear();
         loop_stack_.clear();
+        enclosing_.clear();upvalues_.clear();potential_locals_.clear();
         scope_depth_ = 0;
         return false;
     }
@@ -74,6 +98,14 @@ uint32_t Compiler::make_constant(Value value) {
     if (chunk_.constants.size() >= (1u << 24)) fail("constant pool exceeds 24-bit limit");
     int constant = chunk_.add_constant(std::move(value));
     return static_cast<uint32_t>(constant);
+}
+
+uint32_t Compiler::make_global_name_constant(const std::string& name) {
+    const auto existing = global_name_constants_.find(name);
+    if (existing != global_name_constants_.end()) return existing->second;
+    const auto index = make_constant(Value(name));
+    global_name_constants_.emplace(name, index);
+    return index;
 }
 
 // emit_constant: encodes the constant-load instruction using the minimal
@@ -140,13 +172,13 @@ void Compiler::visit(const BinaryExpr& expr) {
 
     if (expr.op.type == TokenType::Is) {
         expr.left->accept(*this);
-        std::string type_name;
-        if (auto* var = dynamic_cast<const VariableExpr*>(expr.right.get())) {
-            type_name = var->name.lexeme;
-        } else {
-            type_name = "unknown";
+        const auto* var=dynamic_cast<const VariableExpr*>(expr.right.get());
+        if(!var){
+            expr.right->accept(*this);
+            emit_op(OpCode::CheckTypeValue);
+            return;
         }
-        uint32_t const_idx = make_constant(Value(type_name));
+        uint32_t const_idx = make_constant(Value(var->name.lexeme));
         if (const_idx < 256) {
             emit_op(OpCode::CheckType);
             emit_byte(static_cast<uint8_t>(const_idx));
@@ -208,8 +240,13 @@ void Compiler::visit(const UnaryExpr& expr) {
                 emit_byte(static_cast<uint8_t>(arg), var_expr->name.line);
                 emit_op(OpCode::Pop, var_expr->name.line);
                 return;
+            } else if(const auto up=resolve_upvalue(var_expr->name);up!=-1){
+                emit_op(OpCode::GetUpvalue,var_expr->name.line);emit_byte(static_cast<uint8_t>(up),var_expr->name.line);
+                emit_constant(Value(var_expr->name.lexeme),var_expr->name.line);emit_op(OpCode::MakeMoved,var_expr->name.line);
+                emit_op(OpCode::SetUpvalue,var_expr->name.line);emit_byte(static_cast<uint8_t>(up),var_expr->name.line);
+                emit_op(OpCode::Pop,var_expr->name.line);return;
             } else {
-                uint32_t name = make_constant(Value(var_expr->name.lexeme));
+                uint32_t name = make_global_name_constant(var_expr->name.lexeme);
                 emit_get_global(name, var_expr->name.line);
                 emit_constant(Value(var_expr->name.lexeme), var_expr->name.line);
                 emit_op(OpCode::MakeMoved, var_expr->name.line);
@@ -241,13 +278,64 @@ int Compiler::resolve_local(const Token& name) {
     return -1;
 }
 
+int Compiler::capture(std::vector<Upvalue>& list,uint8_t source,uint8_t index){
+    for(std::size_t i=0;i<list.size();++i)if(list[i].source==source&&list[i].index==index)return static_cast<int>(i);
+    if(list.size()>=255)fail("too many captured variables (maximum 255)");
+    list.push_back({source,index});return static_cast<int>(list.size()-1);
+}
+int Compiler::resolve_capture(const Token& name,int enclosing_index,std::vector<Upvalue>& list){
+    if(enclosing_index<0)return -1;
+    auto& outer=enclosing_[static_cast<std::size_t>(enclosing_index)];
+    int local=-1;
+    for(int i=static_cast<int>(outer.locals.size())-1;i>=0;--i)
+        if(outer.locals[i].name.lexeme==name.lexeme){local=i;break;}
+    const int bound_depth=local<0?0:outer.locals[local].depth;
+    for(int depth=outer.scope_depth;depth>bound_depth;--depth)
+        if(outer.potential_locals.at(static_cast<std::size_t>(depth)).count(name.lexeme))
+            fail("forward or ambiguous local capture requires the interpreter: "+name.lexeme);
+    if(local>=0){
+        outer.locals[local].captured=true;return capture(list,0,static_cast<uint8_t>(local));
+    }
+    const auto parent=resolve_capture(name,enclosing_index-1,outer.upvalues);
+    return parent<0?-1:capture(list,1,static_cast<uint8_t>(parent));
+}
+int Compiler::resolve_upvalue(const Token& name){
+    return resolve_capture(name,static_cast<int>(enclosing_.size())-1,upvalues_);
+}
+void Compiler::enter_function(const std::vector<std::shared_ptr<Stmt>>& body,const std::vector<Token>& params){
+    if(enclosing_.size()>=256)fail("lexical function nesting exceeds 256");
+    enclosing_.push_back({std::move(locals_),std::move(loop_stack_),std::move(upvalues_),std::move(potential_locals_),scope_depth_});
+    locals_.clear();loop_stack_.clear();upvalues_.clear();potential_locals_.clear();scope_depth_=1;
+    potential_locals_.resize(2); // index 1 is the function environment
+    for(const auto& stmt:body)if(stmt)collect_potential_locals(*stmt,potential_locals_.back());
+    for(const auto& param:params){potential_locals_.back().insert(param.lexeme);add_local(param);}
+}
+std::vector<Compiler::Upvalue> Compiler::leave_function(){
+    auto result=std::move(upvalues_);
+    auto outer=std::move(enclosing_.back());enclosing_.pop_back();
+    locals_=std::move(outer.locals);loop_stack_=std::move(outer.loops);upvalues_=std::move(outer.upvalues);
+    potential_locals_=std::move(outer.potential_locals);scope_depth_=outer.scope_depth;
+    return result;
+}
+void Compiler::emit_make_closure(Value fn,const std::vector<Upvalue>& captures,int line){
+    std::string descriptor;descriptor.reserve(captures.size()*2);
+    for(const auto& c:captures){descriptor.push_back(static_cast<char>(c.source));descriptor.push_back(static_cast<char>(c.index));}
+    const uint32_t fn_idx=make_constant(std::move(fn)),capture_idx=make_constant(Value(std::move(descriptor)));
+    emit_op(OpCode::MakeClosure,line);
+    for(auto idx:{fn_idx,capture_idx}){
+        emit_byte(static_cast<uint8_t>(idx>>16),line);emit_byte(static_cast<uint8_t>(idx>>8),line);emit_byte(static_cast<uint8_t>(idx),line);
+    }
+}
+
 void Compiler::visit(const VariableExpr& expr) {
     int arg = resolve_local(expr.name);
     if (arg != -1) {
         emit_op(OpCode::GetLocal, expr.name.line);
         emit_byte(static_cast<uint8_t>(arg), expr.name.line);
+    } else if(const auto up=resolve_upvalue(expr.name);up!=-1){
+        emit_op(OpCode::GetUpvalue,expr.name.line);emit_byte(static_cast<uint8_t>(up),expr.name.line);
     } else {
-        uint32_t name = make_constant(Value(expr.name.lexeme));
+        uint32_t name = make_global_name_constant(expr.name.lexeme);
         emit_get_global(name, expr.name.line);
     }
 }
@@ -258,8 +346,10 @@ void Compiler::visit(const AssignExpr& expr) {
     if (arg != -1) {
         emit_op(OpCode::SetLocal, expr.name.line);
         emit_byte(static_cast<uint8_t>(arg), expr.name.line);
+    } else if(const auto up=resolve_upvalue(expr.name);up!=-1){
+        emit_op(OpCode::SetUpvalue,expr.name.line);emit_byte(static_cast<uint8_t>(up),expr.name.line);
     } else {
-        uint32_t name = make_constant(Value(expr.name.lexeme));
+        uint32_t name = make_global_name_constant(expr.name.lexeme);
         emit_set_global(name, expr.name.line);
     }
 }
@@ -285,71 +375,23 @@ void Compiler::visit(const LogicalExpr& expr) {
 
 void Compiler::visit(const CallExpr& expr) {
     if (expr.arguments.size() > 255) fail("too many call arguments (maximum 255)");
-    if (auto* var = dynamic_cast<const VariableExpr*>(expr.callee.get())) {
-        const std::string& name = var->name.lexeme;
-        int arity = static_cast<int>(expr.arguments.size());
-
-        if (name == "len" && arity == 1) {
-            expr.arguments[0]->accept(*this);
-            emit_op(OpCode::Length, expr.paren.line);
-            return;
-        }
-        if (name == "push" && arity == 2) {
-            expr.arguments[0]->accept(*this);
-            expr.arguments[1]->accept(*this);
-            emit_op(OpCode::ArrayPush, expr.paren.line);
-            return;
-        }
-        if (name == "pop" && arity == 1) {
-            expr.arguments[0]->accept(*this);
-            emit_op(OpCode::ArrayPop, expr.paren.line);
-            return;
-        }
-        if (name == "arr_reverse" && arity == 1) {
-            expr.arguments[0]->accept(*this);
-            emit_op(OpCode::ArrayReverse, expr.paren.line);
-            return;
-        }
-        if (name == "keys" && arity == 1) {
-            expr.arguments[0]->accept(*this);
-            emit_op(OpCode::MapKeys, expr.paren.line);
-            return;
-        }
-        if (name == "values" && arity == 1) {
-            expr.arguments[0]->accept(*this);
-            emit_op(OpCode::MapValues, expr.paren.line);
-            return;
-        }
-        if (name == "map_has_key" && arity == 2) {
-            expr.arguments[0]->accept(*this);
-            expr.arguments[1]->accept(*this);
-            emit_op(OpCode::MapHasKey, expr.paren.line);
-            return;
-        }
-        if (name == "type" && arity == 1) {
-            expr.arguments[0]->accept(*this);
-            emit_op(OpCode::TypeOf, expr.paren.line);
-            return;
-        }
-        if (name == "str" && arity == 1) {
-            expr.arguments[0]->accept(*this);
-            emit_op(OpCode::ToString, expr.paren.line);
-            return;
-        }
-        if (name == "num" && arity == 1) {
-            expr.arguments[0]->accept(*this);
-            emit_op(OpCode::ToNumber, expr.paren.line);
-            return;
-        }
-    }
-
+    // Resolve the callee before evaluating arguments. Builtins are ordinary
+    // bindings and can be shadowed or replaced; VM dispatch checks actual
+    // callable identity for the allocation-free builtin fast path.
     expr.callee->accept(*this);
     for (const auto& arg : expr.arguments) {
         arg->accept(*this);
     }
     uint32_t safepoint_offset = static_cast<uint32_t>(chunk_.code.size());
-    emit_op(OpCode::Call, expr.paren.line);
-    emit_byte(static_cast<uint8_t>(expr.arguments.size()), expr.paren.line);
+    std::optional<CoreBuiltin> hint;
+    if(const auto* name=dynamic_cast<const VariableExpr*>(expr.callee.get()))hint=core_builtin_kind(name->name.lexeme);
+    if(hint&&core_builtin_arities[static_cast<std::size_t>(*hint)]==expr.arguments.size()){
+        emit_op(OpCode::CallCore,expr.paren.line);
+        emit_byte(static_cast<uint8_t>(*hint),expr.paren.line);
+    }else{
+        emit_op(OpCode::Call, expr.paren.line);
+        emit_byte(static_cast<uint8_t>(expr.arguments.size()), expr.paren.line);
+    }
 
     StackMap sm;
     sm.bytecode_offset = safepoint_offset;
@@ -360,6 +402,18 @@ void Compiler::visit(const CallExpr& expr) {
 
 void Compiler::visit(const ArrayExpr& expr) {
     if (expr.elements.size() >= (1u << 24)) fail("array literal exceeds 24-bit limit");
+    const auto is_spread=[](const Expr& e){const auto* unary=dynamic_cast<const UnaryExpr*>(&e);return unary&&unary->op.type==TokenType::DotDotDot;};
+    if(std::any_of(expr.elements.begin(),expr.elements.end(),[&](const auto& elem){return is_spread(*elem);})){
+        // Retain the partially built array on the VM stack. Each spread
+        // is expanded at its source position, before evaluating later items.
+        emit_op(OpCode::BuildArray);emit_byte(0);
+        for(const auto& elem:expr.elements){
+            if(is_spread(*elem)){
+                static_cast<const UnaryExpr&>(*elem).right->accept(*this);emit_op(OpCode::ArraySpread);
+            }else{elem->accept(*this);emit_op(OpCode::ArrayAppend);}
+        }
+        return;
+    }
     for (const auto& elem : expr.elements) {
         elem->accept(*this);
     }
@@ -386,6 +440,22 @@ void Compiler::visit(const ArrayExpr& expr) {
 
 void Compiler::visit(const MapExpr& expr) {
     if (expr.entries.size() >= (1u << 24)) fail("map literal exceeds 24-bit limit");
+    // Dynamic key stringification must happen immediately after its own
+    // value, rather than after evaluation of subsequent entries.
+    if(std::any_of(expr.entries.begin(),expr.entries.end(),[](const auto& entry){
+        return !dynamic_cast<const LiteralExpr*>(entry.first.get());
+    })){
+        emit_op(OpCode::BuildMap);emit_byte(0);
+        for(const auto& [key,value]:expr.entries){
+            if(auto* unary=dynamic_cast<const UnaryExpr*>(key.get());unary&&unary->op.type==TokenType::DotDotDot){
+                unary->right->accept(*this);emit_op(OpCode::MapSpread);
+            }else{
+                key->accept(*this);if(value)value->accept(*this);else emit_op(OpCode::Nil);
+                emit_op(OpCode::MapInsert);
+            }
+        }
+        return;
+    }
     for (const auto& entry : expr.entries) {
         entry.first->accept(*this);
         if (entry.second) entry.second->accept(*this);
@@ -455,36 +525,20 @@ void Compiler::visit(const PropertyAssignExpr& expr) {
 }
 
 void Compiler::visit(const LambdaExpr& expr) {
-    if (scope_depth_ != 0) fail("nested lambdas require interpreter closures");
     if (expr.params.size() > 255) fail("too many parameters (maximum 255)");
     if (expr.is_variadic || std::any_of(expr.param_defaults.begin(), expr.param_defaults.end(),
         [](const auto& value) { return static_cast<bool>(value); })) {
         fail("default or variadic parameters require the interpreter");
     }
-    int jump_over = emit_jump(OpCode::Jump);
-    size_t entry_ip = chunk_.code.size();
-
-    scope_depth_++;
-    for (const auto& param : expr.params) {
-        add_local(param);
-    }
-
-    for (const auto& s : expr.body) {
-        if (s) s->accept(*this);
-    }
-
-    emit_op(OpCode::Nil);
-    emit_op(OpCode::Return);
-
-    while (!locals_.empty() && locals_.back().depth >= scope_depth_) {
-        locals_.pop_back();
-    }
-    scope_depth_--;
-
+    int jump_over=emit_jump(OpCode::Jump);
+    size_t entry_ip=chunk_.code.size();
+    enter_function(expr.body,expr.params);
+    for(const auto& stmt:expr.body)if(stmt)stmt->accept(*this);
+    emit_op(OpCode::Nil);emit_op(OpCode::Return);
+    auto captures=leave_function();
     patch_jump(jump_over);
-
-    auto fn_obj = std::make_shared<BytecodeFunction>("<lambda>", static_cast<int>(expr.params.size()), entry_ip, &chunk_);
-    emit_constant(Value(fn_obj));
+    auto fn=std::make_shared<BytecodeFunction>("<lambda>",static_cast<int>(expr.params.size()),entry_ip,&chunk_);
+    emit_make_closure(Value(fn),captures);
 }
 
 void Compiler::visit(const PipelineExpr& expr) {
@@ -578,17 +632,47 @@ void Compiler::visit(const VarDeclStmt& stmt) {
         emit_constant(Value(stmt.name.lexeme), stmt.name.line);
         emit_op(OpCode::AssertDeclaredType, stmt.name.line);
     }
-    if (scope_depth_ > 0) {
-        add_local(stmt.name);
+    if(scope_depth_>0){
+        const auto existing=resolve_local(stmt.name);
+        if(existing>=0&&locals_[existing].depth==scope_depth_){
+            // Environment::define updates a same-scope binding. Preserve
+            // that cell for any closure already capturing the name.
+            emit_op(OpCode::SetLocal,stmt.name.line);emit_byte(static_cast<uint8_t>(existing),stmt.name.line);
+            emit_op(OpCode::Pop,stmt.name.line);
+        }else add_local(stmt.name);
     } else {
-        uint32_t name = make_constant(Value(stmt.name.lexeme));
+        uint32_t name = make_global_name_constant(stmt.name.lexeme);
         emit_define_global(name, stmt.name.line);
     }
 }
 
 void Compiler::visit(const DestructureStmt& stmt) {
-    (void)stmt;
-    fail("destructuring requires the interpreter");
+    if(stmt.names.size()>=(1u<<24))fail("destructuring pattern exceeds 24-bit limit");
+    if(stmt.initializer)stmt.initializer->accept(*this);else emit_op(OpCode::Nil);
+    // The still-rooted original source remains at the top of the operand
+    // stack. New locals swap below it, so no hidden local or retained
+    // source survives the statement. Redeclarations update existing cells.
+    for(std::size_t i=0;i<stmt.names.size();++i){
+        const auto& name=stmt.names[i];
+        if(stmt.kind==DestructureKind::Array){
+            emit_constant(Value(static_cast<double>(i)),name.line);
+            emit_op(OpCode::DestructureArrayGet,name.line);
+        }else{
+            emit_constant(Value(name.lexeme),name.line);
+            emit_op(OpCode::DestructureMapGet,name.line);
+        }
+        if(scope_depth_==0)emit_define_global(make_global_name_constant(name.lexeme),name.line);
+        else{
+            const auto existing=resolve_local(name);
+            if(existing>=0&&locals_[existing].depth==scope_depth_){
+                emit_op(OpCode::SetLocal,name.line);emit_byte(static_cast<uint8_t>(existing),name.line);
+                emit_op(OpCode::Pop,name.line);
+            }else{
+                emit_op(OpCode::Swap,name.line);add_local(name);
+            }
+        }
+    }
+    emit_op(OpCode::Pop);
 }
 
 void Compiler::visit(const UsingStmt& /*stmt*/) {
@@ -598,7 +682,8 @@ void Compiler::visit(const UsingStmt& /*stmt*/) {
 }
 
 void Compiler::visit(const BlockStmt& stmt) {
-    scope_depth_++;
+    scope_depth_++;potential_locals_.emplace_back();
+    for(const auto& s:stmt.statements)if(s)collect_potential_locals(*s,potential_locals_.back());
     for (const auto& s : stmt.statements) {
         if (s) s->accept(*this);
     }
@@ -606,7 +691,7 @@ void Compiler::visit(const BlockStmt& stmt) {
         emit_op(OpCode::Pop);
         locals_.pop_back();
     }
-    scope_depth_--;
+    scope_depth_--;potential_locals_.pop_back();
 }
 
 // A branch that returns on every path cannot reach the following jump.
@@ -662,10 +747,12 @@ void Compiler::visit(const WhileStmt& stmt) {
 }
 
 void Compiler::visit(const ForInStmt& stmt) {
-    scope_depth_++;
-
+    // Evaluate the iterable in the outer environment, just like AST.
     stmt.iterable->accept(*this);
     emit_op(OpCode::IterationSnapshot);
+    scope_depth_++;potential_locals_.emplace_back();
+    potential_locals_.back().insert(stmt.variable.lexeme);
+    if(stmt.body)collect_potential_locals(*stmt.body,potential_locals_.back());
     std::string iter_name = "$for_iter_" + std::to_string(chunk_.code.size());
     Token iter_token{TokenType::Identifier, iter_name, stmt.variable.line, 0};
     add_local(iter_token);
@@ -706,11 +793,14 @@ void Compiler::visit(const ForInStmt& stmt) {
     emit_op(OpCode::GetLocal);
     emit_byte(idx_slot);
     emit_op(OpCode::IndexGet);
+    const auto rebind_at=chunk_.code.size();
     emit_op(OpCode::SetLocal);
     emit_byte(var_slot);
     emit_op(OpCode::Pop);
 
     stmt.body->accept(*this);
+    // Each captured loop variable has a fresh cell on every iteration.
+    if(locals_.at(var_slot).captured)chunk_.code[rebind_at]=static_cast<uint8_t>(OpCode::RebindLocal);
 
     // Continue must execute the increment before rechecking the condition.
     for (int jump : loop_stack_.back().continue_jumps) patch_jump(jump);
@@ -736,7 +826,7 @@ void Compiler::visit(const ForInStmt& stmt) {
         emit_op(OpCode::Pop);
         locals_.pop_back();
     }
-    scope_depth_--;
+    scope_depth_--;potential_locals_.pop_back();
 }
 void Compiler::visit(const TryCatchStmt& /*stmt*/) { fail("try/catch require the interpreter"); }
 void Compiler::visit(const ThrowStmt& /*stmt*/) { fail("throw require the interpreter"); }
@@ -770,39 +860,40 @@ void Compiler::visit(const ContinueStmt& /*stmt*/) {
 }
 void Compiler::visit(const FunctionStmt& stmt) {
     if (stmt.is_async) fail("async functions require the interpreter");
-    if (scope_depth_ != 0) fail("scoped function declarations require the interpreter");
+    const bool local=scope_depth_!=0;
     if (stmt.params.size() > 255) fail("too many parameters (maximum 255)");
     if (stmt.is_variadic || std::any_of(stmt.param_defaults.begin(), stmt.param_defaults.end(),
         [](const auto& value) { return static_cast<bool>(value); })) {
         fail("default or variadic parameters require the interpreter");
     }
+    // Install a local slot before generating the body so the closure can
+    // capture its own binding. The placeholder never escapes before the
+    // declaration assigns the freshly constructed closure.
+    int slot=-1;
+    if(local){
+        slot=resolve_local(stmt.name);
+        if(slot<0||locals_[slot].depth!=scope_depth_){
+            emit_op(OpCode::Nil,stmt.name.line);add_local(stmt.name);slot=static_cast<int>(locals_.size()-1);
+        }
+    }
     int jump_over = emit_jump(OpCode::Jump);
     size_t entry_ip = chunk_.code.size();
 
-    scope_depth_++;
-    for (const auto& param : stmt.params) {
-        add_local(param);
-    }
-
-    for (const auto& s : stmt.body) {
-        if (s) s->accept(*this);
-    }
-
-    emit_op(OpCode::Nil);
-    emit_op(OpCode::Return);
-
-    while (!locals_.empty() && locals_.back().depth >= scope_depth_) {
-        locals_.pop_back();
-    }
-    scope_depth_--;
-
+    enter_function(stmt.body,stmt.params);
+    for(const auto& s:stmt.body)if(s)s->accept(*this);
+    emit_op(OpCode::Nil);emit_op(OpCode::Return);
+    auto captures=leave_function();
     patch_jump(jump_over);
-
-    auto fn_obj = std::make_shared<BytecodeFunction>(stmt.name.lexeme, static_cast<int>(stmt.params.size()), entry_ip, &chunk_);
-    emit_constant(Value(fn_obj));
-
-    uint32_t name_const = make_constant(Value(stmt.name.lexeme));
-    emit_define_global(name_const);
+    auto fn_obj=std::make_shared<BytecodeFunction>(stmt.name.lexeme,static_cast<int>(stmt.params.size()),entry_ip,&chunk_);
+    if(local){
+        emit_make_closure(Value(fn_obj),captures,stmt.name.line);
+        emit_op(OpCode::SetLocal,stmt.name.line);emit_byte(static_cast<uint8_t>(slot),stmt.name.line);
+        emit_op(OpCode::Pop,stmt.name.line);
+    }else{
+        if(!captures.empty())fail("global named function cannot capture a local");
+        emit_constant(Value(fn_obj));
+        emit_define_global(make_global_name_constant(stmt.name.lexeme));
+    }
 }
 void Compiler::visit(const ReturnStmt& stmt) {
     if (stmt.value) {

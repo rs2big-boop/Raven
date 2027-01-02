@@ -1,0 +1,48 @@
+// Rotate the filled tesseract in XW/YW; arrows and Space control the angles.
+let frame=gfx_open("Raven 4D filled tesseract",640,480);
+let base=[];
+let faces=[];
+let i=0;
+while(i<16){
+    push(base,[2*(i%2)-1,2*(int(i/2)%2)-1,2*(int(i/4)%2)-1,2*(int(i/8)%2)-1]);
+    i=i+1;
+}
+let strides=[1,2,4,8];
+let colors=[[66,143,187],[72,191,162],[232,160,83],[105,124,216],[200,110,159],[80,192,219]];
+let a=0;let k=0;
+while(a<4){
+    let b=a+1;
+    while(b<4){
+        let da=strides[a];let db=strides[b];let rgb=colors[k];i=0;
+        while(i<16){
+            if(int(i/da)%2==0 && int(i/db)%2==0){
+                push(faces,[i,i+da,i+da+db,rgb[0],rgb[1],rgb[2]]);
+                push(faces,[i,i+da+db,i+db,rgb[0],rgb[1],rgb[2]]);
+            }
+            i=i+1;
+        }
+        k=k+1;b=b+1;
+    }
+    a=a+1;
+}
+let angle=0.65;let angle2=-0.3;let auto_rotate=true;let running=true;
+gfx_camera(frame,[3.2,2.1,-7],[0,0,0],[0,1,0],46,0.1,100);
+while(running){
+    let input=gfx_poll(frame);
+    if(input.quit || gfx_key(frame,"Escape")){running=false;continue;}
+    if(gfx_key_pressed(frame,"Space")){auto_rotate=!auto_rotate;}
+    if(auto_rotate){angle=angle+0.012;}
+    if(gfx_key(frame,"Left")){angle=angle-0.03;}
+    if(gfx_key(frame,"Right")){angle=angle+0.03;}
+    if(gfx_key(frame,"Up")){angle2=angle2+0.03;}
+    if(gfx_key(frame,"Down")){angle2=angle2-0.03;}
+    let vertices=[];
+    for(let p in base){push(vertices,gfx_rotate4(gfx_rotate4(gfx_rotate4(p,0,3,angle),1,2,0.35),1,3,angle2));}
+    gfx_clear(frame,13,21,34);
+    gfx_mesh4(frame,vertices,faces,3.6);
+    gfx_text(frame,16,16,"4D / Filled tesseract",2,83,200,212);
+    gfx_text(frame,16,456,"Arrows: rotate | Space: pause | Esc: exit",2,180,199,224);
+    gfx_present(frame);
+    sleep(16);
+}
+gfx_close(frame);

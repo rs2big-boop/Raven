@@ -1,0 +1,38 @@
+// Interactive fixed-step physics sandbox: Space drops a box, arrows steer.
+let window=gfx_open("Raven Physics",640,400);
+let x=310;let y=80;let vx=0;let vy=0;let size=22;
+let floor_min=[0,350];let floor_max=[640,370];
+let running=true;let contacts=0;
+while(running) {
+    let input=gfx_poll(window);
+    if(input.quit || gfx_key(window,"Escape")) { running=false; continue; }
+    if(gfx_key_pressed(window,"Space")) { x=310; y=80; vy=12; contacts=0; }
+    vx=0;
+    if(gfx_key(window,"Left") && x>0) { vx=-4; }
+    if(gfx_key(window,"Right") && x<640-size) { vx=4; }
+    vy=vy+0.38;
+    let hit=phys_sweep_aabb([x,y],[x+size,y+size],[vx,vy],floor_min,floor_max);
+    if(hit != nil) {
+        x=x+vx*hit.time+hit.normal[0]*hit.penetration;
+        y=y+vy*hit.time+hit.normal[1]*hit.penetration;
+        let velocity=phys_bounce([vx,vy],hit.normal,0.8);
+        vx=velocity[0];vy=velocity[1];
+        if(abs(vy)<0.8) { vy=0; }
+        else { contacts=contacts+1; }
+        x=x+vx*(1-hit.time);y=y+vy*(1-hit.time);
+    } else {
+        x=x+vx;y=y+vy;
+    }
+    if(x<0) { x=0; }
+    if(x>640-size) { x=640-size; }
+    gfx_clear(window,13,21,34);
+    gfx_text(window,16,16,"RAVEN / Physics sandbox",2,83,200,212);
+    gfx_text(window,16,40,"Space: drop | Arrows: move | Escape: exit",2,180,199,224);
+    gfx_rect(window,0,350,640,20,43,77,119);
+    gfx_line(window,0,350,639,350,83,200,212);
+    gfx_rect(window,floor(x),floor(y),size,size,253,168,74);
+    gfx_text(window,16,378,"Bounces: "+str(contacts),2,240,248,255);
+    gfx_present(window);
+    sleep(16);
+}
+gfx_close(window);

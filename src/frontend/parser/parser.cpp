@@ -1,4 +1,6 @@
 #include "raven/parser.hpp"
+#include "raven/runtime/decimal_parse.hpp"
+#include <algorithm>
 
 namespace raven {
 
@@ -38,8 +40,9 @@ std::unique_ptr<Expr> clone_expr(const Expr* expr) {
 } // namespace
 
 
-Parser::Parser(std::vector<Token> tokens)
-    : tokens_(std::move(tokens)) {}
+Parser::Parser(std::vector<Token> tokens, std::uint32_t source_module,std::string source_dir,std::string root_dir)
+    : tokens_(std::move(tokens)), source_module_(source_module),
+      source_dir_(std::move(source_dir)),root_dir_(std::move(root_dir)) {}
 
 std::vector<std::shared_ptr<Stmt>> Parser::parse() {
     std::vector<std::shared_ptr<Stmt>> statements;
@@ -337,7 +340,7 @@ std::shared_ptr<Stmt> Parser::import_statement() {
         throw error(peek(), "Expected module path (string or identifier) after 'import'.");
     }
     consume_semicolon("Expected ';' after import statement.");
-    return std::make_shared<ImportStmt>(std::move(keyword), std::move(path));
+    return std::make_shared<ImportStmt>(std::move(keyword), std::move(path), source_module_,source_dir_,root_dir_);
 }
 
 std::shared_ptr<Stmt> Parser::struct_declaration() {
@@ -733,7 +736,16 @@ std::unique_ptr<Expr> Parser::primary() {
         return std::make_unique<LiteralExpr>(Value());
     }
     if (match({TokenType::Number})) {
-        return std::make_unique<LiteralExpr>(Value(std::stod(previous().lexeme)));
+        const auto& token=previous();
+        std::string normalized;
+        std::string_view text=token.lexeme;
+        if(text.find('_')!=std::string_view::npos){
+            normalized=token.lexeme;
+            normalized.erase(std::remove(normalized.begin(),normalized.end(),'_'),normalized.end());
+            text=normalized;
+        }
+        if(auto value=parse_finite_decimal(text))return std::make_unique<LiteralExpr>(Value(*value));
+        throw error(token,"Numeric literal is outside the finite double range.");
     }
     if (match({TokenType::String})) {
         return std::make_unique<LiteralExpr>(Value(previous().lexeme));

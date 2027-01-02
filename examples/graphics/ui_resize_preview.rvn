@@ -1,0 +1,23 @@
+// Resize a headless canvas and lay out the same retained controls again.
+let canvas=gfx_canvas(320,180);
+gfx_clear(canvas,25,40,60);
+gfx_rect(canvas,0,0,32,32,80,160,190);
+println(gfx_canvas_resize(canvas,480,260,true));
+println(gfx_canvas_size(canvas));
+println(gfx_get_pixel(canvas,10,10));
+println(gfx_get_pixel(canvas,470,250));
+let t=gfx_ui_create(["column",0,0,0,16,10]);
+let title=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+let body=gfx_ui_add(t,0,["row",0,0,1,0,10]);
+let left=gfx_ui_add(t,body,["leaf",0,0,1,0,0]);
+let right=gfx_ui_add(t,body,["leaf",0,0,1,0,0]);
+let status=gfx_ui_add(t,0,["leaf",0,30,0,0,0]);
+gfx_ui_widget(t,title,["label","Raven UI / Adaptable canvas",true,false]);
+gfx_ui_widget(t,left,["button","Left pane",true,false]);
+gfx_ui_widget(t,right,["button","Right pane",true,false]);
+gfx_ui_widget(t,status,["label","320 x 180  ->  480 x 260",true,false]);
+gfx_ui_layout(t,480,260);
+gfx_ui_damage(t,true);
+println(gfx_ui_render(t,canvas,false));
+println(gfx_save_ppm(canvas,"raven-resize.ppm"));
+gfx_ui_close(t);gfx_close(canvas);

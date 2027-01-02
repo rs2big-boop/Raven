@@ -1,41 +1,19 @@
-// stdlib/container/ring.rvn - Circular list (inspired by Go's container/ring package)
-
+// Fixed-size sparse circular list. Empty/default nil slots allocate nothing.
 fn create_ring(n) {
-    let items = [];
-    let i = 0;
-    while (i < n) {
-        push(items, nil);
-        i += 1;
-    }
-    let cur = 0;
-    let obj = {};
-
-    obj.value = fn() {
-        if (len(items) == 0) { return nil; }
-        return items[cur];
+    if type(n)!="number"||n<0||n>1000000||floor(n)!=n{panic("Ring size must be an integer in 0..1000000");}
+    let items={};let cur=0;let obj={};
+    obj.value=fn(){if n==0{return nil;}return items[str(cur)];};
+    obj.set_value=fn(v){
+        if n==0{return nil;}let k=str(cur);
+        if v==nil{if map_has_key(items,k){map_delete(items,k);}}else{items[k]=v;}
     };
-
-    obj.set_value = fn(v) {
-        if (len(items) > 0) {
-            items[cur] = v;
-        }
+    obj.next=fn(){if n>0{cur=(cur+1)%n;}};
+    obj.prev=fn(){if n>0{cur=(cur+n-1)%n;}};
+    obj.advance=fn(offset){
+        if type(offset)!="number"||offset< -9007199254740991||offset>9007199254740991||floor(offset)!=offset{panic("Ring offset must be a safe integer");}
+        if n>0{cur=(cur+offset%n+n)%n;}return cur;
     };
-
-    obj.next = fn() {
-        if (len(items) > 0) {
-            cur = (cur + 1) % len(items);
-        }
-    };
-
-    obj.prev = fn() {
-        if (len(items) > 0) {
-            cur = (cur - 1 + len(items)) % len(items);
-        }
-    };
-
-    obj.len = fn() {
-        return len(items);
-    };
-
+    obj.len=fn(){return n;};obj.position=fn(){return cur;};obj.allocated_slots=fn(){return len(items);};
+    obj.clear=fn(){items={};cur=0;};
     return obj;
 }

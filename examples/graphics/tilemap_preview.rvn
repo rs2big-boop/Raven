@@ -1,0 +1,20 @@
+// Tile atlas with three terrain colors and a path. Retained map, camera offset.
+let atlas=gfx_canvas(24,8);
+gfx_clear(atlas,34,65,58);
+gfx_rect(atlas,0,0,8,8,53,109,77);gfx_rect(atlas,2,1,2,2,82,150,94);
+gfx_rect(atlas,8,0,8,8,44,108,151);gfx_rect(atlas,9,2,6,1,70,151,188);gfx_rect(atlas,9,5,6,1,70,151,188);
+gfx_rect(atlas,16,0,8,8,174,144,100);gfx_rect(atlas,16,0,8,1,217,183,127);
+let cells=[];let row=0;
+while row<30 {let col=0;while col<40 {
+    let tile=0;
+    if col<4||row<3||col>34 {tile=1;}
+    if col==11||col==12||row==13||row==14 {tile=2;}
+    if ((col+row)%17==0) {tile=-1;}
+    push(cells,tile);col+=1;
+} row+=1;}
+let m=gfx_tilemap_create(atlas,8,8,40,30,cells);
+let canvas=gfx_canvas(320,200);gfx_clear(canvas,15,31,32);
+let rendered=gfx_tilemap_draw(canvas,m,-100,-100,16,16,255);
+gfx_rect(canvas,14,14,176,30,20,37,43);gfx_text(canvas,22,24,"RAVEN TILE MAP",2,230,242,233);
+println(rendered,gfx_tilemap_stats(m).storage_bytes,gfx_save_ppm(canvas,"raven-tilemap.ppm"));
+gfx_tilemap_close(m);gfx_close(canvas);gfx_close(atlas);

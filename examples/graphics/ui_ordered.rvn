@@ -1,0 +1,41 @@
+// Desktop text form: ordered SDL edits, Tab and pointer events per poll.
+let W=480;let H=240;
+let window=gfx_open("Raven Ordered UI",W,H);
+let t=gfx_ui_create(["column",0,0,0,16,10]);
+let title=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);
+let a=gfx_ui_add(t,0,["leaf",0,48,0,0,0]);
+let b=gfx_ui_add(t,0,["leaf",0,48,0,0,0]);
+let button=gfx_ui_add(t,0,["leaf",0,32,0,0,0]);
+gfx_ui_widget(t,title,["label","RAVEN UI / ORDERED INPUT",true,false]);
+gfx_ui_widget(t,a,["text","First",true,false]);
+gfx_ui_widget(t,b,["text","Second",true,false]);
+gfx_ui_widget(t,button,["button","Print values",true,false]);
+gfx_ui_layout(t,W,H);
+gfx_ui_pointer_caret(t,true);
+gfx_ui_damage(t,true);
+let font=0;
+let path=get_env("RAVEN_TEST_FONT");
+if(path!=""&&gfx_font_available()){
+    font=gfx_font_load(path,20);gfx_ui_font(t,font);
+}
+gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""]]});
+gfx_ui_input(window,true);
+gfx_ui_drag_input(window,true);
+// Keep committed text enabled for the desktop form, including across focus
+// changes within a poll. Edits aimed at non-text controls are ignored.
+gfx_text_input(window,true);
+gfx_ui_clipboard_input(window,true);
+let running=true;let frames=0;
+while(running){
+    let e=gfx_ui_wait(t,window,250);
+    if(e.quit||gfx_key(window,"Escape")){running=false;continue;}
+    if(e.ui_overflow){println("Input event limit reached");}
+    for activation in e.activations {
+        if(activation[0]==button){println(gfx_ui_value(t,a),gfx_ui_value(t,b));}
+    }
+    if(gfx_ui_render(t,window,false)||e.exposed){gfx_present(window);}
+    frames=frames+1;
+    if(get_env("RAVEN_UI_SMOKE")=="1"&&frames>=3){running=false;}
+}
+println(gfx_ui_value(t,a),gfx_ui_value(t,b));
+gfx_ui_close(t);gfx_close(window);if(font>0){gfx_font_close(font);}

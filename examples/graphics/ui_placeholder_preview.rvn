@@ -1,0 +1,21 @@
+// Optional text hints remain separate from values and keyboard selection.
+let t=gfx_ui_create(["column",0,0,0,16,10]);
+let title=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);
+let first=gfx_ui_add(t,0,["leaf",0,44,0,0,0]);
+let second=gfx_ui_add(t,0,["leaf",0,44,0,0,0]);
+let action=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+gfx_ui_theme(t,[[18,27,41],[25,40,54],[39,64,80],[47,86,98],[62,102,119],[48,58,70],[235,243,244],[121,210,194],2]);
+gfx_ui_widget(t,title,["label","Raven Search",true,false,"center"]);
+gfx_ui_widget(t,first,["text","",true,false]);
+gfx_ui_widget(t,second,["text","",true,false]);
+gfx_ui_widget(t,action,["button","Find projects",true,false,"center"]);
+gfx_ui_placeholder(t,first,"Project name");
+gfx_ui_placeholder(t,second,"Optional tag");
+gfx_ui_layout(t,420,240);gfx_ui_damage(t,true);
+let c=gfx_canvas(420,240);
+gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[8,0,0,""],[0,0,0,"Raven"]]});
+println(gfx_ui_value(t,first),len(gfx_ui_value(t,second)));
+println(gfx_ui_render(t,c,false));
+println(gfx_ui_render(t,c,false));
+println(gfx_save_ppm(c,"raven-placeholder.ppm"));
+gfx_ui_close(t);gfx_close(c);

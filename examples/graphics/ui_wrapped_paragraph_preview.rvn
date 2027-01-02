@@ -1,0 +1,29 @@
+// A retained, responsive, read-only multilingual panel.
+let W=800;let H=450;let t=gfx_ui_create(["column",0,0,0,18,12]);
+let title=gfx_ui_add(t,0,["leaf",0,44,0,0,0]);
+let body=gfx_ui_add(t,0,["row",0,0,1,0,14]);
+let left=gfx_ui_add(t,body,["column",0,0,1,12,8]);
+let right=gfx_ui_add(t,body,["column",0,0,1,12,8]);
+let lh=gfx_ui_add(t,left,["leaf",0,30,0,0,0]);let lp=gfx_ui_add(t,left,["leaf",0,0,1,0,0]);
+let rh=gfx_ui_add(t,right,["leaf",0,30,0,0,0]);let rp=gfx_ui_add(t,right,["leaf",0,0,1,0,0]);
+let footer=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);
+gfx_ui_theme(t,[[14,23,36],[28,42,58],[49,74,97],[58,86,112],[59,97,116],[39,49,63],[218,233,240],[111,209,191],2]);
+gfx_ui_widget(t,title,["label","RAVEN / READING PANEL",true,false]);
+gfx_ui_widget(t,left,["panel","",true,false]);gfx_ui_widget(t,right,["panel","",true,false]);
+gfx_ui_corner_radius(t,left,14);gfx_ui_corner_radius(t,right,14);
+gfx_ui_border(t,left,1,[49,74,97]);gfx_ui_border(t,right,1,[49,74,97]);
+gfx_ui_widget(t,lh,["label","WRAPPED TEXT",true,false]);
+gfx_ui_widget(t,lp,["wrapped_paragraph","A paragraph follows the width of its panel. Ordinary spaces provide soft breaks; long words split only at grapheme boundaries."+char(10)+char(10)+"Explicit line breaks and alignment are preserved.",true,false,"left"]);
+let shaped=false;let f=0;let path=get_env("RAVEN_TEST_FONT");
+if path!="" && gfx_font_shaping_available(){f=gfx_font_load_shaped(path,20);gfx_ui_font(t,f);shaped=true;}
+if shaped {
+    gfx_ui_widget(t,rh,["label","עברית / العربية",true,false,"right"]);
+    gfx_ui_widget(t,rp,["wrapped_paragraph","ברוכים הבאים לממשק הגרפי של Raven. הטקסט נשבר לשורות לפי רוחב החלון."+char(10)+char(10)+"النص العربي يحتفظ باتجاهه عند الالتفاف."+char(10)+"English 123 / שלום",true,false,"right"]);
+}else{
+    gfx_ui_widget(t,rh,["label","FONT FALLBACK",true,false,"right"]);
+    gfx_ui_widget(t,rp,["wrapped_paragraph","The bitmap renderer works without external fonts."+char(10)+char(10)+"Load a shaped font to see Hebrew, Arabic and mixed-direction text on the same panel.",true,false,"right"]);
+}
+gfx_ui_widget(t,footer,["paragraph","Retained layout / bounded wrapping / per-line shaping",true,false,"center"]);
+gfx_ui_layout(t,W,H);
+let c=gfx_canvas(W,H);println(shaped,gfx_ui_render(t,c,false),gfx_save_ppm(c,"raven-ui-wrapped-paragraph.ppm"));
+gfx_ui_close(t);gfx_close(c);if f>0{gfx_font_close(f);}

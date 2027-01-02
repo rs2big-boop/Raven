@@ -1,0 +1,23 @@
+// A world-space sprite batch with rotated camera, zoom, culling and atlas flips.
+let c=gfx_canvas(320,220);gfx_clear(c,17,26,41);gfx_camera2(c,[0,0],1.6,27);
+let atlas=gfx_canvas(24,8);
+gfx_rect(atlas,0,0,8,8,76,195,176);gfx_rect(atlas,2,1,4,3,224,244,236);
+gfx_rect(atlas,8,0,8,8,224,145,91);gfx_rect(atlas,10,1,4,3,255,221,177);
+gfx_rect(atlas,16,0,8,8,118,154,228);gfx_rect(atlas,18,1,4,3,199,224,252);
+let i=-60;
+while i<=60 {
+ let h=gfx_project2_batch(c,[[-80,i],[80,i],[i,-60],[i,60]]);
+ gfx_line(c,round(h[0][0]),round(h[0][1]),round(h[1][0]),round(h[1][1]),37,52,73);
+ gfx_line(c,round(h[2][0]),round(h[2][1]),round(h[3][0]),round(h[3][1]),37,52,73);
+ i+=20;
+}
+let sprites=[];i=0;
+while i<12 {
+ let x=(i%4)*36-54;let y=floor(i/4)*33-33;
+ push(sprites,[(i%3)*8,0,8,8,x,y,20,16,i*13,225,i%2==0,false]);
+ i+=1;
+}
+push(sprites,[0,0,8,8,1000,1000,10,10,0,255]);
+let count=gfx_blit_world_sprites(c,atlas,sprites);
+gfx_text(c,12,10,"WORLD SPRITES",2,236,244,248);
+println(count,gfx_save_ppm(c,"raven-world-sprites.ppm"));gfx_close(atlas);gfx_close(c);

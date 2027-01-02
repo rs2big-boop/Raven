@@ -1,0 +1,13 @@
+// Dense retained assets reject wholly invisible instances before transforming vertices.
+let c=gfx_canvas(640,360);gfx_clear(c,15,24,40);
+gfx_camera_ortho(c,[3,3,-6],[0,0,0],[0,1,0],5.5,0.1,50);
+let vertices=[];let faces=[];
+for y in range(0,9){for x in range(0,9){push(vertices,[(x-4)/3,(y-4)/3,0.05*((x+y)%3)]);}}
+for y in range(0,8){for x in range(0,8){let i=y*9+x;let r=42+((x+y)%2)*65;push(faces,[i,i+1,i+9,r,150,171]);push(faces,[i+1,i+10,i+9,r,150,171]);}}
+let m=gfx_mesh3_create(vertices,faces);let s=[1,1,1];let z=[0,0,0];let before=gfx_mesh3_resources().scratch_bytes;
+gfx_mesh3_draw(c,m,s,z,[100,0,0]);let h=gfx_mesh3_pick(c,m,[320,180],s,z,[100,0,0]);println(before==gfx_mesh3_resources().scratch_bytes,h==nil);
+gfx_mesh3_draw(c,m,s,z,z);println(gfx_mesh3_resources().scratch_bytes>before);
+gfx_text(c,18,16,"RAVEN / RETAINED CULLING",3,109,218,210);
+gfx_text(c,18,47,"Visible panel; invisible instance skipped",2,182,199,218);
+gfx_rect(c,414,286,206,52,31,48,67);gfx_text(c,425,299,"128 triangles",2,237,219,144);
+println(gfx_save_ppm(c,"raven-dense-culling.ppm"));gfx_mesh3_close(m);gfx_close(c);

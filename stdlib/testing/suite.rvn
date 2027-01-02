@@ -1,4 +1,5 @@
 // Raven Standard Library: Unit Testing Suite
+import "stdlib/testing/record";
 
 fn create_test_suite(name) {
     let suite = {};
@@ -9,14 +10,16 @@ fn create_test_suite(name) {
         try {
             test_fn();
             passed += 1;
+            testing_record(true);
         } catch (err) {
             print_err("FAIL: " + desc + " (" + str(err) + ")");
             failed += 1;
+            testing_record(false);
         }
     };
 
     suite.summary = fn() {
-        print("Suite '" + name + "': " + str(passed) + " passed, " + str(failed) + " failed.");
+        println("Suite '" + name + "': " + str(passed) + " passed, " + str(failed) + " failed.");
         return failed == 0;
     };
 

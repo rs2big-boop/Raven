@@ -1,23 +1,22 @@
 // Raven Standard Library: Unit Testing Framework
 
-let _test_passed_count = 0;
-let _test_failed_count = 0;
+import "stdlib/testing/record";
 
 fn describe(suite_name, fn_block) {
-    print("▶ Suite: " + suite_name);
+    println("▶ Suite: " + suite_name);
     fn_block();
-    print("✓ Completed Suite: " + suite_name);
-    print("");
+    println("✓ Completed Suite: " + suite_name);
+    println("");
 }
 
 fn test(test_name, fn_block) {
     try {
         fn_block();
-        _test_passed_count = _test_passed_count + 1;
-        print("  ✓ " + test_name);
+        testing_record(true);
+        println("  ✓ " + test_name);
     } catch (err) {
-        _test_failed_count = _test_failed_count + 1;
-        print("  ✗ " + test_name + " FAILED: " + err);
+        testing_record(false);
+        println("  ✗ " + test_name + " FAILED: " + str(err));
     }
 }
 

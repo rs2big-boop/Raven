@@ -13,6 +13,10 @@ public:
     explicit Lexer(std::string source);
 
     std::vector<Token> tokenize();
+    // Raw byte spans for comments and entire string literals, including
+    // interpolated strings whose token stream contains synthesized tokens.
+    struct ProtectedSpan {std::size_t begin,end;};
+    std::vector<Token> tokenize(std::vector<ProtectedSpan>& protected_spans);
 
 private:
     char peek() const;
@@ -21,7 +25,8 @@ private:
     bool match(char expected);
     bool is_at_end() const;
 
-    void skip_whitespace_and_comments();
+    std::vector<Token> tokenize_impl(std::vector<ProtectedSpan>*);
+    void skip_whitespace_and_comments(std::vector<ProtectedSpan>*);
     Token scan_number();
     Token scan_identifier_or_keyword();
     Token scan_string();

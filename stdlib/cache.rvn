@@ -1,102 +1,84 @@
 // stdlib/cache.rvn — LRU Cache and TTL Cache
 
+// String-keyed LRU: a map plus private doubly linked recency keys.
+// Map links are strings, not references to other nodes, so removal is
+// constant-time and clears the cached value without container cycles.
 fn create_lru_cache(max_size) {
-    let cache = {};
-    let order = [];
-    let c = {};
-
-    c.get = fn(key) {
-        if (!map_has_key(cache, key)) { return nil; }
-        let new_order = [];
-        for (let k in order) {
-            if (k != key) {
-                push(new_order, k);
-            }
-        }
-        push(new_order, key);
-        order = new_order;
-        return cache[key];
+    if type(max_size)!="number" || max_size<0 || max_size>1000000 || floor(max_size)!=max_size {panic("LRU capacity requires an integer 0..1000000");}
+    let entries={};let head=nil;let tail=nil;
+    let c={};
+    let validate=fn(key){if type(key)!="string" {panic("LRU cache requires string keys");}};
+    let detach=fn(key,node){
+        let prev=node.prev;let next=node.next;
+        if prev==nil {head=next;}else{let before=entries[prev];before.next=next;}
+        if next==nil {tail=prev;}else{let after=entries[next];after.prev=prev;}
+        node.prev=nil;node.next=nil;
     };
-
-    c.set = fn(key, val) {
-        if (map_has_key(cache, key)) {
-            let new_order = [];
-            for (let k in order) {
-                if (k != key) {
-                    push(new_order, k);
-                }
-            }
-            order = new_order;
-        } else if (len(order) >= max_size) {
-            let evict = order[0];
-            let new_order = [];
-            let i = 1;
-            while (i < len(order)) {
-                push(new_order, order[i]);
-                i += 1;
-            }
-            order = new_order;
-            map_delete(cache, evict);
-        }
-        cache[key] = val;
-        push(order, key);
+    let append=fn(key,node){
+        node.prev=tail;node.next=nil;
+        if tail==nil {head=key;}else{let last=entries[tail];last.next=key;}
+        tail=key;
     };
-
-    c.has = fn(key) {
-        return map_has_key(cache, key);
+    let touch=fn(key,node){if tail!=key {detach(key,node);append(key,node);}};
+    c.get=fn(key){
+        validate(key);if !map_has_key(entries,key) {return nil;}
+        let node=entries[key];touch(key,node);return node.value;
     };
-
-    c.delete = fn(key) {
-        if (map_has_key(cache, key)) {
-            map_delete(cache, key);
-            let new_order = [];
-            for (let k in order) {
-                if (k != key) {
-                    push(new_order, k);
-                }
-            }
-            order = new_order;
-        }
+    c.set=fn(key,val){
+        validate(key);if max_size==0 {return nil;}
+        if map_has_key(entries,key) {let node=entries[key];node.value=val;touch(key,node);return nil;}
+        if len(entries)>=max_size {let victim=head;let node=entries[victim];detach(victim,node);map_delete(entries,victim);}
+        let node={value:val,prev:nil,next:nil};entries[key]=node;append(key,node);
     };
-
-    c.size = fn() { return len(order); };
-    c.clear = fn() { cache = {}; order = []; };
-    c.keys = fn() { return order; };
-
+    c.has=fn(key){validate(key);return map_has_key(entries,key);};
+    c.delete=fn(key){
+        validate(key);if map_has_key(entries,key){let node=entries[key];detach(key,node);map_delete(entries,key);}
+    };
+    c.size=fn(){return len(entries);};
+    c.clear=fn(){entries={};head=nil;tail=nil;};
+    c.keys=fn(){
+        let result=[];arr_reserve(result,len(entries));let key=head;
+        while key!=nil {push(result,key);key=entries[key].next;}
+        return result;
+    };
     return c;
 }
 
-fn create_ttl_cache(ttl_seconds) {
-    let cache = {};
-    let expiry = {};
-    let c = {};
-
-    c.set = fn(key, val) {
-        cache[key] = val;
-        expiry[key] = time() + ttl_seconds;
+// Same-TTL entries are linked in expiration order. Replacements move
+// their node, not a stale copy. Pruning costs only the expired prefix.
+fn create_ttl_cache(ttl_seconds,clock_fn=nil) {
+    if type(ttl_seconds)!="number" || ttl_seconds!=ttl_seconds || ttl_seconds<0 || ttl_seconds>1000000000 {panic("TTL requires finite seconds in 0..1000000000");}
+    if clock_fn!=nil && type(clock_fn)!="function" {panic("TTL clock must be a function");}
+    let entries={};let head=nil;let tail=nil;let last=0;let c={};let origin=clock();
+    let validate=fn(key){if type(key)!="string" {panic("TTL cache requires string keys");}};
+    let now=fn(){
+        let t=clock()-origin;if clock_fn!=nil {t=clock_fn();}
+        if type(t)!="number" || t!=t || t<0 || t>8000000000000000 {panic("TTL clock returned an invalid time");}
+        if t<last {return last;}last=t;return t;
     };
-
-    c.get = fn(key) {
-        if (!map_has_key(cache, key)) { return nil; }
-        if (time() > expiry[key]) {
-            map_delete(cache, key);
-            map_delete(expiry, key);
-            return nil;
-        }
-        return cache[key];
+    let detach=fn(key,node){
+        let prev=node.prev;let next=node.next;
+        if prev==nil {head=next;}else{let before=entries[prev];before.next=next;}
+        if next==nil {tail=prev;}else{let after=entries[next];after.prev=prev;}
     };
-
-    c.has = fn(key) {
-        if (!map_has_key(cache, key)) { return false; }
-        if (time() > expiry[key]) {
-            map_delete(cache, key);
-            map_delete(expiry, key);
-            return false;
-        }
-        return true;
+    let erase=fn(key){let node=entries[key];detach(key,node);map_delete(entries,key);};
+    let prune_at=fn(t){
+        let removed=0;while head!=nil && entries[head].expires<=t {let key=head;erase(key);removed+=1;}
+        return removed;
     };
-
-    c.clear = fn() { cache = {}; expiry = {}; };
-
+    c.set=fn(key,val){
+        validate(key);let t=now();prune_at(t);
+        if ttl_seconds==0 {return nil;}
+        if map_has_key(entries,key) {erase(key);}
+        else if len(entries)>=1000000 {panic("TTL cache exceeds one million entries");}
+        let node={value:val,expires:t+ttl_seconds,prev:tail,next:nil};entries[key]=node;
+        if tail==nil {head=key;}else{let before=entries[tail];before.next=key;}tail=key;
+    };
+    c.get=fn(key){validate(key);prune_at(now());if !map_has_key(entries,key){return nil;}return entries[key].value;};
+    c.has=fn(key){validate(key);prune_at(now());return map_has_key(entries,key);};
+    c.delete=fn(key){validate(key);prune_at(now());if map_has_key(entries,key){erase(key);}};
+    c.prune=fn(){return prune_at(now());};
+    c.size=fn(){prune_at(now());return len(entries);};
+    c.clear=fn(){entries={};head=nil;tail=nil;};
     return c;
 }

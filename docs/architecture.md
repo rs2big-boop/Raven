@@ -381,14 +381,16 @@ Undefined variable 'prnt'. Did you mean 'print'?
 ### Package Tooling (`raven pkg` / `raven pip`)
 Raven features an integrated package management hub designed with Python-pip/NPM-like ergonomics and Go-like simplicity:
 - `raven init [name]`: Scaffolds new projects with `raven.json`.
-- `raven pkg search [query]` (alias `raven pip search`): Searches curated ecosystem packages across categories (web, auth, db, ui, concurrency, validation).
-- `raven pkg add <name> [version]`: Resolves package metadata and pins dependency to `raven.json`.
-- `raven pkg install`: Downloads and locks dependencies defined in `raven.json`.
-- `raven pkg install <name|git-url>[@tag]`: Directly fetches packages from the registry or any Git repository into `raven_modules/` and locks versions in `raven.lock`.
-- `raven pkg uninstall <name>` (alias `raven pip uninstall`): Completely uninstalls a dependency from `raven_modules/` and updates `raven.json` and `raven.lock`.
-- `raven pkg update` (alias `raven pip update`): Performs fast-forward updates on all installed packages.
-- `raven pkg list`: Displays all installed package versions.
-- `raven pkg publish`: Validates package metadata and signs package for the central community registry.
+- `raven pkg search [query]` (alias `raven pip search`): Searches the bundled example catalog (not a live registry; entries and statistics are not verified).
+- `raven pkg add <name> [version]`: Records an explicit local Git repository path, HTTPS URL, or version matching an existing lock in `raven.json`; it does not query a registry. Manifest edits parse the entire JSON document, update an existing key rather than append duplicates, and preserve other JSON values (formatting and key order may change). Invalid manifests are not overwritten. `pkg init` refuses to replace an existing manifest. The graph ordering API is deterministic, iterative, and returns no partial order on cycles; it does not solve version constraints.
+- `raven pkg install`: Installs explicit local-path/HTTPS dependencies and replays exact Git commit locks from `raven.lock`. Fails if a dependency has no known source; a multi-package install can retain earlier successful packages when a later one fails.
+- `raven pkg install <name|git-url>[@tag]`: Clones an explicit local Git repository or HTTPS URL into `raven_modules/`, checks the requested tag, branch, or commit (default HEAD), and records the exact commit in `raven.lock`. Existing checkouts are never overwritten.
+- `raven pkg uninstall <name>` (alias `raven pip uninstall`): Removes a clean, lock-managed checkout and updates the lockfile; the CLI also attempts to remove its manifest entry.
+- `raven pkg update` (alias `raven pip update`): Fast-forwards clean HEAD-tracking packages only; explicit tag, branch or commit requests stay pinned. A dirty or ignored-file checkout and non-fast-forward history are refused. A multi-package update may preserve an earlier completed update if a later one fails.
+- `raven pkg list`: Displays installed directories and their recorded lock version/commit, or marks an unmanaged directory.
+- `raven pkg publish`: Validates the local JSON manifest; no central registry publication or signing is performed.
+
+Package operations use an exclusive project lock directory (`.raven-package-lock`). Do not run simultaneous edits; after an interrupted process, remove this empty directory only after confirming no package operation is still running. Installed package imports resolve relative to the entry project (nearest manifest or modules directory) even if invoked from elsewhere. A conventional package entry is `raven_modules/name/name.rvn`, imported with `import "name";`; explicit submodules also work. Standalone builds bundle transitive modules. Ordinary bytecode compilation does not yet support module imports and reports an error instead of silently emitting an incomplete program.
 
 ---
 
@@ -439,7 +441,7 @@ Structured in two layers:
 ## 21. Developer Toolchain `[IMPLEMENTED]`
 - `raven build <file> [-o bin] [--standalone]`: Direct compilation to standalone native executables with embedded bytecode.
 - `raven run <file>`: Direct AST script execution.
-- `raven fmt [-w] <file>`: Canonical source code formatting.
+- `raven fmt [-w|--check] <file>`: Lexically safe source indentation; optional non-writing CI check.
 - `raven vet <file>`: Static analysis and linting.
 - `raven doc <file>`: Automated Markdown documentation generation.
 - `raven bench <file>`: Microsecond execution benchmark runner.
@@ -522,3 +524,26 @@ LSP & VS Code Ext       Autoupdater (upgrade)   Web Framework           WebAssem
 1. **v1.4.0**: Configurable runtime sandbox boundaries (CPU limits, RAM budgets, permitted directory roots for security).
 2. **v1.5.0**: Central package registry client & repository index.
 3. **v2.0.0**: LLVM JIT/AOT code generation producing bare-metal native binaries directly from Raven IR (RIR).
+
+
+`raven pkg verify` checks the current project without fetching packages or
+changing managed checkout contents. It reports manifest dependency values
+that disagree with or lack a lock entry, missing/dirty checked-out commits
+(including ignored and untracked files), and ordinary installed directories
+not managed by the lock. It returns nonzero when any check fails.
+A package source may be unavailable: verification uses only the existing
+local checkout. It uses the existing ephemeral project-operation guard
+and a temporary capture directory. Verification is consistency with your
+local lock, not a signature, authenticity guarantee, or security audit.
+
+
+### Environment diagnostics
+
+`raven doctor` and `raven doctor --json` report the running version and
+bytecode format, OS/architecture, logical CPU count, executable and
+standard-library resolution, native compiler/header/library candidates,
+optional SDL2/font/shaping/audio APIs, and the compiled LLVM backend flag.
+The command performs no network operations, opens no window or audio
+device, and does not launch the configured compiler. Candidate and API
+availability are not execution or physical-hardware tests; missing
+optional components do not make the report fail.

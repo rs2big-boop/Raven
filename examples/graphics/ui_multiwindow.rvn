@@ -1,0 +1,42 @@
+// Linked settings & preview windows. Native ordered input without IME.
+let settings=gfx_open("Raven / Settings",360,180);
+let preview=gfx_open("Raven / Preview",400,180);
+let st=gfx_ui_create(["column",0,0,0,16,10]);
+let pt=gfx_ui_create(["column",0,0,0,16,10]);
+let heading=gfx_ui_add(st,0,["leaf",0,32,0,0,0]);
+let slider=gfx_ui_add(st,0,["leaf",0,48,0,0,0]);
+let hint=gfx_ui_add(st,0,["leaf",0,32,0,0,0]);
+let ptitle=gfx_ui_add(pt,0,["leaf",0,32,0,0,0]);
+let progress=gfx_ui_add(pt,0,["leaf",0,48,0,0,0]);
+let out=gfx_ui_add(pt,0,["leaf",0,32,0,0,0]);
+gfx_ui_widget(st,heading,["label","Settings",true,false]);
+gfx_ui_widget(st,slider,["slider","Intensity",true,false]);
+gfx_ui_widget(st,hint,["label","Use arrows or drag",true,false]);
+gfx_ui_widget(pt,ptitle,["label","Linked preview",true,false]);
+gfx_ui_widget(pt,progress,["progress","Intensity",true,false]);
+gfx_ui_widget(pt,out,["label","0%",true,false]);
+gfx_ui_layout(st,360,180);gfx_ui_layout(pt,400,180);
+gfx_ui_damage(st,true);gfx_ui_damage(pt,true);
+gfx_ui_input(settings,true);gfx_ui_drag_input(settings,true);
+gfx_ui_input(preview,true);
+let frames=0;let running=true;let smoke=get_env("RAVEN_UI_SMOKE")=="1";
+while running {
+    let se=gfx_ui_wait(st,settings,25);
+    let pe=gfx_ui_poll(pt,preview);
+    if se.quit||pe.quit||gfx_key(settings,"Escape")||gfx_key(preview,"Escape"){running=false;continue;}
+    if smoke&&frames==0 {gfx_ui_set_number(st,slider,750);}
+    let value=gfx_ui_number(st,slider);
+    if gfx_ui_set_number(pt,progress,value) {
+        gfx_ui_widget(pt,out,["label",str(value/10)+"%",true,false]);
+    }
+    if gfx_ui_render(st,settings,false)||se.exposed {gfx_present(settings);}
+    if gfx_ui_render(pt,preview,false)||pe.exposed {gfx_present(preview);}
+    frames+=1;
+    if smoke&&frames>=3 {running=false;}
+}
+println(gfx_ui_number(st,slider),gfx_ui_number(pt,progress));
+println(gfx_canvas_size(settings),gfx_canvas_size(preview));
+gfx_ui_close(pt);gfx_close(preview);
+gfx_ui_render(st,settings,true);gfx_present(settings);
+gfx_ui_close(st);gfx_close(settings);
+println(gfx_canvas_resources().count);

@@ -1,0 +1,71 @@
+// Opaque 3D texture sampling comparison.
+// Default headless image. RAVEN_TEXTURE_STUDIO_WINDOW=1 enables SDL controls.
+let window=get_env("RAVEN_TEXTURE_STUDIO_WINDOW")=="1";
+let page=nil;if window{page=gfx_open("Raven / Texture Studio",840,500);}else{page=gfx_canvas(840,500);}
+let left=gfx_canvas(392,292);let right=gfx_canvas(392,292);
+let tex=gfx_canvas(12,12);gfx_clear(tex,19,40,62);
+gfx_rect(tex,1,1,10,10,32,83,99);
+gfx_rect(tex,2,2,8,8,49,116,124);
+gfx_rect(tex,3,3,6,6,228,180,89);
+gfx_rect(tex,4,4,4,4,240,220,155);
+gfx_rect(tex,5,4,2,4,255,244,204);
+gfx_pixel_rgba(tex,2,2,132,210,202,255);gfx_pixel_rgba(tex,9,9,132,210,202,255);
+gfx_pixel_rgba(tex,9,2,132,210,202,255);gfx_pixel_rgba(tex,2,9,132,210,202,255);
+let points=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+let uv=[[0,1],[1,1],[1,0],[0,0]];
+let sides=[[0,1,2,3],[4,5,6,7],[0,4,7,3],[1,5,6,2],[0,1,5,4],[3,2,6,7]];
+let tints=[[255,255,255],[160,185,200],[176,205,215],[211,226,230],[145,167,185],[235,245,255]];
+let faces=[];let i=0;
+while i<len(sides){
+    let f=sides[i];let c=tints[i];
+    push(faces,[f[0],f[1],f[2],0,1,2,c[0],c[1],c[2]]);
+    push(faces,[f[0],f[2],f[3],0,2,3,c[0],c[1],c[2]]);i+=1;
+}
+let mesh=gfx_mesh_tex3_create(points,uv,faces);
+let angle=0.34;let zoom=1.46;
+gfx_set_texture_filter(left,"nearest");gfx_set_texture_filter(right,"smooth");
+fn draw(){
+    gfx_clear(page,13,24,35);
+    for canvas in [left,right]{
+        gfx_clear(canvas,23,42,56);
+        gfx_camera(canvas,[3.2,2.6,-6.3],[0,0,0],[0,1,0],48,0.1,30);
+        gfx_mesh_tex3_draw(canvas,tex,mesh,[zoom,zoom,zoom],[-0.08,angle,0.11],[0,0,0]);
+    }
+    gfx_text(page,22,14,"RAVEN / TEXTURE STUDIO",3,146,224,211);
+    gfx_text(page,22,49,"ONE 12X12 MATERIAL / TWO SAMPLERS",2,170,191,207);
+    gfx_rounded_rect_rgba(page,20,80,392,36,9,40,67,79,255);gfx_rounded_rect_rgba(page,428,80,392,36,9,40,67,79,255);
+    gfx_text(page,33,90,"NEAREST / PIXEL ART",2,230,239,231);
+    gfx_text(page,441,90,"BILINEAR / SMOOTH",2,230,239,231);
+    gfx_blit(page,left,20,116,255);gfx_blit(page,right,428,116,255);
+    gfx_rect(page,20,408,392,30,39,57,68);gfx_rect(page,428,408,392,30,39,57,68);
+    gfx_text(page,30,419,"CRISP TEXEL EDGES",1,197,218,225);gfx_text(page,438,419,"INTERPOLATED RGB",1,197,218,225);
+    gfx_text(page,220,419,"OPAQUE / DEPTH TEST",1,159,190,203);gfx_text(page,628,419,"OPAQUE / DEPTH TEST",1,159,190,203);
+    gfx_draw_marker();
+    gfx_text(page,22,479,"ARROWS: ROTATE / ZOOM   R: RESET   ESC: EXIT",1,155,183,197);
+    gfx_present(page);
+}
+fn gfx_draw_marker(){
+    gfx_rounded_rect_rgba(page,20,448,800,24,6,30,50,61,255);
+    gfx_text(page,29,455,"SAME RETAINED GEOMETRY, UVS, CAMERA & DEPTH. CPU SOFTWARE RENDER.",1,173,207,213);
+}
+draw();
+if window{
+    let running=true;
+    while running{
+        let input=gfx_poll(page);if input.quit||gfx_key(page,"Escape"){running=false;continue;}
+        let changed=false;
+        if gfx_key(page,"Left"){angle-=0.025;changed=true;}
+        if gfx_key(page,"Right"){angle+=0.025;changed=true;}
+        if gfx_key(page,"Up")&&zoom<1.75{zoom+=0.01;changed=true;}
+        if gfx_key(page,"Down")&&zoom>0.9{zoom-=0.01;changed=true;}
+        if gfx_key_pressed(page,"R"){angle=0.34;zoom=1.46;changed=true;}
+        if changed{draw();}else if input.exposed{gfx_present(page);}
+        sleep(12);
+    }
+}else{
+    let d=0;let y=0;while y<292{let x=0;while x<392{if gfx_get_pixel(left,x,y)!=gfx_get_pixel(right,x,y){d+=1;}x+=4;}y+=4;}
+    assert(d>100,"different texture sampling");
+    println(d>100,gfx_texture_filter(left),gfx_texture_filter(right),gfx_save_ppm(page,"raven-texture-studio.ppm"));
+}
+gfx_mesh3_close(mesh);gfx_close(tex);gfx_close(left);gfx_close(right);gfx_close(page);
+if !window{println(gfx_mesh_resources().count,gfx_canvas_resources().count);}

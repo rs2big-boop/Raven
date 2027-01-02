@@ -1,0 +1,63 @@
+// Retained native layout tree + headless rendering. Change W/H for responsive layout.
+let W=900;let H=540;
+let t=gfx_ui_create(["column",0,0,0,24,12]);
+let header=gfx_ui_add(t,0,["leaf",0,64,0,0,0]);
+let body=gfx_ui_add(t,0,["row",0,0,1,0,12]);
+let footer=gfx_ui_add(t,0,["leaf",0,28,0,0,0]);
+let sidebar=gfx_ui_add(t,body,["column",200,0,0,12,10]);
+let main=gfx_ui_add(t,body,["column",0,0,1,0,12]);
+let nav_title=gfx_ui_add(t,sidebar,["leaf",0,32,0,0,0]);
+let nav_a=gfx_ui_add(t,sidebar,["leaf",0,38,0,0,0]);
+let nav_b=gfx_ui_add(t,sidebar,["leaf",0,38,0,0,0]);
+let nav_c=gfx_ui_add(t,sidebar,["leaf",0,38,0,0,0]);
+let nav_d=gfx_ui_add(t,sidebar,["leaf",0,38,0,0,0]);
+let nav_bottom=gfx_ui_add(t,sidebar,["leaf",0,0,1,0,0]);
+let cards=gfx_ui_add(t,main,["row",0,92,0,0,12]);
+let card_a=gfx_ui_add(t,cards,["leaf",90,0,1,0,0]);
+let card_b=gfx_ui_add(t,cards,["leaf",90,0,1,0,0]);
+let card_c=gfx_ui_add(t,cards,["leaf",90,0,1,0,0]);
+let chart=gfx_ui_add(t,main,["leaf",0,0,1,0,0]);
+let frame=gfx_canvas(W,H);
+println(gfx_ui_layout(t,W,H));
+println(gfx_ui_layout(t,W,H));
+let stat=gfx_ui_stats(t);
+println(stat.nodes);println(stat.layout_passes);println(stat.cache_hits);
+gfx_clear(frame,14,21,34);
+fn panel(h,t,id,r,g,b){
+    let p=gfx_ui_rect(t,id);
+    gfx_rect(h,p[0],p[1],p[2],p[3],r,g,b);
+    return p;
+}
+fn label(h,t,id,txt,scale,r,g,b){
+    let p=gfx_ui_rect(t,id);
+    gfx_text(h,p[0]+12,p[1]+12,txt,scale,r,g,b);
+}
+panel(frame,t,header,24,38,58);
+label(frame,t,header,"RAVEN UI / WORKSPACE",3,82,201,211);
+let hp=gfx_ui_rect(t,header);
+gfx_text(frame,hp[0]+12,hp[1]+38,"NATIVE RETAINED LAYOUT",2,160,185,208);
+panel(frame,t,sidebar,24,38,58);
+label(frame,t,nav_title,"NAVIGATION",2,116,153,186);
+panel(frame,t,nav_a,37,91,122);label(frame,t,nav_a,"Overview",2,240,250,255);
+panel(frame,t,nav_b,30,48,71);label(frame,t,nav_b,"Projects",2,191,214,235);
+panel(frame,t,nav_c,30,48,71);label(frame,t,nav_c,"Assets",2,191,214,235);
+panel(frame,t,nav_d,30,48,71);label(frame,t,nav_d,"Settings",2,191,214,235);
+panel(frame,t,card_a,26,44,66);label(frame,t,card_a,"PROJECTS",1,159,183,208);
+panel(frame,t,card_b,26,44,66);label(frame,t,card_b,"LAYOUT",1,159,183,208);
+panel(frame,t,card_c,26,44,66);label(frame,t,card_c,"CACHE",1,159,183,208);
+let p=gfx_ui_rect(t,card_a);gfx_text(frame,p[0]+12,p[1]+36,"24",3,82,201,211);
+p=gfx_ui_rect(t,card_b);gfx_text(frame,p[0]+12,p[1]+36,"READY",3,112,226,170);
+p=gfx_ui_rect(t,card_c);gfx_text(frame,p[0]+12,p[1]+36,"HIT",3,242,181,91);
+p=panel(frame,t,chart,24,38,58);label(frame,t,chart,"ACTIVITY",2,223,238,250);
+let values=[4,7,5,9,6,8,10,7,9,11,8,12];
+let step=(p[2]-32)/len(values);
+let i=0;
+while(i<len(values)){
+    let bar=floor((p[3]-68)*values[i]/12);
+    gfx_rect(frame,p[0]+16+floor(i*step),p[1]+p[3]-20-bar,floor(step)-4,bar,61,153,185);
+    i=i+1;
+}
+panel(frame,t,footer,24,38,58);
+gfx_text(frame,36,H-45,"RAVEN / CACHED TREE / "+str(stat.nodes)+" NODES",1,159,183,208);
+println(gfx_save_ppm(frame,"raven-ui-dashboard.ppm"));
+gfx_close(frame);gfx_ui_close(t);

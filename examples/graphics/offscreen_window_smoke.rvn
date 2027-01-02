@@ -1,0 +1,10 @@
+// Optional SDL2 offscreen-driver smoke: software presentation, resize and damage.
+// SDL_VIDEODRIVER=offscreen SDL_RENDER_DRIVER=software raven run examples/graphics/offscreen_window_smoke.rvn
+let w=gfx_open_with_renderer("Raven virtual desktop smoke",160,90,true,"software");
+gfx_clear(w,20,30,40);gfx_rect(w,5,6,30,20,255,120,10);gfx_present(w);
+let info=gfx_renderer_info(w);println(info.window,info.available,info.software,gfx_get_pixel(w,6,7));
+gfx_window_set_size(w,200,140);let event=gfx_poll(w);let i=0;
+while(i<50&&(event.width!=200||event.height!=140)){sleep(5);event=gfx_poll(w);i+=1;}
+println(event.width,event.height,event.resize_blocked);assert(event.width==200&&event.height==140,"virtual resize");
+gfx_clear(w,9,8,7);gfx_present(w);gfx_pixel(w,3,4,50,100,150);gfx_present(w);
+let stats=gfx_present_stats(w);println(stats.last_upload_rectangles,stats.last_upload_pixels,gfx_get_pixel(w,3,4));gfx_close(w);println(gfx_canvas_resources().count);

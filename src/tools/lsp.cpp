@@ -3,16 +3,21 @@
 #include "raven/parser.hpp"
 #include "raven/linter.hpp"
 #include "raven/formatter.hpp"
-#include "raven/doc_generator.hpp"
 #include "raven/environment.hpp"
-
+#include "raven/runtime/json_codec.hpp"
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cctype>
+#include <cstdint>
 #include <iostream>
-#include <sstream>
+#include <limits>
+#include <optional>
+#include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
-
 namespace raven {
-
 static std::string get_hover_documentation(const std::string& symbol) {
     static const std::unordered_map<std::string, std::string> docs = {
         {"class", "### `class` Keyword\\nDefines an object-oriented class with fields, overloaded constructors, and methods.\\n\\n```raven\\nclass Node {\\n    data\\n    next\\n    Node(data) { this.data = data; }\\n}\\n```"},
@@ -40,356 +45,286 @@ static std::string get_hover_documentation(const std::string& symbol) {
     return "";
 }
 
-static std::string extract_word_at_pos(const std::string& text, size_t target_line, size_t target_char) {
-    std::istringstream stream(text);
-    std::string line;
-    size_t cur_line = 0;
-    while (std::getline(stream, line)) {
-        if (cur_line == target_line) {
-            if (target_char >= line.size()) target_char = line.empty() ? 0 : line.size() - 1;
-            if (line.empty()) return "";
-            size_t start = target_char;
-            while (start > 0 && (isalnum(line[start - 1]) || line[start - 1] == '_')) start--;
-            size_t end = target_char;
-            while (end < line.size() && (isalnum(line[end]) || line[end] == '_')) end++;
-            return line.substr(start, end - start);
-        }
-        cur_line++;
+namespace {
+using Dict=std::unordered_map<std::string,Value>;using List=std::vector<Value>;
+Value obj(std::initializer_list<std::pair<const std::string,Value>> fields){return Value(std::make_shared<Dict>(fields));}
+Value arr(){return Value(std::make_shared<List>());}
+const Value& field(const Value& v,const char* key){static const Value nil;if(!v.is_map())return nil;const auto& m=*v.as_map();auto i=m.find(key);return i==m.end()?nil:i->second;}
+bool has(const Value& v,const char* key){return v.is_map()&&v.as_map()->count(key);}
+std::string text_field(const Value& v,const char* key){auto& x=field(v,key);return x.is_string()?x.as_string():std::string{};}
+std::optional<std::size_t> number_field(const Value& v,const char* key){const auto& x=field(v,key);if(!x.is_number()||!std::isfinite(x.as_number())||x.as_number()<0||x.as_number()>16777216||std::trunc(x.as_number())!=x.as_number())return std::nullopt;return static_cast<std::size_t>(x.as_number());}
+std::size_t utf8_size(std::string_view s,std::size_t at){
+    if(at>=s.size())return 0;const auto f=static_cast<unsigned char>(s[at]);if(f<128)return 1;
+    unsigned cp=0,min=0;std::size_t n=0;if(f>=0xc2&&f<=0xdf){n=2;cp=f&31;min=0x80;}else if(f>=0xe0&&f<=0xef){n=3;cp=f&15;min=0x800;}else if(f>=0xf0&&f<=0xf4){n=4;cp=f&7;min=0x10000;}else return 0;
+    if(n>s.size()-at)return 0;for(std::size_t i=1;i<n;++i){auto b=static_cast<unsigned char>(s[at+i]);if((b&0xc0)!=0x80)return 0;cp=(cp<<6)|(b&63);}
+    return cp>=min&&cp<=0x10ffff&&!(cp>=0xd800&&cp<=0xdfff)?n:0;
+}
+std::string safe_utf8(std::string_view s){std::string out;out.reserve(s.size());for(std::size_t i=0;i<s.size();){auto n=utf8_size(s,i);if(!n){out+="\xef\xbf\xbd";++i;}else{out.append(s.substr(i,n));i+=n;}}return out;}
+std::size_t utf16_count(std::string_view s,std::size_t bytes){std::size_t units=0;for(std::size_t i=0;i<std::min(bytes,s.size());){auto n=utf8_size(s,i);if(!n)n=1;if(i+n>bytes)break;units+=n==4?2:1;i+=n;}return units;}
+std::optional<std::size_t> byte_at(std::string_view s,std::size_t units){std::size_t i=0,current=0;for(;i<s.size()&&current<units;){auto n=utf8_size(s,i);if(!n)n=1;current+=n==4?2:1;i+=n;}if(current!=units)return std::nullopt;return i;}
+std::string_view line_at(std::string_view doc,std::size_t line){std::size_t start=0;while(line--){auto end=doc.find('\n',start);if(end==std::string_view::npos)return {};start=end+1;}auto end=doc.find('\n',start);if(end==std::string_view::npos)end=doc.size();if(end>start&&doc[end-1]=='\r')--end;return doc.substr(start,end-start);}
+Value position(std::size_t line,std::size_t col){return obj({{"line",Value(static_cast<double>(line))},{"character",Value(static_cast<double>(col))}});}
+Value range(std::size_t line,std::size_t a,std::size_t end_line,std::size_t b){return obj({{"start",position(line,a)},{"end",position(end_line,b)}});}
+struct LineIndex {
+    std::string_view doc;std::vector<std::size_t> starts{0};
+    explicit LineIndex(std::string_view text):doc(text){for(std::size_t i=0;i<doc.size();++i)if(doc[i]=='\n')starts.push_back(i+1);}
+    std::string_view line(std::size_t n)const{
+        if(n>=starts.size())return {};auto begin=starts[n],end=n+1<starts.size()?starts[n+1]-1:doc.size();
+        if(end>begin&&doc[end-1]=='\r')--end;return doc.substr(begin,end-begin);
     }
-    return "";
+};
+Value token_range(const LineIndex& lines,int line,int byte_column,std::size_t length=1){
+    std::size_t l=static_cast<std::size_t>(std::max(1,line)-1);l=std::min(l,lines.starts.size()-1);auto text=lines.line(l);auto byte=std::min(static_cast<std::size_t>(std::max(1,byte_column)-1),text.size());while(byte>0&&byte<text.size()&&(static_cast<unsigned char>(text[byte])&0xc0)==0x80)--byte;
+    auto width=utf8_size(text,byte);auto end=std::min(text.size(),byte+std::max(width,length));while(end<text.size()&&(static_cast<unsigned char>(text[end])&0xc0)==0x80)++end;
+    return range(l,utf16_count(text,byte),l,utf16_count(text,end));
 }
-
-static void send_rpc(std::ostream& out, const std::string& body) {
-    out << "Content-Length: " << body.size() << "\r\n\r\n" << body;
-    out.flush();
+std::pair<int,int> parse_location(std::string_view message){int line=1,col=1;if(message.starts_with("[line ")){auto pos=message.find(", col ");if(pos!=std::string_view::npos){std::from_chars(message.data()+6,message.data()+pos,line);auto end=message.find(']',pos+6);if(end!=std::string_view::npos)std::from_chars(message.data()+pos+6,message.data()+end,col);}}return {line,col};}
+std::string word_at(std::string_view doc,std::size_t line,std::size_t col){auto s=line_at(doc,line);auto at=byte_at(s,col);if(!at||s.empty())return {};auto word=[](char c){return std::isalnum(static_cast<unsigned char>(c))||c=='_';};auto i=*at;if(i==s.size()||(i<s.size()&&!word(s[i]))){if(!i||!word(s[i-1]))return {};--i;}auto a=i,b=i+1;while(a&&word(s[a-1]))--a;while(b<s.size()&&word(s[b]))++b;return std::string(s.substr(a,b-a));}
+std::optional<std::string> header_line(std::istream& in){
+    std::string value;char ch;
+    while(in.get(ch)){if(ch=='\n')return value;if(value.size()>=8192)return std::nullopt;value+=ch;}
+    return std::nullopt;
 }
-
-static std::string read_rpc(std::istream& in) {
-    std::string header;
-    size_t content_length = 0;
-
-    while (std::getline(in, header)) {
-        if (!header.empty() && header.back() == '\r') {
-            header.pop_back();
+std::optional<std::string> read_rpc(std::istream& in){std::optional<std::size_t> len;std::size_t lines=0;while(true){auto next=header_line(in);if(!next||++lines>32)return std::nullopt;auto header=std::move(*next);if(!header.empty()&&header.back()=='\r')header.pop_back();if(header.empty())break;auto colon=header.find(':');if(colon==std::string::npos)return std::nullopt;auto name=header.substr(0,colon);for(auto& c:name)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));if(name!="content-length")continue;if(len)return std::nullopt;auto val=std::string_view(header).substr(colon+1);while(!val.empty()&&(val.front()==' '||val.front()=='\t'))val.remove_prefix(1);while(!val.empty()&&(val.back()==' '||val.back()=='\t'))val.remove_suffix(1);std::size_t n;auto [end,ec]=std::from_chars(val.data(),val.data()+val.size(),n);if(ec!=std::errc()||end!=val.data()+val.size()||n>16*1024*1024)return std::nullopt;len=n;}
+    if(!in||!len)return std::nullopt;std::string req(*len,'\0');in.read(req.data(),static_cast<std::streamsize>(*len));if(static_cast<std::size_t>(in.gcount())!=*len)return std::nullopt;return req;
+}
+void send(std::ostream& out,const Value& message){auto body=json::encode(message);out<<"Content-Length: "<<body.size()<<"\r\n\r\n";out.write(body.data(),static_cast<std::streamsize>(body.size()));out.flush();}
+void respond(std::ostream& out,const Value& id,const Value& result){send(out,obj({{"jsonrpc",Value("2.0")},{"id",id},{"result",result}}));}
+void rpc_error(std::ostream& out,const Value& id,int code,const char* message){send(out,obj({{"jsonrpc",Value("2.0")},{"id",id},{"error",obj({{"code",Value(code)},{"message",Value(message)}})}}));}
+void diagnostics(std::ostream& out,const std::string& uri,const std::string& doc){auto issues=arr();const LineIndex lines(doc);Lexer lexer(doc);Parser parser(lexer.tokenize());auto statements=parser.parse();if(parser.has_error()){for(auto& err:parser.errors()){if(issues.as_array()->size()>=512)break;auto [line,col]=parse_location(err);issues.as_array()->push_back(obj({{"range",token_range(lines,line,col)},{"severity",Value(1)},{"source",Value("raven")},{"message",Value(safe_utf8(err))}}));}}else{Linter linter;for(auto& i:linter.analyze(statements)){if(issues.as_array()->size()>=512)break;int severity=i.severity==LintSeverity::Error?1:i.severity==LintSeverity::Warning?2:3;issues.as_array()->push_back(obj({{"range",token_range(lines,i.line,i.column)},{"severity",Value(severity)},{"source",Value("raven")},{"message",Value(safe_utf8(i.message))}}));}}
+    send(out,obj({{"jsonrpc",Value("2.0")},{"method",Value("textDocument/publishDiagnostics")},{"params",obj({{"uri",Value(uri)},{"diagnostics",issues}})}}));}
+const char* symbols[]={"class","this","print","println","len","abs","sort_arr","format","to_json","parse_json","map","filter","reduce","keys","values","is","unique","slice","regex_match","http_get","spawn","chan_create","chan_send","chan_recv","chan_close","let","fn","struct","match","return","if","else","while","for","import","loop","true","false","arr_reserve","arr_extend","arr_capacity","gfx_canvas","gfx_mesh3_draw_lit","gfx_mesh4_draw_lit"};
+// Keep the completion index conservative: document-level declarations only.
+// For valid syntax, use the AST so control statements cannot introduce
+// spurious global candidates. While typing, fall back to a bounded,
+// delimiter-aware declaration scan, without promoting nested locals.
+struct DeclarationCompletion {std::string label;int kind;};
+std::vector<DeclarationCompletion> document_declarations(const std::string& doc,std::vector<Lexer::ProtectedSpan>& protected_spans){
+    std::vector<DeclarationCompletion> result;
+    std::unordered_set<std::string> seen;
+    const auto add=[&](const Token& name,int kind){
+        if(result.size()<512&&name.lexeme.size()<=256&&seen.insert(name.lexeme).second)
+            result.push_back({safe_utf8(name.lexeme),kind});
+    };
+    Lexer lexer(doc);const auto tokens=lexer.tokenize(protected_spans);
+    Parser parser(tokens);auto statements=parser.parse();
+    if(!parser.has_error()){
+        for(const auto& stmt:statements){
+            if(result.size()==512)break;
+            if(const auto* f=dynamic_cast<const FunctionStmt*>(stmt.get()))add(f->name,3);
+            else if(const auto* v=dynamic_cast<const VarDeclStmt*>(stmt.get()))add(v->name,6);
+            else if(const auto* c=dynamic_cast<const ClassStmt*>(stmt.get()))add(c->name,7);
+            else if(const auto* s=dynamic_cast<const StructStmt*>(stmt.get()))add(s->name,7);
+            else if(const auto* d=dynamic_cast<const DestructureStmt*>(stmt.get()))
+                for(const auto& name:d->names)add(name,6);
         }
-        if (header.empty()) {
-            break;
-        }
-        if (header.rfind("Content-Length: ", 0) == 0) {
-            content_length = std::stoul(header.substr(16));
-        }
+        return result;
     }
 
-    if (content_length == 0) return "";
-
-    std::vector<char> buf(content_length);
-    in.read(buf.data(), content_length);
-    return std::string(buf.data(), content_length);
-}
-
-// Unescape a JSON string value (without surrounding quotes).
-// Converts \n -> newline, \" -> quote, \\ -> backslash, \t -> tab, \r -> CR, \uXXXX -> UTF-8.
-static std::string unescape_json_string(const std::string& s) {
-    std::string result;
-    result.reserve(s.size());
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] != '\\' || i + 1 >= s.size()) {
-            result += s[i];
-            continue;
+    std::vector<TokenType> closes;
+    bool control_pending=false;
+    const auto boundary=[&](std::size_t i){
+        // Raven permits implicit semicolons at a line break.
+        if(i==0)return true;
+        const auto previous=tokens[i-1].type;
+        return previous==TokenType::Semicolon||previous==TokenType::RightBrace||
+               tokens[i-1].line<tokens[i].line;
+    };
+    for(std::size_t i=0;i<tokens.size();++i){
+        const auto type=tokens[i].type;
+        if(closes.empty()){
+            if(type==TokenType::If||type==TokenType::Else||type==TokenType::While||
+               type==TokenType::For||type==TokenType::Loop||type==TokenType::Try||
+               type==TokenType::Catch||type==TokenType::Using)
+                control_pending=true;
+            if(type==TokenType::Semicolon)control_pending=false;
+            const bool start=boundary(i)||(type==TokenType::Fn&&i>0&&
+                tokens[i-1].type==TokenType::Async&&boundary(i-1));
+            if(!control_pending&&start&&i+1<tokens.size()&&tokens[i+1].type==TokenType::Identifier){
+                if(type==TokenType::Let)add(tokens[i+1],6);
+                else if(type==TokenType::Fn)add(tokens[i+1],3);
+                else if(type==TokenType::Class||type==TokenType::Struct)add(tokens[i+1],7);
+                if(result.size()==512)break;
+            }
         }
-        ++i;
-        switch (s[i]) {
-            case '"':  result += '"';  break;
-            case '\\': result += '\\'; break;
-            case '/':  result += '/';  break;
-            case 'n':  result += '\n'; break;
-            case 'r':  result += '\r'; break;
-            case 't':  result += '\t'; break;
-            case 'b':  result += '\b'; break;
-            case 'f':  result += '\f'; break;
-            case 'u':
-                // \uXXXX — emit raw bytes for now (keep as-is for non-ASCII)
-                if (i + 4 < s.size()) {
-                    result += '\\'; result += 'u';
-                } else {
-                    result += s[i];
-                }
+        switch(type){
+            case TokenType::LeftBrace:closes.push_back(TokenType::RightBrace);break;
+            case TokenType::LeftParen:closes.push_back(TokenType::RightParen);break;
+            case TokenType::LeftBracket:closes.push_back(TokenType::RightBracket);break;
+            case TokenType::RightBrace:case TokenType::RightParen:case TokenType::RightBracket:
+                // On a mismatched delimiter, keep only earlier safe candidates.
+                if(closes.empty()||closes.back()!=type)return result;
+                closes.pop_back();
+                if(closes.empty()&&type==TokenType::RightBrace)control_pending=false;
                 break;
-            default:
-                result += '\\';
-                result += s[i];
-                break;
+            default:break;
         }
     }
     return result;
 }
-
-// Find the closing unescaped quote starting the search at pos (which should point
-// to the opening quote character). Returns the index of the closing quote, or npos.
-static size_t find_closing_quote(const std::string& s, size_t open_quote) {
-    size_t i = open_quote + 1;
-    while (i < s.size()) {
-        if (s[i] == '\\') {
-            i += 2; // skip escaped character
-        } else if (s[i] == '"') {
-            return i;
-        } else {
-            ++i;
+struct CompletionIndex {
+    std::vector<DeclarationCompletion> declarations;
+    std::vector<std::uint64_t> protected_positions;
+    bool protected_at(std::size_t offset)const{
+        return !protected_positions.empty()&&
+               ((protected_positions[offset/64]>>(offset%64))&1u)!=0;
+    }
+};
+CompletionIndex completion_index(const std::string& doc){
+    std::vector<Lexer::ProtectedSpan> spans;
+    CompletionIndex index;
+    index.declarations=document_declarations(doc,spans);
+    if(!spans.empty()){
+        // One bit per byte position, including the EOF caret. With the
+        // existing 32 MiB document budget this is roughly 4 MiB total.
+        index.protected_positions.resize(doc.size()/64+1);
+        for(const auto& span:spans){
+            // A caret before the opening delimiter is still in code.
+            // A line-comment ending or possibly unterminated EOF span is
+            // conservatively protected through its final caret. Interpolated
+            // strings are protected as a whole until interpolation scope
+            // can be safely resolved.
+            const bool include_end=span.end==doc.size()||
+                std::string_view(doc).substr(span.begin,2)=="//";
+            for(auto i=span.begin+1;i<span.end+static_cast<std::size_t>(include_end);++i)
+                index.protected_positions[i/64]|=std::uint64_t{1}<<(i%64);
         }
     }
-    return std::string::npos;
+    return index;
 }
-
-static std::string extract_json_field(const std::string& json, const std::string& field) {
-    std::string target = "\"" + field + "\":";
-    size_t pos = json.find(target);
-    if (pos == std::string::npos) return "";
-    pos += target.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) pos++;
-    if (pos >= json.size()) return "";
-
-    if (json[pos] == '"') {
-        // Use escape-aware closing-quote search
-        size_t end = find_closing_quote(json, pos);
-        if (end == std::string::npos) return "";
-        return json.substr(pos + 1, end - pos - 1);
-    } else {
-        size_t end = json.find_first_of(",}\n\r", pos);
-        if (end == std::string::npos) end = json.size();
-        return json.substr(pos, end - pos);
+struct OpenDocument {
+    std::string text;
+    std::optional<int> version;
+    std::optional<CompletionIndex> completions;
+};
+std::optional<int> document_version(const Value& td){
+    const auto& v=field(td,"version");
+    if(!v.is_number())return std::nullopt;
+    const auto n=v.as_number();
+    if(!std::isfinite(n)||std::trunc(n)!=n||n<std::numeric_limits<int>::min()||
+       n>std::numeric_limits<int>::max())return std::nullopt;
+    return static_cast<int>(n);
+}
+std::optional<std::size_t> completion_offset(std::string_view text,std::size_t line,std::size_t column){
+    // Locate only the requested line; repeated completion requests do not
+    // need to allocate an index for every line of the document.
+    std::size_t start=0;
+    while(line--){
+        const auto end=text.find('\n',start);
+        if(end==std::string_view::npos)return std::nullopt;
+        start=end+1;
     }
+    auto end=text.find('\n',start);
+    if(end==std::string_view::npos)end=text.size();
+    if(end>start&&text[end-1]=='\r')--end;
+    if(auto byte=byte_at(text.substr(start,end-start),column))return start+*byte;
+    return std::nullopt;
 }
-
-void LanguageServer::run(std::istream& in, std::ostream& out) {
-    std::unordered_map<std::string, std::string> documents;
-
-    while (in.good()) {
-        std::string req = read_rpc(in);
-        if (req.empty()) break;
-
-        std::string method = extract_json_field(req, "method");
-        std::string id = extract_json_field(req, "id");
-
-        if (method == "initialize") {
-            std::string resp =
-                "{\"jsonrpc\":\"2.0\",\"id\":" + (id.empty() ? "1" : id) + ","
-                "\"result\":{"
-                "\"capabilities\":{"
-                "\"textDocumentSync\":1,"
-                "\"hoverProvider\":true,"
-                "\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"]},"
-                "\"documentFormattingProvider\":true,"
-                "\"documentSymbolProvider\":true,"
-                "\"codeActionProvider\":true"
-                "}}}";
-            send_rpc(out, resp);
-        } else if (method == "textDocument/didOpen" || method == "textDocument/didChange") {
-            // Find uri and text
-            std::string uri = extract_json_field(req, "uri");
-            size_t text_pos = req.find("\"text\":");
-            std::string doc_text;
-            if (text_pos != std::string::npos) {
-                text_pos += 7;
-                while (text_pos < req.size() && req[text_pos] == ' ') text_pos++;
-                if (text_pos < req.size() && req[text_pos] == '"') {
-                    // Use escape-aware quote search so embedded \" doesn't terminate early
-                    size_t text_end = find_closing_quote(req, text_pos);
-                    if (text_end != std::string::npos && text_end > text_pos) {
-                        // Extract the raw JSON string content, then unescape it
-                        doc_text = unescape_json_string(
-                            req.substr(text_pos + 1, text_end - text_pos - 1));
-                    }
+Value completions(const std::vector<DeclarationCompletion>* declarations=nullptr){
+    auto v=arr();std::unordered_set<std::string> seen;
+    if(declarations)for(const auto& candidate:*declarations){
+        seen.insert(candidate.label);
+        v.as_array()->push_back(obj({{"label",Value(candidate.label)},{"kind",Value(candidate.kind)},{"detail",Value("Raven document declaration")}}));
+    }
+    for(auto symbol:symbols){
+        if(!seen.insert(symbol).second)continue;
+        const std::string_view label=symbol;
+        const bool keyword=label=="class"||label=="this"||label=="is"||label=="let"||label=="fn"||label=="struct"||label=="match"||label=="return"||label=="if"||label=="else"||label=="while"||label=="for"||label=="import"||label=="loop"||label=="true"||label=="false";
+        v.as_array()->push_back(obj({{"label",Value(symbol)},{"kind",Value(keyword?14:3)},{"detail",Value(keyword?"Raven keyword":"Raven builtin")}}));
+    }
+    return v;
+}
+Value document_symbols(const std::string& uri,const std::string& doc){
+    auto result=arr();const LineIndex lines(doc);Lexer lexer(doc);Parser p(lexer.tokenize());auto statements=p.parse();if(p.has_error())return result;
+    for(const auto& stmt:statements){if(result.as_array()->size()>=4096)break;const Token* name=nullptr;int kind=0;
+        if(const auto* f=dynamic_cast<const FunctionStmt*>(stmt.get())){name=&f->name;kind=12;}
+        else if(const auto* v=dynamic_cast<const VarDeclStmt*>(stmt.get())){name=&v->name;kind=13;}
+        else if(const auto* c=dynamic_cast<const ClassStmt*>(stmt.get())){name=&c->name;kind=5;}
+        else if(const auto* s=dynamic_cast<const StructStmt*>(stmt.get())){name=&s->name;kind=23;}
+        if(name)result.as_array()->push_back(obj({{"name",Value(safe_utf8(name->lexeme))},{"kind",Value(kind)},{"location",obj({{"uri",Value(uri)},{"range",token_range(lines,name->line,name->column,name->lexeme.size())}})}}));
+    }
+    return result;
+}
+}
+void LanguageServer::run(std::istream& in,std::ostream& out){
+    std::unordered_map<std::string,OpenDocument> documents;std::size_t total=0;bool shutdown=false;
+    while(auto frame=read_rpc(in)){
+        Value request;try{request=json::decode(*frame);}catch(const std::exception&){rpc_error(out,Value(),-32700,"Parse error");continue;}
+        if(!request.is_map()||text_field(request,"jsonrpc")!="2.0"||!field(request,"method").is_string()){rpc_error(out,Value(),-32600,"Invalid Request");continue;}
+        const bool is_request=has(request,"id");const auto id=field(request,"id");if(is_request&&!id.is_number()&&!id.is_string()&&!id.is_nil()){rpc_error(out,Value(),-32600,"Invalid Request");continue;}
+        const auto method=text_field(request,"method");const auto& params=field(request,"params");const auto& td=field(params,"textDocument");const auto uri=text_field(td,"uri");
+        if(method=="exit")break;
+        if(shutdown){if(is_request)rpc_error(out,id,-32600,"Server shut down");continue;}
+        if(method=="initialize"){if(is_request)respond(out,id,obj({{"capabilities",obj({{"textDocumentSync",obj({{"openClose",Value(true)},{"change",Value(1)}})},{"hoverProvider",Value(true)},{"completionProvider",obj({})},{"documentFormattingProvider",Value(true)},{"documentSymbolProvider",Value(true)},{"positionEncoding",Value("utf-16")}})}}));}
+        else if(method=="shutdown"){shutdown=true;if(is_request)respond(out,id,Value());}
+        else if(method=="textDocument/didOpen"||method=="textDocument/didChange"){
+            const Value* content=&field(td,"text");if(method=="textDocument/didChange"){const auto& changes=field(params,"contentChanges");if(!changes.is_array()||changes.as_array()->empty())continue;const auto& latest=changes.as_array()->back();if(has(latest,"range"))continue;content=&field(latest,"text");}
+            if(uri.empty()||!content->is_string()||content->as_string().size()>4*1024*1024)continue;
+            auto it=documents.find(uri);
+            auto version=document_version(td);
+            if(has(td,"version")&&!version)continue;
+            if(method=="textDocument/didChange"&&it!=documents.end()&&it->second.version){
+                if(version&&*version<=*it->second.version)continue;
+                if(!version)version=it->second.version;
+            }
+            const auto previous=it==documents.end()?0:it->second.text.size();
+            if((it==documents.end()&&documents.size()>=64)||total-previous+content->as_string().size()>32*1024*1024)continue;
+            total=total-previous+content->as_string().size();
+            documents[uri]=OpenDocument{content->as_string(),version,std::nullopt};
+            diagnostics(out,uri,documents.at(uri).text);
+        }else if(method=="textDocument/didClose"){if(auto it=documents.find(uri);it!=documents.end()){total-=it->second.text.size();documents.erase(it);diagnostics(out,uri,"");}}
+        else if(method=="textDocument/completion"){
+            if(!is_request)continue;
+            const std::vector<DeclarationCompletion>* declarations=nullptr;
+            if(auto it=documents.find(uri);it!=documents.end()){
+                const auto& pos=field(params,"position");
+                const auto line=number_field(pos,"line"),column=number_field(pos,"character");
+                // All top-level candidates are offered at any valid UTF-16
+                // position; VS Code does its normal prefix filtering.
+                if(line&&column)if(const auto offset=completion_offset(it->second.text,*line,*column)){
+                    auto& cache=it->second.completions;
+                    if(!cache)cache=completion_index(it->second.text);
+                    if(cache->protected_at(*offset)){respond(out,id,arr());continue;}
+                    declarations=&cache->declarations;
                 }
             }
-
-            if (!uri.empty() && !doc_text.empty()) {
-                documents[uri] = doc_text;
-
-                // Validate syntax and lint
-                Lexer lexer(doc_text);
-                auto tokens = lexer.tokenize();
-                Parser parser(tokens);
-                auto stmts = parser.parse();
-
-                std::ostringstream diag_json;
-                diag_json << "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{"
-                          << "\"uri\":\"" << uri << "\",\"diagnostics\":[";
-
-                bool first = true;
-                if (parser.has_error()) {
-                    for (const auto& err : parser.errors()) {
-                        if (!first) diag_json << ",";
-                        first = false;
-                        diag_json << "{\"range\":{\"start\":{\"line\":0,\"character\":0},"
-                                  << "\"end\":{\"line\":0,\"character\":10}},"
-                                  << "\"severity\":1,\"message\":\"" << err << "\"}";
-                    }
-                }
-
-                Linter linter;
-                auto issues = linter.analyze(stmts);
-                for (const auto& issue : issues) {
-                    if (!first) diag_json << ",";
-                    first = false;
-                    int l = std::max(0, issue.line - 1);
-                    int c = std::max(0, issue.column - 1);
-                    int sev = (issue.severity == LintSeverity::Error) ? 1 : 2;
-                    diag_json << "{\"range\":{\"start\":{\"line\":" << l << ",\"character\":" << c << "},"
-                              << "\"end\":{\"line\":" << l << ",\"character\":" << (c + 5) << "}},"
-                              << "\"severity\":" << sev << ",\"message\":\"" << issue.message << "\"}";
-                }
-
-                diag_json << "]}}";
-                send_rpc(out, diag_json.str());
-            }
-        } else if (method == "textDocument/completion") {
-            std::string resp =
-                "{\"jsonrpc\":\"2.0\",\"id\":" + (id.empty() ? "1" : id) + ","
-                "\"result\":["
-                "{\"label\":\"class\",\"kind\":7,\"detail\":\"class Name { fields, constructor, methods }\"},"
-                "{\"label\":\"this\",\"kind\":6,\"detail\":\"Reference current class instance\"},"
-                "{\"label\":\"fn\",\"kind\":14,\"detail\":\"Define a function\"},"
-                "{\"label\":\"let\",\"kind\":14,\"detail\":\"Declare a variable\"},"
-                "{\"label\":\"struct\",\"kind\":14,\"detail\":\"Define a struct\"},"
-                "{\"label\":\"match\",\"kind\":14,\"detail\":\"Pattern matching\"},"
-                "{\"label\":\"is\",\"kind\":15,\"detail\":\"Type checking operator (x is Number)\"},"
-                "{\"label\":\"loop\",\"kind\":15,\"detail\":\"Infinite loop\"},"
-                "{\"label\":\"print\",\"kind\":3,\"detail\":\"fn print(value) -> print without newline\"},"
-                "{\"label\":\"println\",\"kind\":3,\"detail\":\"fn println(value) -> print with newline\"},"
-                "{\"label\":\"len\",\"kind\":3,\"detail\":\"fn len(container)\"},"
-                "{\"label\":\"map\",\"kind\":3,\"detail\":\"fn map(array, fn) -> array\"},"
-                "{\"label\":\"filter\",\"kind\":3,\"detail\":\"fn filter(array, fn) -> array\"},"
-                "{\"label\":\"reduce\",\"kind\":3,\"detail\":\"fn reduce(array, fn, init) -> value\"},"
-                "{\"label\":\"keys\",\"kind\":3,\"detail\":\"fn keys(map) -> array\"},"
-                "{\"label\":\"values\",\"kind\":3,\"detail\":\"fn values(map) -> array\"},"
-                "{\"label\":\"spawn\",\"kind\":3,\"detail\":\"fn spawn(fn) -> thread\"},"
-                "{\"label\":\"chan_create\",\"kind\":3,\"detail\":\"fn chan_create() -> channel\"},"
-                "{\"label\":\"abs\",\"kind\":3,\"detail\":\"fn abs(number)\"},"
-                "{\"label\":\"sort_arr\",\"kind\":3,\"detail\":\"fn sort_arr(array)\"},"
-                "{\"label\":\"format\",\"kind\":3,\"detail\":\"fn format(template, ...args)\"},"
-                "{\"label\":\"to_json\",\"kind\":3,\"detail\":\"fn to_json(value)\"},"
-                "{\"label\":\"parse_json\",\"kind\":3,\"detail\":\"fn parse_json(json_str)\"},"
-                "{\"label\":\"read_file\",\"kind\":3,\"detail\":\"fn read_file(path) -> string\"},"
-                "{\"label\":\"write_file\",\"kind\":3,\"detail\":\"fn write_file(path, content) -> bool\"},"
-                "{\"label\":\"assert\",\"kind\":3,\"detail\":\"fn assert(cond, msg)\"},"
-                "{\"label\":\"panic\",\"kind\":3,\"detail\":\"fn panic(msg)\"},"
-                "{\"label\":\"unique\",\"kind\":3,\"detail\":\"fn unique(array)\"},"
-                "{\"label\":\"slice\",\"kind\":3,\"detail\":\"fn slice(sequence, start, end)\"},"
-                "{\"label\":\"regex_match\",\"kind\":3,\"detail\":\"fn regex_match(str, pattern)\"},"
-                "{\"label\":\"http_get\",\"kind\":3,\"detail\":\"fn http_get(url)\"}"
-                "]}";
-            send_rpc(out, resp);
-        } else if (method == "textDocument/formatting") {
-            std::string uri = extract_json_field(req, "uri");
-            std::string formatted = "";
-            std::string original = "";
-            if (documents.find(uri) != documents.end()) {
-                original = documents[uri];
-                formatted = Formatter::format(original);
-            }
-
-            // Count lines in the original so the TextEdit range covers the entire document.
-            // VS Code replaces [start, end) so we use line=orig_line_count, char=0
-            // which is one past the last line — equivalent to "whole document".
-            int orig_line_count = 0;
-            for (char c : original) if (c == '\n') orig_line_count++;
-
-            // Escape formatted string for JSON
-            std::ostringstream esc;
-            for (char ch : formatted) {
-                if (ch == '"') esc << "\\\"";
-                else if (ch == '\\') esc << "\\\\";
-                else if (ch == '\n') esc << "\\n";
-                else if (ch == '\r') esc << "\\r";
-                else if (ch == '\t') esc << "\\t";
-                else esc << ch;
-            }
-
-            std::string resp =
-                "{\"jsonrpc\":\"2.0\",\"id\":" + (id.empty() ? "1" : id) + ","
-                "\"result\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},"
-                "\"end\":{\"line\":" + std::to_string(orig_line_count + 1) + ",\"character\":0}},\"newText\":\"" + esc.str() + "\"}]}";
-            send_rpc(out, resp);
-        } else if (method == "textDocument/hover") {
-            std::string uri = extract_json_field(req, "uri");
-            std::string line_str = extract_json_field(req, "line");
-            std::string char_str = extract_json_field(req, "character");
-            size_t target_line = line_str.empty() ? 0 : std::stoul(line_str);
-            size_t target_char = char_str.empty() ? 0 : std::stoul(char_str);
-
-            std::string hover_text = "**Raven Language Server**\\n\\nType-inferred expression";
-            if (documents.find(uri) != documents.end()) {
-                std::string word = extract_word_at_pos(documents[uri], target_line, target_char);
-                if (!word.empty()) {
-                    std::string doc = get_hover_documentation(word);
-                    if (!doc.empty()) {
-                        hover_text = doc;
-                    } else {
-                        hover_text = "### `" + word + "`\\n\\nRaven identifier";
-                    }
-                }
-            }
-
-            std::string resp =
-                "{\"jsonrpc\":\"2.0\",\"id\":" + (id.empty() ? "1" : id) + ","
-                "\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"" + hover_text + "\"}}}";
-            send_rpc(out, resp);
-        } else if (method == "textDocument/codeAction") {
-            std::string uri = extract_json_field(req, "uri");
-            static const std::vector<std::string> known_symbols = {
-                "class", "this", "print", "println", "len", "abs", "sort_arr", "format", "to_json", "parse_json",
-                "map", "filter", "reduce", "keys", "values", "is",
-                "unique", "slice", "regex_match", "http_get", "spawn", "chan_create",
-                "chan_send", "chan_recv", "chan_close", "let", "fn", "struct", "match",
-                "return", "if", "else", "while", "for", "import", "loop", "true", "false"
-            };
-
-            std::string word = "";
-            size_t undef_pos = req.find("Undefined variable '");
-            if (undef_pos != std::string::npos) {
-                undef_pos += 20;
-                size_t end_quote = req.find("'", undef_pos);
-                if (end_quote != std::string::npos) {
-                    word = req.substr(undef_pos, end_quote - undef_pos);
-                }
-            }
-
-            std::ostringstream actions_json;
-            actions_json << "{\"jsonrpc\":\"2.0\",\"id\":" << (id.empty() ? "1" : id) << ",\"result\":[";
-
-            if (!word.empty()) {
-                std::string best_match;
-                int best_dist = 4;
-                for (const auto& sym : known_symbols) {
-                    int dist = levenshtein_distance(word, sym);
-                    if (dist < best_dist) {
-                        best_dist = dist;
-                        best_match = sym;
-                    }
-                }
-
-                if (!best_match.empty()) {
-                    actions_json << "{"
-                                 << "\"title\":\"Change '" << word << "' to '" << best_match << "'\","
-                                 << "\"kind\":\"quickfix\","
-                                 << "\"isPreferred\":true,"
-                                 << "\"edit\":{"
-                                 << "\"changes\":{\"" << uri << "\":[{"
-                                 << "\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":" << word.size() << "}},"
-                                 << "\"newText\":\"" << best_match << "\""
-                                 << "}]}}"
-                                 << "}";
-                }
-            }
-
-            actions_json << "]}";
-            send_rpc(out, actions_json.str());
-        } else if (method == "shutdown") {
-            send_rpc(out, "{\"jsonrpc\":\"2.0\",\"id\":" + (id.empty() ? "1" : id) + ",\"result\":null}");
-        } else if (method == "exit") {
-            break;
+            respond(out,id,completions(declarations));
         }
+        else if(method=="textDocument/formatting"){
+            if(!is_request)continue;
+            auto edits=arr();
+            if(auto it=documents.find(uri);it!=documents.end()){
+                FormattingOptions options;options.max_output_bytes=4*1024*1024;
+                const auto& supplied=field(params,"options");
+                if(has(params,"options")&&!supplied.is_map()){
+                    rpc_error(out,id,-32602,"Invalid formatting options");continue;
+                }
+                if(has(supplied,"tabSize")){
+                    const auto tab=number_field(supplied,"tabSize");
+                    if(!tab||*tab<1||*tab>32){rpc_error(out,id,-32602,"tabSize must be an integer from 1 to 32");continue;}
+                    options.tab_size=*tab;
+                }
+                if(has(supplied,"insertSpaces")){
+                    const auto& spaces=field(supplied,"insertSpaces");
+                    if(!spaces.is_bool()){rpc_error(out,id,-32602,"insertSpaces must be boolean");continue;}
+                    options.insert_spaces=spaces.as_bool();
+                }
+                auto formatted=Formatter::format(it->second.text,options);
+                if(formatted!=it->second.text){
+                    auto l=static_cast<std::size_t>(std::count(it->second.text.begin(),it->second.text.end(),'\n'));
+                    auto line=line_at(it->second.text,l);
+                    edits.as_array()->push_back(obj({{"range",range(0,0,l,utf16_count(line,line.size()))},{"newText",Value(std::move(formatted))}}));
+                }
+            }
+            respond(out,id,edits);
+        }
+        else if(method=="textDocument/hover"){if(!is_request)continue;Value result;auto it=documents.find(uri);const auto& pos=field(params,"position");auto l=number_field(pos,"line"),c=number_field(pos,"character");if(it!=documents.end()&&l&&c){auto word=word_at(it->second.text,*l,*c);if(!word.empty()){auto doc=get_hover_documentation(word);if(doc.empty())doc="### `"+word+"`\n\nRaven identifier";else{try{doc=json::decode("\""+doc+"\"").as_string();}catch(const std::exception&){}}
+            result=obj({{"contents",obj({{"kind",Value("markdown")},{"value",Value(doc)}})}});}}respond(out,id,result);}
+        // The old code action fabricated edits at line zero. Do not offer
+        // an edit unless a future provider can prove its precise range.
+        else if(method=="textDocument/documentSymbol"){if(is_request){auto it=documents.find(uri);respond(out,id,it==documents.end()?arr():document_symbols(uri,it->second.text));}}
+        else if(method=="textDocument/codeAction"){if(is_request)respond(out,id,arr());}
+        else if(is_request)rpc_error(out,id,-32601,"Method not found");
     }
 }
-
 } // namespace raven

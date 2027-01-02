@@ -1,0 +1,47 @@
+// A two-cell RGBA sprite atlas, one batch of scaled/flipped sprites.
+let atlas=gfx_canvas(32,16);
+gfx_clear_rgba(atlas,0,0,0,0);
+let y=0;
+while y<16 {
+    let x=0;
+    while x<16 {
+        if abs(x-7)+abs(y-7)<=7 {
+            gfx_pixel_rgba(atlas,x,y,45+x*11,190-y*4,225,230);
+        }
+        if x>=2&&x<=13&&y>=2&&y<=13 {
+            gfx_pixel_rgba(atlas,x+16,y,230,70+x*8,95+y*7,90+x*10);
+        }
+        x+=1;
+    }
+    y+=1;
+}
+let frame=gfx_canvas(520,240);
+gfx_clear(frame,13,21,35);
+let by=0;
+while by<240 {
+    let bx=0;
+    while bx<520 {
+        if ((int(bx/20)+int(by/20))%2==0) {gfx_rect(frame,bx,by,20,20,24,38,58);}
+        bx+=20;
+    }
+    by+=20;
+}
+gfx_blit_sprites(frame,atlas,[
+    [0,0,16,16,24,40,96,96,255],
+    [0,0,16,16,144,40,96,96,255,true,false],
+    [16,0,16,16,264,40,96,96,255],
+    [16,0,16,16,384,40,96,96,255,false,true],
+    [0,0,16,16,190,136,104,104,230],
+    [16,0,16,16,235,136,104,104,180,true,false]
+]);
+gfx_text(frame,24,18,"ATLAS / RGBA SPRITE BATCH",2,216,236,246);
+gfx_text(frame,24,144,"SCALE",1,225,240,245);
+gfx_text(frame,145,144,"FLIP X",1,225,240,245);
+gfx_text(frame,265,144,"ALPHA",1,225,240,245);
+gfx_text(frame,385,144,"FLIP Y",1,225,240,245);
+let blend=gfx_canvas(1,1);
+gfx_clear_rgba(blend,0,0,255,128);
+gfx_blit_sprites(blend,atlas,[[7,7,1,1,0,0,1,1,128]]);
+println(gfx_get_pixel_rgba(atlas,0,0),gfx_get_pixel_rgba(blend,0,0));
+println(gfx_save_ppm(frame,"raven-sprite-atlas.ppm"));
+gfx_close(blend);gfx_close(atlas);gfx_close(frame);

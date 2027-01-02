@@ -5,84 +5,151 @@ import "stdlib/net/http/headers";
 import "stdlib/net/http/cookies";
 import "stdlib/strings";
 
-fn parse_http_request(raw_data) {
-    if (len(raw_data) == 0) { return nil; }
+// Bounded HTTP/1.x connection-close request framing. The server accepts
+// ordinary Content-Length bodies only; other transfer modes are not implemented.
+let HTTP_MAX_HEADER_BYTES = 16384;
+let HTTP_MAX_BODY_BYTES = 1048576;
+let HTTP_MAX_HEADERS = 128;
+let HTTP_MAX_READ_CHUNKS = 4096;
 
-    let header_sep = "\r\n\r\n";
-    let sep_len = 4;
-    let body_pos = index_of(raw_data, header_sep);
-    if (body_pos == -1) {
-        header_sep = "\n\n";
-        sep_len = 2;
-        body_pos = index_of(raw_data, header_sep);
+fn http_valid_token(s) {
+    if (len(s) == 0) { return false; }
+    let allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~";
+    let i = 0;
+    while (i < len(s)) {
+        if (index_of(allowed, slice(s,i,i+1)) == -1) { return false; }
+        i += 1;
     }
+    return true;
+}
 
-    let header_part = "";
-    let body_part = "";
-    if (body_pos != -1) {
-        header_part = slice(raw_data, 0, body_pos);
-        body_part = slice(raw_data, body_pos + sep_len, len(raw_data));
-    } else {
-        header_part = raw_data;
+fn http_body_length(value) {
+    if (len(value) == 0 || len(value) > 10) { return nil; }
+    let n = 0;
+    let i = 0;
+    while (i < len(value)) {
+        let digit = index_of("0123456789", slice(value,i,i+1));
+        if (digit < 0) { return nil; }
+        n = n*10 + digit;
+        if (n > HTTP_MAX_BODY_BYTES) { return nil; }
+        i += 1;
     }
+    return n;
+}
 
-    let lines = split(header_part, "\n");
-    if (len(lines) == 0) { return nil; }
-
-    let req_line = trim(lines[0]);
-    let req_parts = split(req_line, " ");
-    if (len(req_parts) < 2) { return nil; }
-
-    let method = to_upper(req_parts[0]);
-    let full_url = req_parts[1];
-    let path = full_url;
-    let query_string = "";
-    let qmark = index_of(full_url, "?");
-    if (qmark != -1) {
-        path = slice(full_url, 0, qmark);
-        query_string = slice(full_url, qmark + 1, len(full_url));
-    }
-
-    let req_headers = new_headers();
+fn http_parse_head(header, line_sep) {
+    if (len(header) > HTTP_MAX_HEADER_BYTES) { return nil; }
+    let lines = split(header,line_sep);
+    if (len(lines) < 1 || len(lines) > HTTP_MAX_HEADERS+1) { return nil; }
+    if (contains(lines[0],"\r") || contains(lines[0],"\n")) { return nil; }
+    let parts = split(lines[0]," ");
+    if (len(parts) != 3 || !http_valid_token(parts[0]) || len(parts[1]) == 0 ||
+        (parts[2] != "HTTP/1.1" && parts[2] != "HTTP/1.0")) { return nil; }
+    let target = parts[1];
+    if (contains(target,"\r") || contains(target,"\n") || contains(target,"\t")) { return nil; }
+    let headers = new_headers();
+    let length = nil;
     let i = 1;
     while (i < len(lines)) {
-        let line = trim(lines[i]);
-        if (len(line) > 0) {
-            let colon = index_of(line, ":");
-            if (colon != -1) {
-                let hname = trim(slice(line, 0, colon));
-                let hval = trim(slice(line, colon + 1, len(line)));
-                header_set(req_headers, hname, hval);
-            }
+        let line = lines[i];
+        if (contains(line,"\r") || contains(line,"\n")) { return nil; }
+        let colon = index_of(line,":");
+        if (colon <= 0) { return nil; }
+        let name = slice(line,0,colon);
+        if (!http_valid_token(name)) { return nil; }
+        name = to_lower(name);
+        let value = trim(slice(line,colon+1,len(line)));
+        if (name == "transfer-encoding") { return nil; }
+        if (name == "content-length") {
+            if (length != nil) { return nil; }
+            length = http_body_length(value);
+            if (length == nil) { return nil; }
         }
-        i = i + 1;
+        header_set(headers,name,value);
+        i += 1;
     }
+    return {method:to_upper(parts[0]),url:target,headers:headers,length:length};
+}
 
-    let cookies = {};
-    if (header_has(req_headers, "cookie")) {
-        cookies = parse_cookies(header_get(req_headers, "cookie", ""));
+fn http_finish_request(head,body) {
+    let query_string="";
+    let path=head.url;
+    let qmark=index_of(path,"?");
+    if (qmark != -1) {
+        query_string=slice(path,qmark+1,len(path));
+        path=slice(path,0,qmark);
     }
-
-    let parsed_json = nil;
-    let ctype = header_get(req_headers, "content-type", "");
-    if (contains(ctype, "application/json") && len(body_part) > 0) {
-        try {
-            parsed_json = parse_json(body_part);
-        } catch (e) {
-            parsed_json = nil;
-        }
+    let cookies={};
+    if (header_has(head.headers,"cookie")) {
+        cookies=parse_cookies(header_get(head.headers,"cookie",""));
     }
+    let parsed_json=nil;
+    let ctype=header_get(head.headers,"content-type","");
+    if (contains(to_lower(ctype),"application/json") && len(body)>0) {
+        try { parsed_json=parse_json(body); } catch (e) { parsed_json=nil; }
+    }
+    return {method:head.method,url:head.url,path:path,query:query_string,
+            headers:head.headers,body:body,cookies:cookies,json:parsed_json};
+}
 
-    return {
-        method: method,
-        url: full_url,
-        path: path,
-        query: query_string,
-        headers: req_headers,
-        body: body_part,
-        cookies: cookies,
-        json: parsed_json
-    };
+// Parse a complete in-memory request supplied by an application. For
+// compatibility, a complete body supplied directly may omit Content-Length.
+// The socket reader below does not infer unframed bodies from TCP reads.
+fn parse_http_request(raw_data) {
+    if (len(raw_data)>HTTP_MAX_HEADER_BYTES+HTTP_MAX_BODY_BYTES+4) { return nil; }
+    let pos=index_of(raw_data,"\r\n\r\n");
+    let line_sep="\r\n";
+    let sep_len=4;
+    if (pos == -1) { pos=index_of(raw_data,"\n\n");line_sep="\n";sep_len=2; }
+    if (pos == -1) { return nil; }
+    let head=http_parse_head(slice(raw_data,0,pos),line_sep);
+    if (head == nil) { return nil; }
+    let body=slice(raw_data,pos+sep_len,len(raw_data));
+    if (len(body)>HTTP_MAX_BODY_BYTES||(head.length != nil && len(body)!=head.length)) { return nil; }
+    return http_finish_request(head,body);
+}
+
+// Read exactly one framed request, regardless of how TCP divides the data.
+// Apply one total monotonic deadline to both header and body.
+fn read_http_request(conn,timeout_ms) {
+    if (timeout_ms<1 || timeout_ms>60000) { return nil; }
+    let deadline=clock()+timeout_ms/1000;
+    let header="";
+    let pos=-1;
+    let reads=0;
+    while (pos == -1) {
+        reads+=1;
+        if (reads>HTTP_MAX_READ_CHUNKS) { return nil; }
+        let remaining=int((deadline-clock())*1000);
+        if (remaining <= 0 || !conn.poll(remaining)) { return nil; }
+        let chunk=conn.read(4096);
+        if (len(chunk)==0) { return nil; }
+        header=header+chunk;
+        pos=index_of(header,"\r\n\r\n");
+        if (pos>HTTP_MAX_HEADER_BYTES || (pos == -1 && len(header)>HTTP_MAX_HEADER_BYTES+3)) { return nil; }
+    }
+    let head=http_parse_head(slice(header,0,pos),"\r\n");
+    if (head == nil) { return nil; }
+    let expected=head.length;
+    if (expected == nil) { expected=0; }
+    let first=slice(header,pos+4,len(header));
+    let received=len(first);
+    if (received>expected) { return nil; }
+    let chunks=[first];
+    while (received<expected) {
+        reads+=1;
+        if (reads>HTTP_MAX_READ_CHUNKS) { return nil; }
+        let remaining=int((deadline-clock())*1000);
+        if (remaining <= 0 || !conn.poll(remaining)) { return nil; }
+        let request_bytes=expected-received;
+        if (request_bytes>4096) { request_bytes=4096; }
+        let chunk=conn.read(request_bytes);
+        if (len(chunk)==0) { return nil; }
+        received+=len(chunk);
+        if (received>expected) { return nil; }
+        push(chunks,chunk);
+    }
+    return http_finish_request(head,join(chunks,""));
 }
 
 fn create_http_response_builder(conn) {
@@ -100,19 +167,28 @@ fn create_http_response_builder(conn) {
     };
 
     res.set_header = fn(name, value) {
-        header_set(res.headers, name, value);
+        let text=str(value);
+        if (!http_valid_token(name) || contains(text,"\r") || contains(text,"\n") || to_lower(name)=="transfer-encoding") {
+            throw "Invalid or unsupported HTTP response header";
+        }
+        header_set(res.headers,name,text);
         return res;
     };
 
     res.send = fn(body) {
         if (res.sent) { return -1; }
-        res.sent = true;
-
         let b = str(body);
         let s_code = res.status_code;
+        if (type(s_code)!="number" || s_code<200 || s_code>599 || int(s_code)!=s_code) { throw "Invalid HTTP status"; }
         let s_text = status_text(s_code);
+        header_set(res.headers,"Connection","close");
 
-        header_set(res.headers, "Content-Length", str(len(b)));
+        if (s_code==STATUS_NO_CONTENT || s_code==STATUS_NOT_MODIFIED) {
+            b="";
+            map_delete(res.headers,"content-length");
+        } else {
+            header_set(res.headers, "Content-Length", str(len(b)));
+        }
         if (!header_has(res.headers, "content-type")) {
             header_set(res.headers, "Content-Type", "text/plain; charset=utf-8");
         }
@@ -122,11 +198,16 @@ fn create_http_response_builder(conn) {
         let i = 0;
         while (i < len(h_keys)) {
             let k = h_keys[i];
-            resp_str = resp_str + k + ": " + str(res.headers[k]) + "\r\n";
+            let value=str(res.headers[k]);
+            if (!http_valid_token(k) || contains(value,"\r") || contains(value,"\n") || to_lower(k)=="transfer-encoding") {
+                throw "Invalid or unsupported HTTP response header";
+            }
+            resp_str = resp_str + k + ": " + value + "\r\n";
             i = i + 1;
         }
         resp_str = resp_str + "\r\n" + b;
 
+        res.sent=true;
         return conn.write(resp_str);
     };
 
@@ -148,6 +229,7 @@ fn create_http_server() {
     srv.routes = {}; // method:path -> handler
     srv.middlewares = [];
     srv.tcp_server = nil;
+    srv.request_timeout_ms=5000;
 
     srv.use = fn(middleware_fn) {
         push(srv.middlewares, middleware_fn);
@@ -177,10 +259,9 @@ fn create_http_server() {
     };
 
     srv.handle_conn = fn(conn) {
-        let raw = conn.read(65536);
-        let req = parse_http_request(raw);
         let res = create_http_response_builder(conn);
-
+        try {
+        let req = read_http_request(conn,srv.request_timeout_ms);
         if (req == nil) {
             res.status(STATUS_BAD_REQUEST).send("Bad Request");
             conn.close();
@@ -210,10 +291,21 @@ fn create_http_server() {
             }
         }
 
+        if (!res.sent) {
+            if (res.status_code==STATUS_OK) { res.status(STATUS_NO_CONTENT); }
+            res.send("");
+        }
+        } catch (err) {
+            if (!res.sent) {
+                try { create_http_response_builder(conn).status(STATUS_INTERNAL_SERVER_ERROR).send("Internal Server Error"); }
+                catch (send_error) {}
+            }
+        }
         conn.close();
     };
 
     srv.listen = fn(host, port) {
+        if (srv.tcp_server!=nil) { return false; }
         srv.tcp_server = tcp_listen(host, port);
         return srv.tcp_server != nil;
     };

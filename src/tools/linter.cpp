@@ -1,4 +1,5 @@
 #include "raven/linter.hpp"
+#include "raven/runtime/declared_type.hpp"
 #include <sstream>
 
 namespace raven {
@@ -97,42 +98,14 @@ void Linter::visit(const VarDeclStmt& stmt) {
         if (auto* lit = dynamic_cast<const LiteralExpr*>(stmt.initializer.get())) {
             const auto& val = lit->value;
             const auto& t = stmt.type_annotation;
-            bool type_mismatch = false;
-            std::string actual_type = "unknown";
-
-            if (t == "Int" || t == "Number" || t == "Float" || t == "Double") {
-                if (!val.is_number()) {
-                    type_mismatch = true;
-                    actual_type = val.is_string() ? "String" : (val.is_bool() ? "Bool" : "Object");
-                }
-            } else if (t == "String" || t == "str") {
-                if (!val.is_string()) {
-                    type_mismatch = true;
-                    actual_type = val.is_number() ? "Number" : (val.is_bool() ? "Bool" : "Object");
-                }
-            } else if (t == "Bool" || t == "bool") {
-                if (!val.is_bool()) {
-                    type_mismatch = true;
-                    actual_type = val.is_number() ? "Number" : (val.is_string() ? "String" : "Object");
-                }
-            } else if (t == "Array" || t == "List") {
-                if (!val.is_array()) {
-                    type_mismatch = true;
-                    actual_type = val.is_number() ? "Number" : (val.is_string() ? "String" : "Object");
-                }
-            } else if (t == "Map" || t == "Dict") {
-                if (!val.is_map()) {
-                    type_mismatch = true;
-                    actual_type = val.is_number() ? "Number" : (val.is_string() ? "String" : "Object");
-                }
-            }
-
-            if (type_mismatch) {
+            // Use exactly the same declaration rules as all runtime
+            // backends. Nil and user-defined names remain permissible;
+            // only a mismatch provable from this literal is an error.
+            if (!declared_type_accepts(t,val)) {
                 issues_.push_back(LintIssue{
-                    LintSeverity::Warning,
-                    "Type mismatch: variable '" + stmt.name.lexeme + "' declared as '" + t + "' but initialized with '" + actual_type + "'",
-                    stmt.name.line,
-                    stmt.name.column
+                    LintSeverity::Error,
+                    "Type mismatch: variable '" + stmt.name.lexeme + "' declared as '" + t + "' but initialized with '" + val.type_name() + "'",
+                    stmt.name.line,stmt.name.column
                 });
             }
         }

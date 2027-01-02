@@ -1,0 +1,28 @@
+// Headless preview of the reusable native widget painter and focus state.
+let W=640;let H=360;
+let t=gfx_ui_create(["column",0,0,0,20,10]);
+let title=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);
+let subtitle=gfx_ui_add(t,0,["leaf",0,26,0,0,0]);
+let body=gfx_ui_add(t,0,["column",0,0,1,12,8]);
+let a=gfx_ui_add(t,body,["leaf",0,44,0,0,0]);
+let b=gfx_ui_add(t,body,["leaf",0,44,0,0,0]);
+let c=gfx_ui_add(t,body,["leaf",0,44,0,0,0]);
+let status=gfx_ui_add(t,body,["leaf",0,0,1,0,0]);
+gfx_ui_widget(t,title,["label","RAVEN UI / CONTROLS",true,false]);
+gfx_ui_widget(t,subtitle,["label","NATIVE FOCUS + CACHED PAINT",true,false]);
+gfx_ui_widget(t,body,["panel","",true,false]);
+gfx_ui_widget(t,a,["button","Run task",true,false]);
+gfx_ui_widget(t,b,["checkbox","Save automatically",true,false]);
+gfx_ui_widget(t,c,["button","Disabled",false,false]);
+gfx_ui_widget(t,status,["label","Tab / Shift+Tab / Space / Enter",true,false]);
+gfx_ui_layout(t,W,H);
+let r=gfx_ui_rect(t,b);
+let input={"mouse_x":r[0]+10,"mouse_y":r[1]+10,"left_press_x":r[0]+10,"left_press_y":r[1]+10,"mouse_pressed":1};
+let event=gfx_ui_dispatch(t,input,0,false);
+let frame=gfx_canvas(W,H);
+println(event.checked);
+println(gfx_ui_render(t,frame,false));
+println(gfx_ui_render(t,frame,false));
+println(gfx_ui_stats(t).widgets);
+println(gfx_save_ppm(frame,"raven-ui-controls.ppm"));
+gfx_close(frame);gfx_ui_close(t);

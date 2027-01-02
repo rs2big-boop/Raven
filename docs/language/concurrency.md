@@ -27,10 +27,14 @@ go(fn() {
 });
 ```
 
+Completed runtime worker threads are opportunistically joined during
+subsequent submissions so long-lived applications do not retain a thread
+handle for every completed task.
+
 ### 2. Channels (`create_channel`)
 Thread-safe queues for cross-task communication:
 ```raven
-// Unbuffered channel (capacity 0) or buffered channel (capacity > 0)
+// Unbounded queue (capacity 0) or bounded buffered queue (capacity > 0)
 let ch = create_channel(5);
 
 // Send message
@@ -46,9 +50,17 @@ if (timed_msg == nil) {
     print("Channel receive timed out");
 }
 
-// Close channel
+// Close for sends; drain remaining messages before releasing the handle.
 ch.close();
+ch.release();
 ```
+
+Queued values remain GC roots, including cyclic values and closures. Waiting
+for a channel parks the current registered mutator only during the blocking
+wait, then resumes before dequeuing or mutating messages. A timeout must be
+an integer from 0 to 86400000 ms. Channel IDs are positive exact integers;
+capacity 0 means unbounded, not a rendezvous channel. Closing wakes waiters
+and preserves queued values. Call `release()` when the closed queue is empty.
 
 ### 3. WaitGroups (`create_wait_group`)
 Coordinate completion across multiple parallel workers:
@@ -80,3 +92,12 @@ mu.lock();
 shared_counter = shared_counter + 1;
 mu.unlock();
 ```
+
+### Background interpreter session lifetime
+
+Runtime-owned `spawn` and `async` workers retain their original global environment
+while queued or executing, including nested workers. Destroying the originating
+interpreter in an embedding host therefore does not erase globals used by its
+already-started workers. The last internal session reference clears owned globals;
+caller-supplied C++ environments remain caller-owned. This does not cancel tasks
+or guarantee that detached tasks can finish during process shutdown.

@@ -1,0 +1,57 @@
+// Compare flat and area-weighted smooth lighting on identical mesh instances.
+// Default headless image; RAVEN_SMOOTH_GALLERY_WINDOW=1 enables SDL controls.
+let window=get_env("RAVEN_SMOOTH_GALLERY_WINDOW")=="1";
+let page=nil;if window{page=gfx_open("Raven / Lighting Studio",824,474);}else{page=gfx_canvas(824,474);}
+let left=gfx_canvas(386,320);let right=gfx_canvas(386,320);
+let mesh=gfx_mesh3_sphere(1,24,16,121,199,219);
+let angle=0.28;let ambient=0.24;
+let light=[-1,1,-2.3];
+fn instances(){
+    return [[[0.76,0.76,0.76],[angle,0.15,0],[-1.5,0,0]],
+        [[0.85,1.1,0.85],[-0.2,angle,0.1],[0,0,-0.4]],
+        [[-0.75,0.8,0.75],[0.3,-angle,-0.12],[1.5,0,0]]];
+}
+fn draw(){
+    gfx_clear(page,15,25,39);gfx_clear(left,27,43,57);gfx_clear(right,27,43,57);
+    gfx_camera_ortho(left,[0,0,-7],[0,0,0],[0,1,0],5.0,0.1,50);
+    gfx_camera_ortho(right,[0,0,-7],[0,0,0],[0,1,0],5.0,0.1,50);
+    let rows=instances();
+    gfx_mesh3_draw_batch_lit(left,mesh,rows,light,ambient);
+    gfx_mesh3_draw_batch_smooth_lit(right,mesh,rows,light,ambient);
+    gfx_text(page,22,15,"RAVEN / LIGHTING STUDIO",3,164,226,219);
+    gfx_text(page,22,49,"Same retained mesh, transforms, light and depth",2,181,199,217);
+    gfx_rounded_rect_rgba(page,20,83,386,42,10,39,58,73,255);
+    gfx_rounded_rect_rgba(page,418,83,386,42,10,39,58,73,255);
+    gfx_text(page,33,94,"FLAT FACE NORMALS",2,214,230,238);
+    gfx_text(page,431,94,"SMOOTH VERTEX NORMALS",2,214,230,238);
+    gfx_blit(page,left,20,124,255);gfx_blit(page,right,418,124,255);
+    gfx_rect(page,20,420,386,24,37,55,69);gfx_rect(page,418,420,386,24,37,55,69);
+    gfx_text(page,30,428,"PER FACE / LAMBERT",1,182,204,217);
+    gfx_text(page,428,428,"PER VERTEX / GOURAUD",1,182,204,217);
+    gfx_text(page,213,428,"RIGHT: MIRRORED",1,153,182,199);gfx_text(page,611,428,"RIGHT: MIRRORED",1,153,182,199);
+    gfx_text(page,22,455,"ARROWS: ROTATE   SPACE: AMBIENT    R: RESET   ESC: EXIT",1,157,183,198);
+    gfx_present(page);
+}
+draw();
+if window{
+    let running=true;
+    while running{
+        let input=gfx_poll(page);
+        if input.quit||gfx_key(page,"Escape"){running=false;continue;}
+        let changed=false;
+        if gfx_key(page,"Left"){angle-=0.025;changed=true;}
+        if gfx_key(page,"Right"){angle+=0.025;changed=true;}
+        if gfx_key_pressed(page,"Space"){if ambient==0.24{ambient=0.55;}else{ambient=0.24;}changed=true;}
+        if gfx_key_pressed(page,"R"){angle=0.28;ambient=0.24;changed=true;}
+        if changed{draw();}else if input.exposed{gfx_present(page);}
+        sleep(12);
+    }
+}else{
+    let d=0;let y=0;while y<320{let x=0;while x<386{
+        if gfx_get_pixel(left,x,y)!=gfx_get_pixel(right,x,y){d+=1;}x+=4;
+    }y+=4;}
+    assert(d>100,"different face and vertex shading");
+    println(d>100,gfx_save_ppm(page,"raven-lighting-studio.ppm"));
+}
+gfx_mesh3_close(mesh);gfx_close(left);gfx_close(right);gfx_close(page);
+if !window{println(gfx_mesh_resources().count);}

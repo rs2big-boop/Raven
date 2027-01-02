@@ -1,0 +1,37 @@
+// Rotating solid cube. Arrow keys adjust rotation; Escape closes the window.
+let frame = gfx_open("Raven 3D Cube", 640, 480);
+gfx_camera(frame, [3,3,-6], [0,0,0], [0,1,0], 48,0.1,100);
+let points = [
+    [-1,-1,-1], [1,-1,-1], [1,1,-1], [-1,1,-1],
+    [-1,-1,1], [1,-1,1], [1,1,1], [-1,1,1]
+];
+let faces = [
+    [0,1,2,3], [4,5,6,7], [0,4,7,3],
+    [1,5,6,2], [0,1,5,4], [3,2,6,7]
+];
+let colors = [[64,156,220],[200,80,90],[42,120,180],[56,180,170],[68,75,130],[240,180,70]];
+let angle = 0;
+let tilt = -0.22;
+let running = true;
+while (running) {
+    let input = gfx_poll(frame);
+    if (input.quit || gfx_key(frame,"Escape")) { running = false; continue; }
+    if (gfx_key(frame,"Left")) { angle = angle - 0.04; }
+    else { angle = angle + 0.015; }
+    if (gfx_key(frame,"Right")) { angle = angle + 0.055; }
+    if (gfx_key(frame,"Up")) { tilt = tilt + 0.02; }
+    if (gfx_key(frame,"Down")) { tilt = tilt - 0.02; }
+    gfx_clear(frame,15,23,42);
+    let vertices = [];
+    for (let point in points) { push(vertices, gfx_rotate3(gfx_rotate3(point,1,angle),0,tilt)); }
+    let i = 0;
+    while (i < len(faces)) {
+        let f = faces[i]; let c = colors[i];
+        gfx_triangle3(frame,vertices[f[0]],vertices[f[1]],vertices[f[2]],c[0],c[1],c[2]);
+        gfx_triangle3(frame,vertices[f[0]],vertices[f[2]],vertices[f[3]],c[0],c[1],c[2]);
+        i = i + 1;
+    }
+    gfx_present(frame);
+    sleep(1);
+}
+gfx_close(frame);

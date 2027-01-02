@@ -4,25 +4,56 @@
 #include <iomanip>
 #include <iostream>
 #include <string>
+#include <stdexcept>
+#include <thread>
 #include <vector>
 
 #include "raven/value.hpp"
+#include "raven/runtime/builtin_kind.hpp"
 #include "raven/vm/stack_map.hpp"
 
 namespace raven {
 
 class Chunk;
 
+// Internal stack-cell value: only local/upvalue operations expose its
+// contents. A captured slot owns a cell until it leaves scope; closures
+// retain the same cell, so no raw pointer into the growing stack is stored.
+class BytecodeCell : public Callable {
+public:
+    explicit BytecodeCell(Value value):value_(std::move(value)){}
+    int arity()const override{return 0;}
+    Value call(Interpreter&,const std::vector<Value>&)override{
+        throw std::runtime_error("Cannot invoke an internal lexical cell.");
+    }
+    std::string to_string()const override{return "<lexical cell>";}
+    Value& value(){return value_;}
+    const Value& value()const{return value_;}
+    Value* gc_lexical_slot() noexcept override{return &value_;}
+    void trace_gc_references(const ValueTracer& visit,const EnvironmentTracer&)const override{visit(value_);}
+private:
+    Value value_;
+};
+
 class BytecodeFunction : public Callable {
 public:
-    BytecodeFunction(std::string name, int arity, size_t entry_ip, const Chunk* chunk = nullptr)
-        : name_(std::move(name)), arity_(arity), entry_ip_(entry_ip), chunk_(chunk) {}
+    BytecodeFunction(std::string name,int arity,size_t entry_ip,const Chunk* chunk=nullptr,
+                     std::vector<std::shared_ptr<BytecodeCell>> captures={})
+        : name_(std::move(name)),arity_(arity),entry_ip_(entry_ip),chunk_(chunk),captures_(std::move(captures)),
+          owner_(captures_.empty()?std::thread::id{}:std::this_thread::get_id()) {}
 
     int arity() const override { return arity_; }
     size_t entry_ip() const { return entry_ip_; }
     const std::string& name() const { return name_; }
     const Chunk* chunk() const { return chunk_; }
     void set_chunk(const Chunk* ch) { chunk_ = ch; }
+    const auto& captures()const{return captures_;}
+    bool may_invoke_on_current_thread()const{return captures_.empty()||owner_==std::this_thread::get_id();}
+    void trace_gc_references(const ValueTracer& visit,const EnvironmentTracer&)const override{
+        // Trace the identity of the shared cell as well as its value;
+        // cell-only reference cycles otherwise have no tracked vertex.
+        for(const auto& cell:captures_)if(cell)visit(Value(cell));
+    }
 
     Value call(Interpreter&, const std::vector<Value>&) override;
 
@@ -35,83 +66,99 @@ private:
     int arity_;
     size_t entry_ip_;
     const Chunk* chunk_ = nullptr;
+    std::vector<std::shared_ptr<BytecodeCell>> captures_;
+    std::thread::id owner_;
 };
 
+// These numeric IDs are the version 2 wire format. Append new instructions;
+// never renumber or reuse a shipped ID without a format-version change.
 enum class OpCode : uint8_t {
-    Constant,
-    ConstantLong,  // 3-byte index (big-endian 24-bit) — supports up to 16M constants
-    Nil,
-    True,
-    False,
+    Constant = 0,
+    ConstantLong = 1,  // 3-byte index (big-endian 24-bit) — supports up to 16M constants
+    Nil = 2,
+    True = 3,
+    False = 4,
 
-    Add,
-    Subtract,
-    Multiply,
-    Divide,
-    Modulo,
+    Add = 5,
+    Subtract = 6,
+    Multiply = 7,
+    Divide = 8,
+    Modulo = 9,
 
-    Equal,
-    NotEqual,
-    Greater,
-    GreaterEqual,
-    Less,
-    LessEqual,
+    Equal = 10,
+    NotEqual = 11,
+    Greater = 12,
+    GreaterEqual = 13,
+    Less = 14,
+    LessEqual = 15,
 
-    Not,
-    Negate,
+    Not = 16,
+    Negate = 17,
 
-    Print,
-    Println,
-    Pop,
+    Print = 18,
+    Println = 19,
+    Pop = 20,
 
-    DefineGlobal,
-    DefineGlobalLong,
-    GetGlobal,
-    GetGlobalLong,
-    SetGlobal,
-    SetGlobalLong,
-    GetLocal,
-    SetLocal,
+    DefineGlobal = 21,
+    DefineGlobalLong = 22,
+    GetGlobal = 23,
+    GetGlobalLong = 24,
+    SetGlobal = 25,
+    SetGlobalLong = 26,
+    GetLocal = 27,
+    SetLocal = 28,
 
-    JumpIfFalse,
-    JumpIfNotNil,
-    Jump,
-    Loop,
+    JumpIfFalse = 29,
+    JumpIfNotNil = 30,
+    Jump = 31,
+    Loop = 32,
 
-    BuildArray,
-    BuildMap,
-    IndexGet,
-    IndexSet,
-    Length,
+    BuildArray = 33,
+    BuildMap = 34,
+    IndexGet = 35,
+    IndexSet = 36,
+    Length = 37,
 
     // Array / Collection / Conversion builtins
-    ArrayPush,
-    ArrayPop,
-    ArrayReverse,
-    MapKeys,
-    MapValues,
-    MapHasKey,
-    TypeOf,
-    ToString,
-    ToNumber,
-    Slice,
+    ArrayPush = 38,
+    ArrayPop = 39,
+    ArrayReverse = 40,
+    MapKeys = 41,
+    MapValues = 42,
+    MapHasKey = 43,
+    TypeOf = 44,
+    ToString = 45,
+    ToNumber = 46,
+    Slice = 47,
 
-    CheckType,
-    Call,
-    Return,
-    CheckTypeLong, // appended to preserve existing opcode numbers
-    BuildArrayLong,
-    BuildMapLong,
-    Dup,
-    Swap,
-    IterationSnapshot,
-    MakeMoved,
-    AssertDeclaredType,
-    IndexGetOptional,
-    PropertyGet,
-    PropertyGetOptional,
-    PropertySet,
-    SliceChecked
+    CheckType = 48,
+    Call = 49,
+    Return = 50,
+    CheckTypeLong = 51, // appended to preserve existing opcode numbers
+    BuildArrayLong = 52,
+    BuildMapLong = 53,
+    Dup = 54,
+    Swap = 55,
+    IterationSnapshot = 56,
+    MakeMoved = 57,
+    AssertDeclaredType = 58,
+    IndexGetOptional = 59,
+    PropertyGet = 60,
+    PropertyGetOptional = 61,
+    PropertySet = 62,
+    SliceChecked = 63,
+    CallCore = 64, // guarded canonical builtin hint; operand is stable CoreBuiltin ID
+    MakeClosure = 65, // 24-bit function constant, 24-bit binary capture-descriptor constant
+    GetUpvalue = 66,
+    SetUpvalue = 67,
+    RebindLocal = 68, // replace the slot, rather than update a captured cell
+    ArrayAppend = 69,
+    ArraySpread = 70,
+    MapInsert = 71,
+    MapSpread = 72,
+    DestructureArrayGet = 73,
+    DestructureMapGet = 74,
+    CheckTypeValue = 75 // dynamic RHS; appended to preserve existing bytecode
 };
 
 class Chunk {
@@ -402,6 +449,31 @@ public:
                 os << std::left << std::setw(18) << "OP_CHECK_TYPE_LONG" << " "
                    << constant << " ('" << constants[constant].to_string() << "')\n";
                 return offset + 4;
+            }
+            case OpCode::MakeClosure: {
+                if(code.size()-static_cast<std::size_t>(offset)<7){os<<"OP_MAKE_CLOSURE (truncated)\n";return static_cast<int>(code.size());}
+                const uint32_t fn=(uint32_t(code[offset+1])<<16)|(uint32_t(code[offset+2])<<8)|code[offset+3];
+                const uint32_t captures=(uint32_t(code[offset+4])<<16)|(uint32_t(code[offset+5])<<8)|code[offset+6];
+                os<<"OP_MAKE_CLOSURE "<<fn<<" captures "<<captures<<"\n";return offset+7;
+            }
+            case OpCode::GetUpvalue:
+            case OpCode::SetUpvalue:
+            case OpCode::RebindLocal: {
+                if(code.size()-static_cast<std::size_t>(offset)<2){os<<"OP_LEXICAL_SLOT (truncated)\n";return static_cast<int>(code.size());}
+                os<<(op==OpCode::GetUpvalue?"OP_GET_UPVALUE":op==OpCode::SetUpvalue?"OP_SET_UPVALUE":"OP_REBIND_LOCAL")
+                  <<" "<<static_cast<int>(code[offset+1])<<"\n";return offset+2;
+            }
+            case OpCode::ArrayAppend: os<<"OP_ARRAY_APPEND\n";return offset+1;
+            case OpCode::ArraySpread: os<<"OP_ARRAY_SPREAD\n";return offset+1;
+            case OpCode::MapInsert: os<<"OP_MAP_INSERT\n";return offset+1;
+            case OpCode::MapSpread: os<<"OP_MAP_SPREAD\n";return offset+1;
+            case OpCode::DestructureArrayGet: os<<"OP_DESTRUCTURE_ARRAY_GET\n";return offset+1;
+            case OpCode::DestructureMapGet: os<<"OP_DESTRUCTURE_MAP_GET\n";return offset+1;
+            case OpCode::CheckTypeValue: os<<"OP_CHECK_TYPE_VALUE\n";return offset+1;
+            case OpCode::CallCore: {
+                const auto kind=code[offset+1];
+                os << "OP_CALL_CORE " << (kind<core_builtin_count?core_builtin_names[kind]:"invalid") << "\n";
+                return offset+2;
             }
             case OpCode::Call: {
                 uint8_t arg_count = code[offset + 1];

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -23,7 +24,8 @@ private:
 
 class Parser {
 public:
-    explicit Parser(std::vector<Token> tokens);
+    explicit Parser(std::vector<Token> tokens, std::uint32_t source_module = ~std::uint32_t{0},
+                    std::string source_dir = {}, std::string root_dir = {});
 
     std::vector<std::shared_ptr<Stmt>> parse();
     std::unique_ptr<Expr> parse_expression();
@@ -86,6 +88,8 @@ private:
     void synchronize();
 
     std::vector<Token> tokens_;
+    std::uint32_t source_module_;
+    std::string source_dir_,root_dir_;
     std::size_t current_ = 0;
     std::vector<std::string> errors_;
     bool allow_arrow_ = true;

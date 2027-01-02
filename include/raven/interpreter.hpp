@@ -13,6 +13,8 @@
 
 namespace raven {
 
+namespace modules {struct SourceBundle;}
+
 struct SandboxConfig {
     bool enabled = false;
     bool allow_shell = false;
@@ -45,6 +47,27 @@ public:
     void execute_block(const std::vector<std::shared_ptr<Stmt>>& statements,
                        std::shared_ptr<Environment> environment);
 
+    // Every active or suspended lexical scope participates in tracing.
+    // A function's closure need not link back to its caller's environment.
+    class EnvironmentScope {
+    public:
+        EnvironmentScope(Interpreter& interp,std::shared_ptr<Environment> next):interp_(interp){
+            interp_.suspended_environments_.push_back(interp_.environment_);
+            interp_.environment_=std::move(next);
+        }
+        ~EnvironmentScope(){restore();}
+        EnvironmentScope(const EnvironmentScope&)=delete;
+        EnvironmentScope& operator=(const EnvironmentScope&)=delete;
+        void restore() noexcept{
+            if(!active_)return;
+            interp_.environment_=std::move(interp_.suspended_environments_.back());
+            interp_.suspended_environments_.pop_back();active_=false;
+        }
+    private:
+        Interpreter& interp_;
+        bool active_=true;
+    };
+
     std::shared_ptr<Environment> globals() const { return globals_; }
     std::shared_ptr<Environment> environment() const { return environment_; }
     std::ostream& out() { return out_; }
@@ -68,6 +91,7 @@ public:
         }
     }
 
+    void set_source_bundle(std::shared_ptr<const modules::SourceBundle> bundle);
     void push_source_file(const std::string& path);
     void pop_source_file();
     bool has_source_dir() const { return !source_dir_stack_.empty(); }
@@ -135,15 +159,20 @@ public:
     void visit(const UsingStmt& stmt) override;
 
 private:
+    struct GlobalLifetime;
+    Interpreter(std::shared_ptr<Environment> globals, std::ostream& out,
+                std::shared_ptr<GlobalLifetime> lifetime);
     void register_builtins();
+    void scan_root_values(const std::function<void(const Value&)>& trace) const;
     void check_number_operands(const Token& op, const Value& left, const Value& right);
     void check_number_operand(const Token& op, const Value& operand);
 
     std::ostream& out_;
     std::shared_ptr<Environment> globals_;
     std::shared_ptr<Environment> environment_;
-    bool owns_globals_ = true;  // false for thread-local interpreters that share globals
+    std::shared_ptr<GlobalLifetime> global_lifetime_;
     std::unordered_set<std::string> imported_modules_;
+    std::shared_ptr<const modules::SourceBundle> source_bundle_;
     std::vector<std::string> source_dir_stack_;
     std::vector<StackFrame> call_stack_;
     std::vector<Value> this_stack_;
@@ -152,6 +181,7 @@ private:
     SandboxConfig sandbox_;
     uint64_t instruction_count_ = 0;
     std::chrono::steady_clock::time_point start_time_;
+    std::vector<std::shared_ptr<Environment>> suspended_environments_;
 };
 
 Value bind_if_method(const Value& receiver, const Value& property);

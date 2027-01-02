@@ -1,0 +1,8 @@
+// Compare one batch with individual draws; identical inputs and output PPM.
+// Run with raven --vm; use a quiet CPU and compare single.ppm/batch.ppm SHA-256.
+let c=gfx_canvas(64,64);let points=[[-0.2,-0.2,0],[0.2,-0.2,0],[0,0.2,0]];let mesh=gfx_mesh3_create(points,[[0,1,2,200,100,80]]);
+let instances=[];for i in range(0,1024){let x=0.1*(i%64)-3.2;let y=0.1*int(i/64)-0.8;push(instances,[[1,1,1],[0,0,0],[x,y,0]]);}
+fn run(c,mesh,instances,batch,path) {let begin=time();for frame in range(0,40){gfx_clear(c,10,20,30);if batch{gfx_mesh3_draw_batch(c,mesh,instances);}else{for instance in instances{gfx_mesh3_draw(c,mesh,instance[0],instance[1],instance[2]);}}}let elapsed=time()-begin;gfx_save_ppm(c,path);return elapsed;}
+run(c,mesh,instances,true,"warm-b.ppm");run(c,mesh,instances,false,"warm-s.ppm");
+for i in range(0,7){if i%2==0{println("single",run(c,mesh,instances,false,"single.ppm"));println("batch",run(c,mesh,instances,true,"batch.ppm"));}else{println("batch",run(c,mesh,instances,true,"batch.ppm"));println("single",run(c,mesh,instances,false,"single.ppm"));}}
+gfx_mesh3_close(mesh);gfx_close(c);

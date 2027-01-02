@@ -1,0 +1,40 @@
+// Play with Left/Right; Escape or the window close button exits.
+// SDL2 runtime library is required for window presentation.
+let window = gfx_open("Raven Paddle", 640, 360);
+let paddle = 270;
+let x = 310;
+let y = 140;
+let dx = 3;
+let dy = 3;
+let score = 0;
+let running = true;
+while (running) {
+    let input = gfx_poll(window);
+    if (input.quit || gfx_key(window, "Escape")) {
+        running = false;
+        continue;
+    }
+    if (gfx_key(window, "Left") && paddle > 0) { paddle = paddle - 5; }
+    if (gfx_key(window, "Right") && paddle < 540) { paddle = paddle + 5; }
+    x = x + dx;
+    y = y + dy;
+    if (x <= 0 || x >= 628) { dx = 0 - dx; }
+    if (y <= 0) { dy = 0 - dy; }
+    if (dy > 0 && y + 12 >= 330 && y < 342 && x + 12 >= paddle && x < paddle + 100) {
+        dy = 0 - dy;
+        score = score + 1;
+        println(score);
+    }
+    if (y > 360) {
+        x = 310;
+        y = 140;
+        dy = 3;
+        score = 0;
+    }
+    gfx_clear(window, 16, 22, 35);
+    gfx_rect(window, paddle, 330, 100, 12, 75, 190, 235);
+    gfx_rect(window, x, y, 12, 12, 255, 180, 64);
+    gfx_present(window);
+    sleep(1);
+}
+gfx_close(window);

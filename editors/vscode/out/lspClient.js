@@ -36,6 +36,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.RavenLanguageClient = void 0;
 const child_process_1 = require("child_process");
 const vscode = __importStar(require("vscode"));
+const rpcFraming_1 = require("./rpcFraming");
 /**
  * Minimal stdio JSON-RPC client for `raven lsp`.
  * Mirrors the cpptools pattern: one language engine process + editor glue.
@@ -46,10 +47,10 @@ class RavenLanguageClient {
         this.process = null;
         this.nextId = 1;
         this.pending = new Map();
-        this.buffer = Buffer.alloc(0);
-        this.contentLength = -1;
+        this.decoder = new rpcFraming_1.RpcFrameDecoder();
+        this.changes = new Map();
         this.ready = false;
-        this.stopping = false;
+        this.generation = 0;
         this.onStatus = null;
         this.diagnostics = vscode.languages.createDiagnosticCollection('raven');
     }
@@ -61,81 +62,105 @@ class RavenLanguageClient {
     }
     async start(command, args = ['lsp']) {
         this.stop();
-        this.stopping = false;
-        this.ready = false;
+        const generation = this.generation;
         this.setStatus('starting', 'Starting Raven Language Server…');
+        let child;
         try {
-            this.process = (0, child_process_1.spawn)(command, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+            child = (0, child_process_1.spawn)(command, args, { stdio: ['pipe', 'pipe', 'pipe'] });
         }
         catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
-            this.output.appendLine(`Failed to spawn LSP: ${message}`);
-            this.setStatus('error', message);
+            this.setStatus('error', String(err));
             throw err;
         }
-        this.process.stdout.on('data', (chunk) => this.onData(chunk));
-        this.process.stderr.on('data', (chunk) => {
-            this.output.appendLine(`[lsp stderr] ${chunk.toString()}`);
-        });
-        this.process.on('error', (err) => {
-            this.output.appendLine(`LSP process error: ${err.message}`);
-            this.ready = false;
-            this.setStatus('error', err.message);
-        });
-        this.process.on('exit', (code, signal) => {
-            this.ready = false;
-            if (!this.stopping) {
-                this.output.appendLine(`LSP exited (code=${code}, signal=${signal})`);
-                this.setStatus('error', 'Language server stopped');
+        this.process = child;
+        child.stdout.on('data', (chunk) => {
+            if (this.process !== child) {
+                return;
             }
-            this.process = null;
+            try {
+                for (const message of this.decoder.push(chunk))
+                    this.handleMessage(message);
+            }
+            catch (err) {
+                this.fail(child, new Error(`Invalid LSP frame: ${String(err)}`));
+            }
         });
-        await this.request('initialize', {
-            processId: process.pid,
-            clientInfo: { name: 'raven-vscode', version: '1.1.0' },
-            capabilities: {
-                textDocument: {
-                    synchronization: { dynamicRegistration: false, didSave: true },
-                    completion: { completionItem: { snippetSupport: true } },
-                    hover: { contentFormat: ['markdown', 'plaintext'] },
-                    formatting: { dynamicRegistration: false },
-                    codeAction: { dynamicRegistration: false }
+        child.stderr.on('data', (chunk) => { if (this.process === child)
+            this.output.appendLine(`[lsp stderr] ${chunk.toString()}`); });
+        child.on('error', (err) => this.fail(child, err));
+        child.stdin.on('error', (err) => this.fail(child, err));
+        child.on('exit', (code, signal) => this.fail(child, new Error(`LSP exited (code=${code}, signal=${signal})`)));
+        try {
+            await this.request('initialize', {
+                processId: process.pid,
+                clientInfo: { name: 'raven-vscode' },
+                capabilities: {
+                    general: { positionEncodings: ['utf-16'] },
+                    textDocument: {
+                        synchronization: { dynamicRegistration: false, didSave: false },
+                        completion: { completionItem: { snippetSupport: true } },
+                        hover: { contentFormat: ['markdown', 'plaintext'] },
+                        formatting: { dynamicRegistration: false }, documentSymbol: { hierarchicalDocumentSymbolSupport: false }
+                    },
+                    workspace: { workspaceFolders: true }
                 },
-                workspace: { workspaceFolders: true }
-            },
-            rootUri: vscode.workspace.workspaceFolders?.[0]?.uri.toString() ?? null,
-            workspaceFolders: (vscode.workspace.workspaceFolders ?? []).map((folder) => ({
-                uri: folder.uri.toString(),
-                name: folder.name
-            }))
-        });
+                rootUri: vscode.workspace.workspaceFolders?.[0]?.uri.toString() ?? null,
+                workspaceFolders: (vscode.workspace.workspaceFolders ?? []).map(folder => ({ uri: folder.uri.toString(), name: folder.name }))
+            });
+        }
+        catch (err) {
+            // Another restart may already own the client. Its pending
+            // requests, decoder and process must never be cleared here.
+            if (this.generation !== generation)
+                return false;
+            if (this.process === child)
+                this.fail(child, err instanceof Error ? err : new Error(String(err)));
+            throw err;
+        }
+        if (this.process !== child)
+            return false;
         this.notify('initialized', {});
         this.ready = true;
         this.setStatus('ready', 'IntelliSense ready');
         this.output.appendLine('Raven Language Server initialized.');
+        return true;
     }
-    stop() {
-        this.stopping = true;
-        this.ready = false;
-        for (const [, pending] of this.pending) {
-            pending.reject(new Error('Language client stopped'));
+    clearPending(reason) {
+        for (const pending of this.pending.values()) {
+            clearTimeout(pending.timer);
+            pending.reject(reason);
         }
         this.pending.clear();
+        for (const change of this.changes.values())
+            clearTimeout(change.timer);
+        this.changes.clear();
+        this.decoder.reset();
         this.diagnostics.clear();
-        if (this.process) {
+    }
+    fail(child, err) {
+        if (this.process !== child)
+            return;
+        this.process = null;
+        this.ready = false;
+        this.clearPending(err);
+        this.output.appendLine(err.message);
+        this.setStatus('error', err.message);
+        try {
+            child.kill();
+        }
+        catch { /* exited */ }
+    }
+    stop() {
+        ++this.generation;
+        const child = this.process;
+        this.process = null;
+        this.ready = false;
+        this.clearPending(new Error('Language client stopped'));
+        if (child) {
             try {
-                this.notify('exit', null);
+                child.kill();
             }
-            catch {
-                // ignore
-            }
-            try {
-                this.process.kill();
-            }
-            catch {
-                // ignore
-            }
-            this.process = null;
+            catch { /* exited */ }
         }
         this.setStatus('stopped', 'Language server stopped');
     }
@@ -157,20 +182,32 @@ class RavenLanguageClient {
         });
     }
     didChange(document) {
-        if (!this.ready || document.languageId !== 'raven') {
+        if (!this.ready || document.languageId !== 'raven')
             return;
-        }
-        this.notify('textDocument/didChange', {
-            textDocument: {
-                uri: document.uri.toString(),
-                version: document.version
-            },
-            contentChanges: [{ text: document.getText() }]
-        });
+        const uri = document.uri.toString();
+        const previous = this.changes.get(uri);
+        if (previous)
+            clearTimeout(previous.timer);
+        const timer = setTimeout(() => this.flushDocument(document), 80);
+        this.changes.set(uri, { document, timer });
+    }
+    flushDocument(document) {
+        const uri = document.uri.toString(), pending = this.changes.get(uri);
+        if (!pending)
+            return;
+        clearTimeout(pending.timer);
+        this.changes.delete(uri);
+        if (this.ready)
+            this.notify('textDocument/didChange', { textDocument: { uri, version: document.version }, contentChanges: [{ text: document.getText() }] });
     }
     didClose(document) {
         if (!this.ready || document.languageId !== 'raven') {
             return;
+        }
+        const pending = this.changes.get(document.uri.toString());
+        if (pending) {
+            clearTimeout(pending.timer);
+            this.changes.delete(document.uri.toString());
         }
         this.notify('textDocument/didClose', {
             textDocument: { uri: document.uri.toString() }
@@ -181,6 +218,7 @@ class RavenLanguageClient {
         if (!this.ready) {
             return [];
         }
+        this.flushDocument(document);
         const result = await this.request('textDocument/completion', {
             textDocument: { uri: document.uri.toString() },
             position: { line: position.line, character: position.character }
@@ -201,6 +239,7 @@ class RavenLanguageClient {
         if (!this.ready) {
             return null;
         }
+        this.flushDocument(document);
         const result = await this.request('textDocument/hover', {
             textDocument: { uri: document.uri.toString() },
             position: { line: position.line, character: position.character }
@@ -222,20 +261,35 @@ class RavenLanguageClient {
         }
         return new vscode.Hover(new vscode.MarkdownString(value));
     }
-    async formatting(document) {
+    async formatting(document, options = { tabSize: 4, insertSpaces: true }) {
         if (!this.ready) {
             return [];
         }
+        this.flushDocument(document);
+        const version = document.version;
         const result = await this.request('textDocument/formatting', {
             textDocument: { uri: document.uri.toString() },
-            options: { tabSize: 4, insertSpaces: true }
+            options: { tabSize: options.tabSize, insertSpaces: options.insertSpaces }
         });
-        if (!Array.isArray(result)) {
+        if (!Array.isArray(result) || document.version !== version) {
             return [];
         }
         return result.map((edit) => {
             const range = new vscode.Range(edit.range.start.line, edit.range.start.character, edit.range.end.line, edit.range.end.character);
             return vscode.TextEdit.replace(range, edit.newText);
+        });
+    }
+    async symbols(document) {
+        if (!this.ready)
+            return [];
+        this.flushDocument(document);
+        const result = await this.request('textDocument/documentSymbol', { textDocument: { uri: document.uri.toString() } });
+        if (!Array.isArray(result))
+            return [];
+        return result.filter(item => item.location?.uri === document.uri.toString() && typeof item.name === 'string' && Number.isInteger(item.kind) && item.kind >= 1 && item.kind <= 26).map(item => {
+            const r = item.location.range;
+            const range = new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character);
+            return new vscode.SymbolInformation(item.name, (item.kind - 1), '', new vscode.Location(document.uri, range));
         });
     }
     setSquigglesEnabled(enabled) {
@@ -253,72 +307,53 @@ class RavenLanguageClient {
         const id = this.nextId++;
         const message = { jsonrpc: '2.0', id, method, params };
         return new Promise((resolve, reject) => {
-            this.pending.set(id, { resolve, reject });
-            this.send(message);
-            setTimeout(() => {
-                if (this.pending.has(id)) {
-                    this.pending.delete(id);
-                    reject(new Error(`LSP request timed out: ${method}`));
-                }
-            }, 15000);
+            const timer = setTimeout(() => { if (this.pending.delete(id))
+                reject(new Error(`LSP request timed out: ${method}`)); }, 15000);
+            this.pending.set(id, { resolve, reject, timer });
+            try {
+                this.send(message);
+            }
+            catch (err) {
+                clearTimeout(timer);
+                this.pending.delete(id);
+                reject(err);
+            }
         });
     }
     notify(method, params) {
         if (!this.process?.stdin.writable) {
             return;
         }
-        this.send({ jsonrpc: '2.0', method, params });
+        try {
+            this.send({ jsonrpc: '2.0', method, params });
+        }
+        catch (err) {
+            this.output.appendLine(`LSP notification skipped: ${String(err)}`);
+        }
     }
     send(message) {
-        if (!this.process) {
+        if (!this.process?.stdin.writable)
+            throw new Error('Language server is not running');
+        this.process.stdin.write((0, rpcFraming_1.encodeRpcFrame)(message));
+    }
+    handleMessage(raw) {
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
             return;
-        }
-        const body = Buffer.from(JSON.stringify(message), 'utf8');
-        const header = Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'utf8');
-        this.process.stdin.write(Buffer.concat([header, body]));
-    }
-    onData(chunk) {
-        this.buffer = Buffer.concat([this.buffer, chunk]);
-        while (true) {
-            if (this.contentLength < 0) {
-                const headerEnd = this.buffer.indexOf('\r\n\r\n');
-                if (headerEnd < 0) {
-                    return;
-                }
-                const header = this.buffer.slice(0, headerEnd).toString('utf8');
-                const match = /Content-Length:\s*(\d+)/i.exec(header);
-                if (!match) {
-                    this.buffer = this.buffer.slice(headerEnd + 4);
-                    continue;
-                }
-                this.contentLength = Number.parseInt(match[1], 10);
-                this.buffer = this.buffer.slice(headerEnd + 4);
-            }
-            if (this.buffer.length < this.contentLength) {
-                return;
-            }
-            const body = this.buffer.slice(0, this.contentLength).toString('utf8');
-            this.buffer = this.buffer.slice(this.contentLength);
-            this.contentLength = -1;
-            try {
-                this.handleMessage(JSON.parse(body));
-            }
-            catch (err) {
-                const message = err instanceof Error ? err.message : String(err);
-                this.output.appendLine(`Failed to parse LSP message: ${message}`);
-            }
-        }
-    }
-    handleMessage(message) {
+        const message = raw;
+        if (message.jsonrpc !== '2.0')
+            return;
         if (Object.prototype.hasOwnProperty.call(message, 'id') &&
             (Object.prototype.hasOwnProperty.call(message, 'result') ||
                 Object.prototype.hasOwnProperty.call(message, 'error'))) {
+            if (typeof message.id !== 'number' || !Number.isSafeInteger(message.id))
+                return;
             const id = message.id;
             const pending = this.pending.get(id);
             if (!pending) {
                 return;
             }
             this.pending.delete(id);
+            clearTimeout(pending.timer);
             if (message.error) {
                 const error = message.error;
                 pending.reject(new Error(error.message || 'LSP error'));

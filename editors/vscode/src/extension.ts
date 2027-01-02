@@ -8,6 +8,7 @@ import { RavenStatusBar } from './statusBar';
 let client: RavenLanguageClient | undefined;
 let output: vscode.OutputChannel | undefined;
 let statusBar: RavenStatusBar | undefined;
+let serverEpoch = 0;
 
 function getTerminal(name: string): vscode.Terminal {
     const existing = vscode.window.terminals.find((terminal) => terminal.name === name);
@@ -18,25 +19,25 @@ function getTerminal(name: string): vscode.Terminal {
 }
 
 async function probeVersion(ravenBin: string): Promise<string> {
-    return new Promise((resolve) => {
-        const child = spawn(ravenBin, ['--version']);
-        let stdout = '';
-        child.stdout.on('data', (chunk: Buffer) => {
-            stdout += chunk.toString();
-        });
-        child.on('error', () => resolve('Raven'));
-        child.on('close', () => {
-            const match = /Raven\s+([^\s]+)/.exec(stdout);
-            resolve(match ? `Raven ${match[1]}` : 'Raven');
-        });
+    return new Promise((resolve)=>{
+        let child: ReturnType<typeof spawn>;
+        try {child=spawn(ravenBin,['--version']);}catch {resolve('Raven');return;}
+        let stdout='',settled=false;
+        const finish=(value:string)=>{if(settled)return;settled=true;clearTimeout(timer);resolve(value);};
+        const timer=setTimeout(()=>{try{child.kill();}catch{/* exited */}finish('Raven');},4000);
+        child.stdout?.on('data',(chunk:Buffer)=>{if(stdout.length<8192)stdout+=chunk.toString().slice(0,8192-stdout.length);});
+        child.on('error',()=>finish('Raven'));
+        child.on('close',()=>{const match=/Raven\s+([^\s]+)/.exec(stdout);finish(match?`Raven ${match[1]}`:'Raven');});
     });
 }
 
 async function startLanguageServer(): Promise<void> {
+    const epoch=++serverEpoch;
     if (!client || !output || !statusBar) {
         return;
     }
 
+    if(!vscode.workspace.isTrusted){client.stop();statusBar.setLspStatus('stopped','Workspace is not trusted');return;}
     const config = vscode.workspace.getConfiguration('raven');
     if (config.get<string>('intelliSenseEngine') === 'Disabled') {
         client.stop();
@@ -46,6 +47,7 @@ async function startLanguageServer(): Promise<void> {
 
     const ravenBin = resolveRavenExecutable();
     const version = await probeVersion(ravenBin);
+    if(epoch!==serverEpoch)return;
     statusBar.setVersion(version);
     output.appendLine(`Using Raven executable: ${ravenBin}`);
 
@@ -55,13 +57,14 @@ async function startLanguageServer(): Promise<void> {
     }
 
     try {
-        await client.start(ravenBin, ['lsp']);
+        if (!(await client.start(ravenBin, ['lsp']))||epoch!==serverEpoch) return;
         for (const document of vscode.workspace.textDocuments) {
             if (document.languageId === 'raven') {
                 client.didOpen(document);
             }
         }
     } catch (err) {
+        if(epoch!==serverEpoch)return;
         const message = err instanceof Error ? err.message : String(err);
         output.appendLine(`Language server failed: ${message}`);
         void vscode.window.showWarningMessage(
@@ -413,11 +416,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         vscode.languages.registerDocumentFormattingEditProvider(
             { language: 'raven' },
             {
-                provideDocumentFormattingEdits: async (document) =>
-                    client?.formatting(document) ?? []
+                provideDocumentFormattingEdits: async (document, options) =>
+                    client?.formatting(document, options) ?? []
             }
         )
     );
+
+    context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider(
+        {language:'raven'}, {provideDocumentSymbols:async document=>client?.symbols(document)??[]}
+    ));
 
     context.subscriptions.push(
         vscode.workspace.onDidOpenTextDocument((document) => client?.didOpen(document))

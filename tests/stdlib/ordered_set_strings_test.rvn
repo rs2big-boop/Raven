@@ -1,0 +1,30 @@
+// Imported source test. VM parity fixtures inline the module because
+// bytecode imports are not supported.
+import "stdlib/collections/binary_search_tree";
+
+fn check_tree(tree,expected) {
+    assert(tree.size()==len(expected),"string ordered-set size");
+    assert(tree.in_order()==expected,"string ordered-set order");
+    assert(tree.is_empty()==(len(expected)==0),"string ordered-set empty");
+    if len(expected)==0 {
+        assert(tree.height()==0 && tree.min()==nil && tree.max()==nil,"empty tree");
+    } else {
+        assert(tree.min()==expected[0] && tree.max()==expected[len(expected)-1],"string min/max");
+    }
+}
+let tree=create_bst();
+tree.insert(9);assert(tree.remove(9),"numeric drain before changing key type");
+for let word in ["z","a","m","m","b"] {tree.insert(word);}
+assert(tree.remove("m") && !tree.remove("m"),"string removal and duplicate");
+assert(!tree.remove(7),"incompatible numeric key");
+check_tree(tree,["a","b","z"]);
+for let word in ["b","z","a"] {assert(tree.remove(word),"string drain");}
+check_tree(tree,[]);
+// Byte-lexicographic strings, including prefixes and UTF-8.
+for let word in ["", "z", "שלום", "ab", "a", "é", "a", "ab", "שלום"] {tree.insert(word);}
+check_tree(tree,["","a","ab","z","é","שלום"]);
+assert(tree.remove("a") && tree.remove("שלום"),"UTF-8/prefix removal");
+check_tree(tree,["","ab","z","é"]);
+assert(tree.lower_bound("aa")=="ab" && tree.upper_bound("z")=="é","string bounds");
+tree.clear();tree.insert(10);assert(tree.contains(10),"clear resets string type");
+println("ordered-set string removal PASS");

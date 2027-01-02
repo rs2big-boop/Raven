@@ -1,4 +1,5 @@
 #include "raven/native/object_emitter.hpp"
+#include "raven/platform/artifact_transaction.hpp"
 #include <llvm-c/Analysis.h>
 #include <llvm-c/Core.h>
 #include <llvm-c/Target.h>
@@ -147,7 +148,10 @@ bool emit_object(const std::vector<std::shared_ptr<Stmt>>& statements, const std
     try {
         Emitter emitter;
         emitter.build(statements);
-        emitter.save(output);
+        platform::ArtifactTransaction artifact(output);
+        if(!artifact)throw std::runtime_error("cannot stage object output");
+        emitter.save(artifact.file().string());
+        if(!artifact.commit())throw std::runtime_error("cannot publish object output");
         return true;
     } catch (const std::exception& e) {
         std::cerr << "ravenc --emit-object: " << e.what() << '\n';

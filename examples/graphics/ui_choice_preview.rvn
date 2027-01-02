@@ -1,0 +1,24 @@
+// A retained preferences panel with an inline choice helper.
+import "stdlib/graphics";
+let W=640;let H=390;
+let t=gfx_ui_create(["column",0,0,0,18,10]);
+let title=gfx_ui_add(t,0,["leaf",0,38,0,0,0]);
+gfx_ui_widget(t,title,["label","RAVEN / PREFERENCES",true,false]);
+gfx_ui_theme(t,[[14,23,36],[28,42,58],[49,74,97],[58,86,112],[59,97,116],[39,49,63],[218,233,240],[111,209,191],2]);
+let quality=graphics_ui_choice_create(t,0,"QUALITY",["Battery saver","Balanced","High fidelity"],1,true);
+let locale=graphics_ui_choice_create(t,0,"LANGUAGE",["English","Hebrew","Arabic"],0,false);
+for choice in [quality,locale]{
+    gfx_ui_corner_radius(t,choice.section.header,8);gfx_ui_corner_radius(t,choice.section.body,8);
+    for node in choice.buttons{gfx_ui_corner_radius(t,node,5);}
+}
+gfx_ui_layout(t,W,H);
+// Synthetic ordered activations demonstrate the same helper used by a
+// window's gfx_ui_poll result, without needing a real window for packaging.
+graphics_ui_choice_dispatch(quality,{"activations":[[quality.section.header,true],[quality.buttons[2],true]]});
+graphics_ui_choice_dispatch(locale,{"activations":[[locale.section.header,true],[locale.buttons[1],true]]});
+let foot=gfx_ui_add(t,0,["leaf",0,44,0,0,0]);
+gfx_ui_widget(t,foot,["paragraph","Stable choices / inline expansion"+char(10)+"Keyboard navigation with radio controls",true,false,"left"]);
+gfx_ui_layout(t,W,H);
+let c=gfx_canvas(W,H);
+println(graphics_ui_choice_value(quality),graphics_ui_choice_value(locale),quality.section.expanded,locale.section.expanded,gfx_ui_render(t,c,false),gfx_save_ppm(c,"raven-ui-choice.ppm"));
+gfx_ui_close(t);gfx_close(c);

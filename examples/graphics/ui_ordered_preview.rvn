@@ -1,0 +1,24 @@
+// Simulate two text fields receiving edits and focus changes in a single poll.
+let t=gfx_ui_create(["column",0,0,0,16,10]);
+let title=gfx_ui_add(t,0,["leaf",0,42,0,0,0]);
+let a=gfx_ui_add(t,0,["leaf",0,48,0,0,0]);
+let b=gfx_ui_add(t,0,["leaf",0,48,0,0,0]);
+let status=gfx_ui_add(t,0,["leaf",0,28,0,0,0]);
+gfx_ui_widget(t,title,["label","RAVEN UI / ORDERED INPUT",true,false]);
+gfx_ui_widget(t,a,["text","",true,false]);
+gfx_ui_widget(t,b,["text","",true,false]);
+gfx_ui_widget(t,status,["label","Sequential focus, single poll",true,false]);
+gfx_ui_layout(t,480,240);
+let r=gfx_ui_rect(t,a);
+let e=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[
+    [8,0,0,""],[0,0,0,"First"],[8,0,0,""],[0,0,0,"Second"],
+    [7,r[0]+4,r[1]+4,""],[0,0,0," field"],[8,0,0,""],[0,0,0," field"]
+]});
+println(gfx_ui_value(t,a));
+println(gfx_ui_value(t,b));
+println(e.focus);
+let frame=gfx_canvas(480,240);
+println(gfx_ui_render(t,frame,false));
+println(gfx_ui_render(t,frame,false));
+println(gfx_save_ppm(frame,"raven-ui-ordered.ppm"));
+gfx_close(frame);gfx_ui_close(t);

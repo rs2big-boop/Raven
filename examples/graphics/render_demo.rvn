@@ -1,0 +1,9 @@
+// No window or SDL2 installation needed. Writes a deterministic PPM image.
+let frame = gfx_canvas(320, 180);
+gfx_clear(frame, 18, 24, 38);
+gfx_rect(frame, 0, 140, 320, 40, 30, 64, 76);
+gfx_rect(frame, 55, 55, 80, 85, 68, 129, 210);
+gfx_rect(frame, 185, 25, 80, 115, 214, 102, 75);
+gfx_line(frame, 0, 139, 319, 139, 210, 220, 240);
+println(gfx_save_ppm(frame, "raven-scene.ppm"));
+gfx_close(frame);

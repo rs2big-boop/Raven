@@ -15,6 +15,7 @@ struct LockedPackage {
 class Lockfile {
 public:
     static bool write(const std::string& filepath, const std::vector<LockedPackage>& packages);
+    static bool read_checked(const std::string& filepath, std::vector<LockedPackage>& packages);
     static std::vector<LockedPackage> read(const std::string& filepath);
     static bool exists(const std::string& filepath);
 };

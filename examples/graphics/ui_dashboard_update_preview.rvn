@@ -1,0 +1,17 @@
+// Refresh dashboard status without resetting retained values or controls.
+let tree=gfx_ui_create(["column",0,0,0,12,8]);
+let name=gfx_ui_add(tree,0,["leaf",0,36,0,0,0]);
+let status=gfx_ui_add(tree,0,["leaf",0,34,0,0,0]);
+let updates=gfx_ui_add(tree,0,["leaf",0,34,0,0,0]);
+let save=gfx_ui_add(tree,0,["leaf",0,38,0,0,0]);
+gfx_ui_widget(tree,name,["label","RAVEN STUDIO",true,false,"center"]);
+gfx_ui_widget(tree,status,["progress","Indexing assets",true,false]);
+gfx_ui_widget(tree,updates,["switch","Updates",true,true]);
+gfx_ui_widget(tree,save,["button","Save project",true,false,"center"]);
+gfx_ui_set_number(tree,status,820);
+gfx_ui_layout(tree,360,206);
+let labels=gfx_ui_set_labels(tree,[[status,"Assets ready"],[updates,"Automatic updates"],[save,"Project saved"]]);
+let states=gfx_ui_set_enabled_many(tree,[[save,false]]);
+let c=gfx_canvas(360,206);gfx_ui_render(tree,c,true);
+println(labels,states,gfx_ui_number(tree,status),gfx_ui_checked(tree,updates),gfx_save_ppm(c,"raven-dashboard.ppm"));
+gfx_close(c);gfx_ui_close(tree);

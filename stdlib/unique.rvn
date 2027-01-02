@@ -1,15 +1,17 @@
-// stdlib/unique.rvn - Canonicalization and interning of comparable values (inspired by Go's unique package)
+// Canonicalization and interning of immutable comparable Raven scalars.
+let _intern_table={};
 
-let _intern_table = {};
-
+fn _unique_key(val) {
+    let kind=type(val);
+    if kind=="number" {
+        if val!=val {panic("Interned keys cannot be NaN");}
+        if val==0 {return "number:0";}
+    } else if kind!="string" && kind!="bool" && kind!="nil" {panic("Interned keys require immutable scalar values");}
+    return kind+":"+str(val);
+}
 fn unique_make(val) {
-    let key = str(val);
-    if (!map_has_key(_intern_table, key)) {
-        _intern_table[key] = val;
-    }
+    let key=_unique_key(val);
+    if !map_has_key(_intern_table,key) {_intern_table[key]=val;}
     return _intern_table[key];
 }
-
-fn unique_size() {
-    return len(_intern_table);
-}
+fn unique_size(){return len(_intern_table);}

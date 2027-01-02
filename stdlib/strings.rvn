@@ -1,14 +1,6 @@
 // stdlib/strings.rvn - String utilities (inspired by Go's strings package)
 
-fn str_repeat(s, n) {
-    let result = "";
-    let i = 0;
-    while (i < n) {
-        result += s;
-        i += 1;
-    }
-    return result;
-}
+fn str_repeat(s, n) { return text_repeat(s, n); }
 
 fn str_contains(s, substr) {
     return contains(s, substr);
@@ -23,7 +15,7 @@ fn str_has_suffix(s, suffix) {
 }
 
 fn str_count(s, substr) {
-    return count_occurrences(s, substr);
+    return text_count_occurrences(s, substr, false);
 }
 
 fn str_index(s, substr) {
@@ -58,35 +50,13 @@ fn str_lines(s) {
     return split(s, "\n");
 }
 
-fn str_words(s) {
-    let raw = split(s, " ");
-    let result = [];
-    let i = 0;
-    while (i < len(raw)) {
-        let w = trim(raw[i]);
-        if (len(w) > 0) {
-            push(result, w);
-        }
-        i += 1;
-    }
-    return result;
-}
+// ASCII whitespace, preserving all other bytes including UTF-8.
+fn str_words(s){return text_split_words(s);}
+// CRLF, LF and CR; preserve empty and final lines.
+fn str_lines_universal(s){return text_split_lines(s);}
 
-fn str_title(s) {
-    let ws = split(s, " ");
-    let result = [];
-    let i = 0;
-    while (i < len(ws)) {
-        let w = ws[i];
-        if (len(w) > 0) {
-            let first = to_upper(slice(w, 0, 1));
-            let rest = slice(w, 1, len(w));
-            push(result, first + rest);
-        }
-        i += 1;
-    }
-    return join(result, " ");
-}
+// Legacy title-case: capitalize each space-separated word and collapse spaces.
+fn str_title(s) { return text_title_space_bytes(s); }
 
 fn str_pad_left(s, width, ch) {
     return pad_left(s, width, ch);
@@ -96,12 +66,4 @@ fn str_pad_right(s, width, ch) {
     return pad_right(s, width, ch);
 }
 
-fn str_reverse(s) {
-    let res = "";
-    let i = len(s) - 1;
-    while (i >= 0) {
-        res += slice(s, i, i + 1);
-        i -= 1;
-    }
-    return res;
-}
+fn str_reverse(s) { return text_reverse(s); }
