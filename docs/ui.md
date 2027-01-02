@@ -943,3 +943,7 @@ A leaf widget with kind `"spinbox"` is an integer stepper using the existing num
 ### Switch controls
 
 The `switch` widget is an independent two-state control for settings. Use `gfx_ui_widget(tree,node,["switch","Notifications",true,false])`, or `graphics_ui_switch`. It shares the checked-state API and ordered activation events with checkboxes: pointer activation, Tab and keyboard activation, programmatic checked state, disabled behavior, focus reveal and clipping. Its bounded integer capsule/thumb paint uses the thumb's position as well as color, without a new widget or paint allocation. A switch does not participate in radio groups. This is a retained software control, not an OS accessibility integration.
+
+### Ordered checked-state batches
+
+`gfx_ui_set_checks(tree,[[node,checked],...])` applies up to 8192 checkbox, switch, disclosure, radio or tab assignments under one retained-tree lock. All input is validated before any widget changes. Duplicate targets and exclusive peers use the same sequential semantics as repeated `gfx_ui_set_checked`: choosing a radio/tab clears its selected sibling; the return value counts changed requested assignments, not implicitly cleared peers. Programmatic assignments do not emit input activations. The script checked/numeric batch adapters copy each array level under its container lock, then release it before interpreting the child, and handle invalid/aliased rows without recursive locking.

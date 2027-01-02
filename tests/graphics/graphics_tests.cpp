@@ -5221,3 +5221,41 @@ TEST(GraphicsTest, SwitchScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"2 true false true\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, CheckedBatchesPreserveOrderedExclusivePeersAndAtomicValidation){
+    namespace u=gfx::ui;
+    auto make=[]{
+        auto t=u::create({u::Direction::Column,0,0,0,2,2});
+        auto a=u::add(t,0,{u::Direction::Leaf,0,24,0,0,0}),b=u::add(t,0,{u::Direction::Leaf,0,24,0,0,0});
+        auto c=u::add(t,0,{u::Direction::Leaf,0,24,0,0,0}),d=u::add(t,0,{u::Direction::Leaf,0,24,0,0,0});
+        auto e=u::add(t,0,{u::Direction::Leaf,0,24,0,0,0});
+        u::widget(t,a,{u::WidgetKind::CheckBox,"A",true,false});u::widget(t,b,{u::WidgetKind::Switch,"B",false,false});
+        u::widget(t,c,{u::WidgetKind::Radio,"C",true,true});u::widget(t,d,{u::WidgetKind::Radio,"D",true,false});
+        u::widget(t,e,{u::WidgetKind::Slider,"E",true,false});u::layout(t,140,150);u::damage_repaint(t,true);return t;
+    };
+    auto a=make(),b=make();auto ca=gfx::canvas(140,150),cb=gfx::canvas(140,150);
+    std::mt19937 gen(125);
+    for(int frame=0;frame<24;++frame){
+        std::vector<u::CheckedUpdate> updates;
+        for(int i=0;i<120;++i)updates.push_back({static_cast<u::NodeId>(1+gen()%4),bool(gen()%2)});
+        std::size_t changed=0;for(const auto& update:updates)changed+=u::set_checked(a,update.node,update.value);
+        ASSERT_EQ(u::set_checks(b,updates),changed);for(int i=1;i<=4;++i)EXPECT_EQ(u::checked(a,i),u::checked(b,i));
+        EXPECT_EQ(u::stats(a).radio_groups,u::stats(b).radio_groups);
+        u::render(a,ca);u::render(b,cb);for(int y=0;y<150;++y)for(int x=0;x<140;++x)ASSERT_EQ(gfx::get_pixel(ca,x,y),gfx::get_pixel(cb,x,y));
+    }
+    const bool before=u::checked(b,1);const auto groups=u::stats(b).radio_groups;
+    EXPECT_THROW(u::set_checks(b,std::array<u::CheckedUpdate,2>{{{1,!before},{5,true}}}),std::runtime_error);
+    EXPECT_EQ(u::checked(b,1),before);EXPECT_EQ(u::stats(b).radio_groups,groups);
+    EXPECT_THROW(u::set_checks(b,std::array<u::CheckedUpdate,2>{{{1,!before},{99999,true}}}),std::runtime_error);
+    EXPECT_EQ(u::checked(b,1),before);EXPECT_EQ(u::set_checks(b,{}),0u);EXPECT_FALSE(u::render(b,cb));
+    u::close(a);u::close(b);gfx::close(ca);gfx::close(cb);
+}
+TEST(GraphicsTest, CheckedBatchScriptMatchesSerializedVM){
+    const std::string src=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,2]);let a=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);let b=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);let c=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);
+        gfx_ui_widget(t,a,["switch","A",true,false]);gfx_ui_widget(t,b,["radio","B",true,true]);gfx_ui_widget(t,c,["radio","C",true,false]);
+        println(gfx_ui_set_checks(t,[[a,true],[c,true],[a,false],[c,true]]));
+        println(gfx_ui_checked(t,a),gfx_ui_checked(t,b),gfx_ui_checked(t,c));gfx_ui_close(t);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"3\nfalse false true\n");EXPECT_EQ(ast.str(),out.str());
+}

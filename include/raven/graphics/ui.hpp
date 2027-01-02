@@ -130,6 +130,10 @@ bool image(TreeHandle,NodeId,Handle,UiImageFit,std::uint8_t opacity);
 bool image_region(TreeHandle,NodeId,Handle,UiImageRegion,UiImageFit,std::uint8_t opacity);
 bool checked(TreeHandle,NodeId);
 bool set_checked(TreeHandle,NodeId,bool);
+// Ordered, validated assignment, including radio/tab exclusive peers.
+// Count changed target assignments (not the implicit cleared peer).
+struct CheckedUpdate {NodeId node;bool value;};
+std::size_t set_checks(TreeHandle,std::span<const CheckedUpdate>);
 bool enabled(TreeHandle,NodeId);
 bool set_enabled(TreeHandle,NodeId,bool);
 std::string value(TreeHandle,NodeId);

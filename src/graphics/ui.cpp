@@ -2017,6 +2017,40 @@ bool checked(TreeHandle h,NodeId id){
 bool set_checked(TreeHandle h,NodeId id,bool value){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_checked(id,value);
 }
+std::size_t set_checks(TreeHandle h,std::span<const CheckedUpdate> updates){
+    if(updates.size()>max_nodes)throw std::runtime_error("UI checked batch exceeds 8192 updates.");
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    // Preflight all nodes and reserve the largest possible exclusive-group
+    // count before touching any state. Consecutive IDs retain a cheap lookup.
+    std::array<std::uint16_t,max_nodes> indexes;
+    std::bitset<max_nodes> new_groups;
+    auto previous=t.widgets.end();
+    for(std::size_t i=0;i<updates.size();++i){
+        const auto u=updates[i];auto pos=t.widgets.end();
+        if(previous!=t.widgets.end()){
+            if(previous->id==u.node)pos=previous;
+            else if(previous->id<u.node){auto next=previous+1;if(next!=t.widgets.end()&&next->id==u.node)pos=next;}
+        }
+        if(pos==t.widgets.end())pos=t.widget_at(u.node);
+        if(pos==t.widgets.end()||pos->id!=u.node||(!toggle_kind(pos->spec.kind)&&!exclusive_kind(pos->spec.kind)))
+            throw std::runtime_error("UI checked state requires a checkbox, switch, radio button, tab or disclosure.");
+        indexes[i]=static_cast<std::uint16_t>(pos-t.widgets.begin());previous=pos;
+        if(u.value&&exclusive_kind(pos->spec.kind)){
+            const auto parent=t.nodes[u.node].parent_index();
+            const auto group=t.radio_at(parent);
+            if(group==t.radio_selections.end()||group->parent!=parent)new_groups.set(parent);
+        }
+    }
+    const auto capacity=t.radio_selections.size()+new_groups.count();
+    if(capacity>t.radio_selections.capacity())t.radio_selections.reserve(capacity);
+    std::size_t changed=0;
+    for(std::size_t i=0;i<updates.size();++i){
+        auto& w=t.widgets[indexes[i]];
+        if(exclusive_kind(w.spec.kind))changed+=t.select_radio(w.id,updates[i].value);
+        else if(w.spec.checked!=updates[i].value){w.spec.checked=updates[i].value;t.invalidate(w.id);++changed;}
+    }
+    return changed;
+}
 bool enabled(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).require_widget(id).spec.enabled;
 }
