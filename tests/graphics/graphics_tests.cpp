@@ -6514,3 +6514,38 @@ TEST(GraphicsTest, WrappedParagraphBuiltinMatchesSerializedVM){
     Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"true paragraph false\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, InlineChoiceHelperOrderedSelectionAndStableLabels){
+    const std::string source=R"RVN(
+import "stdlib/graphics";
+let t=gfx_ui_create(["column",0,0,0,10,6]);
+let before=gfx_ui_stats(t).nodes;let errors=0;
+try{graphics_ui_choice_create(t,0,"Bad",["good",""],0,true);}catch(e){errors+=1;}
+try{graphics_ui_choice_create(t,0,"Bad",["good"],3,true);}catch(e){errors+=1;}
+assert(errors==2&&gfx_ui_stats(t).nodes==before,"invalid creation prevalidation");
+let names=["Low","Medium","High"];
+let c=graphics_ui_choice_create(t,0,"Quality",names,1,true);
+names[1]="changed";assert(graphics_ui_choice_value(c)=="Medium","label snapshot");
+gfx_ui_layout(t,300,240);
+assert(graphics_ui_choice_dispatch(c,{"activations":[[c.section.header,true]]}),"open");
+assert(c.section.expanded&&gfx_ui_shown(t,c.section.body),"open body");
+gfx_ui_layout(t,300,240);gfx_ui_set_focus(t,c.buttons[2],false);
+assert(graphics_ui_choice_dispatch(c,{"focus":c.buttons[2],"activations":[[c.buttons[2],true]]}),"select");
+assert(!c.section.expanded&&c.selected==2&&graphics_ui_choice_value(c)=="High","close and select");
+gfx_ui_layout(t,300,240);assert(gfx_ui_focused(t)==c.section.header,"focus restored");
+assert(!graphics_ui_choice_select(c,2,false),"same selection");
+try{graphics_ui_choice_select(c,99,true);}catch(e){errors+=1;}
+assert(errors==3&&c.selected==2,"invalid select unchanged");
+let c2=graphics_ui_choice_create(t,0,"Mode",["A","B","C"],0,false);
+gfx_ui_layout(t,300,240);
+assert(graphics_ui_choice_dispatch(c2,{"activations":[[c2.section.header,true],[c2.buttons[1],true],[c2.buttons[2],true]]}),"ordered");
+assert(c2.section.expanded&&c2.selected==2&&gfx_ui_checked(t,c2.buttons[2]),"stay open");
+assert(!gfx_ui_checked(t,c2.buttons[1]),"exclusive");
+gfx_ui_layout(t,300,240);
+println(graphics_ui_choice_value(c),graphics_ui_choice_value(c2));gfx_ui_close(t);
+
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto stmts=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream out;Interpreter interpreter(out);interpreter.interpret(stmts);
+    EXPECT_EQ(out.str(),"High C\n");
+}

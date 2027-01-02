@@ -552,3 +552,76 @@ fn graphics_mesh4_pick_batch(canvas,mesh,screen,instances,distance){return gfx_m
 fn graphics_ui_paragraph(tree,node,text,alignment){gfx_ui_widget(tree,node,["paragraph",text,true,false,alignment]);}
 
 fn graphics_ui_wrapped_paragraph(tree,node,text,alignment){gfx_ui_widget(tree,node,["wrapped_paragraph",text,true,false,alignment]);}
+
+// Inline retained choice control, composed from a disclosure and radio group.
+// It expands in the owning layout; this is not a floating native popup.
+fn graphics_ui_choice_create(tree,parent,label,labels,selected=0,close_on_select=true){
+    if type(label)!="string"||len(label)<1||len(label)>64 {panic("Choice label requires 1..64 bytes");}
+    if type(labels)!="array"||len(labels)<1||len(labels)>32 {panic("Choice requires 1..32 option labels");}
+    if type(selected)!="number"||selected!=selected||floor(selected)!=selected||selected<0||selected>=len(labels) {panic("Invalid choice index");}
+    if type(close_on_select)!="bool" {panic("Choice close_on_select must be boolean");}
+    let names=[];
+    for name in labels {
+        if type(name)!="string"||len(name)<1||len(name)>64 {panic("Choice option labels require 1..64 bytes");}
+        push(names,name);
+    }
+    // All user label/index checks precede adding the retained controls.
+    let section=graphics_ui_disclosure_create(tree,parent,label+": "+names[selected],false);
+    let buttons=[];let i=0;
+    for name in names {
+        let node=gfx_ui_add(tree,section.body,["leaf",0,30,0,0,0]);
+        gfx_ui_widget(tree,node,["radio",name,true,i==selected]);push(buttons,node);i+=1;
+    }
+    return {"tree":tree,"section":section,"label":label,"labels":names,"buttons":buttons,"selected":selected,"close_on_select":close_on_select};
+}
+fn graphics_ui_choice_value(choice){return choice.labels[choice.selected];}
+fn graphics_ui_choice_set_open(choice,open){return graphics_ui_disclosure_set(choice.section,open);}
+fn graphics_ui_choice_select(choice,index,close=false){
+    if type(index)!="number"||index!=index||floor(index)!=index||index<0||index>=len(choice.buttons) {panic("Invalid choice index");}
+    if type(close)!="bool" {panic("Choice close flag must be boolean");}
+    let changed=choice.selected!=index;
+    let checked_changed=gfx_ui_set_checked(choice.tree,choice.buttons[index],true);
+    let label_changed=gfx_ui_set_label(choice.tree,choice.section.header,choice.label+": "+choice.labels[index]);
+    changed=changed||checked_changed||label_changed;choice.selected=index;
+    if close {return graphics_ui_choice_set_open(choice,false)||changed;}
+    return changed;
+}
+fn graphics_ui_choice_dispatch(choice,event){
+    let selected=choice.selected;let expanded=choice.section.expanded;let option_hit=false;let handled=false;
+    if map_has_key(event,"activations"){
+        for activation in event.activations{
+            if activation[0]==choice.section.header {expanded=activation[1];handled=true;}
+            else{
+                for i in range(0,len(choice.buttons)){
+                    if activation[0]==choice.buttons[i]&&activation[1]{
+                        selected=i;option_hit=true;handled=true;
+                        if choice.close_on_select {expanded=false;}
+                        break;
+                    }
+                }
+            }
+        }
+    }else if map_has_key(event,"activated"){
+        if event.activated==choice.section.header{
+            expanded=gfx_ui_checked(choice.tree,choice.section.header);handled=true;
+        }else{
+            for i in range(0,len(choice.buttons)){
+                if event.activated==choice.buttons[i]&&gfx_ui_checked(choice.tree,choice.buttons[i]){
+                    selected=i;option_hit=true;handled=true;
+                    if choice.close_on_select {expanded=false;}
+                    break;
+                }
+            }
+        }
+    }
+    if !handled {return false;}
+    let changed=graphics_ui_choice_select(choice,selected,false);
+    // Restore keyboard focus before hiding an active option; the event
+    // dispatcher provides focus while the current layout is still valid.
+    if option_hit&&!expanded&&map_has_key(event,"focus"){
+        for node in choice.buttons {
+            if node==event.focus {gfx_ui_set_focus(choice.tree,choice.section.header,false);break;}
+        }
+    }
+    return graphics_ui_choice_set_open(choice,expanded)||changed;
+}

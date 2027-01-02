@@ -1053,3 +1053,31 @@ Hebrew/Arabic shaped-font panel (FreeType, HarfBuzz and FriBidi required).
 The output is `raven-ui-wrapped-paragraph.ppm` (800×450). The package
 smoke test checks the bitmap path and, when configured for shaping,
 the shaped path across interpreter, serialized VM and standalone.
+
+### Inline choice control
+
+The `stdlib/graphics` helper
+`graphics_ui_choice_create(tree,parent,label,labels,selected=0,close_on_select=true)`
+combines a disclosure header with a native exclusive radio group. It
+accepts 1..32 options (each 1..64 bytes) and a zero-based initial
+index. It owns a copy of the supplied labels and returns stable
+group/header/body/option IDs in its state. Unlike a platform combo box,
+the options expand **inline** in the owning layout; there is no popup
+window or overlay.
+
+Use `graphics_ui_choice_value(choice)` for the selected label,
+`graphics_ui_choice_select(choice,index,close=false)` to set an
+option, `graphics_ui_choice_set_open(choice,open)` to toggle the body,
+and `graphics_ui_choice_dispatch(choice,event)` on the original
+ordered UI dispatch result. It respects activation order and can
+close after selection (including keyboard selection), restoring focus
+to the header before hiding a focused option. Choose
+`close_on_select=false` if options should remain open for keyboard
+navigation. Like other disclosure helpers, dispatch before changing
+other visibility and call `gfx_ui_layout` again after layout changes.
+The returned boolean reports selection or open-state changes.
+
+See `examples/graphics/ui_choice_preview.rvn` for a headless
+preferences panel with a closed single selection and an expanded
+language choice. The example uses the imported helper; package
+tests cover source and standalone execution with the packaged stdlib.

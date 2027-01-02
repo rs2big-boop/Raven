@@ -199,6 +199,21 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
     run([raven,"run",source],cwd=work,env=no_font,expected="true 1 false true")
     source.write_text('import "stdlib/graphics";\nlet t=gfx_ui_create(["column",0,0,0,0,0]);let section=graphics_ui_disclosure_create(t,0,"Details",false);println(graphics_ui_disclosure_set(section,true),section.expanded,gfx_ui_shown(t,section.body));gfx_ui_close(t);\n',encoding="utf-8")
     run([raven,"run",source],cwd=work,env=no_font,expected="true true true")
+    # Module-backed inline choice helper uses the packaged stdlib.
+    # Older standalone launchers resolve imports relative to the project.
+    shutil.copytree(examples.parent.parent / "stdlib", project / "stdlib")
+    choice = project / "examples" / "graphics" / "ui_choice_preview.rvn"
+    choice_expected = "High fidelity Hebrew false true true true"
+    run([raven, "run", choice], cwd=project, env=no_font, expected=choice_expected)
+    choice_image=(project/"raven-ui-choice.ppm").read_bytes()
+    choice_header=b"P6\n640 390\n255\n"
+    if not choice_image.startswith(choice_header) or len(choice_image)!=len(choice_header)+640*390*3:
+        raise RuntimeError("Choice preview image is invalid")
+    choice_app=project/("choice preview"+suffix)
+    run([raven,"build",choice,"-o",choice_app],cwd=project,env=no_font)
+    run([choice_app],cwd=project,env=no_font,expected=choice_expected)
+    if (project/"raven-ui-choice.ppm").read_bytes()!=choice_image:
+        raise RuntimeError("Choice preview standalone image differs")
     cases = (
         ("rotated_atlas_preview", "raven-rotated-atlas.ppm", 620, 300, "[0, 0, 0, 0]\ntrue"),
         ("sprite_layers_preview", "raven-sprite-layers.ppm", 420, 220, "true\ntrue"),
