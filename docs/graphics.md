@@ -984,3 +984,15 @@ decoded byte counts are bounded, CRCs checked, and invalid inputs create
 no canvas. Unsupported higher bit depths/interlacing fail explicitly.
 `gfx_png_available()` probes the optional codec; both operations respect
 native-library sandbox policy. Export remains dependency-free.
+
+
+### Complete mini-game example
+
+Run `raven examples/graphics/raven_garden.rvn` with SDL2 for an original
+top-down flower-collection game. Arrow keys move, Escape quits. The example
+combines a retained world tilemap, sprite atlas, camera, axis-separated
+swept-box collision, collection updates and a bounded fixed-step loop.
+Set `RAVEN_GARDEN_SMOKE=1` for the deterministic headless playthrough,
+or `=2` for a scripted native-window check; both produce a PNG and
+complete after 122 ticks with 3 flowers. The smoke test verifies identical
+output and image across the interpreter, serialized VM and standalone.

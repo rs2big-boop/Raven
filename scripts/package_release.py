@@ -169,6 +169,19 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
     # Copy the archive's own source and external OBJ assets into a clean project.
     project = work / "graphics examples"
     shutil.copytree(examples, project / "examples" / "graphics")
+    garden=project/"examples"/"graphics"/"raven_garden.rvn"
+    garden_env=dict(env,RAVEN_GARDEN_SMOKE="1")
+    run([raven,"run",garden],cwd=project,env=garden_env,expected="156 56 3 122 true")
+    garden_image=(project/"raven-garden.png").read_bytes()
+    garden_wire=project/"garden.rvc"
+    run([ravenc,garden,"-o",garden_wire],cwd=project,env=garden_env)
+    run([rvm,garden_wire],cwd=project,env=garden_env,expected="156 56 3 122 true")
+    if (project/"raven-garden.png").read_bytes()!=garden_image:raise RuntimeError("Garden VM image differs")
+    garden_app=project/("garden"+suffix)
+    run([raven,"build",garden,"-o",garden_app],cwd=project,env=garden_env)
+    run([garden_app],cwd=project,env=garden_env,expected="156 56 3 122 true")
+    if (project/"raven-garden.png").read_bytes()!=garden_image:raise RuntimeError("Garden standalone image differs")
+
     source.write_text('import "stdlib/graphics";\nlet t=gfx_ui_create(["column",0,0,0,0,0]);let tabs=graphics_ui_tabs_create(t,["A","B"],0);println(graphics_ui_tabs_select(tabs,1),tabs.active,gfx_ui_shown(t,tabs.pages[0]),gfx_ui_shown(t,tabs.pages[1]));gfx_ui_close(t);\n',encoding="utf-8")
     run([raven,"run",source],cwd=work,env=no_font,expected="true 1 false true")
     source.write_text('import "stdlib/graphics";\nlet t=gfx_ui_create(["column",0,0,0,0,0]);let section=graphics_ui_disclosure_create(t,0,"Details",false);println(graphics_ui_disclosure_set(section,true),section.expanded,gfx_ui_shown(t,section.body));gfx_ui_close(t);\n',encoding="utf-8")
