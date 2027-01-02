@@ -1002,6 +1002,42 @@ void fill_rect(Canvas& c,int x,int y,int w,int h,Color color) {
 void rectangle(Handle id,int x,int y,int w,int h,Color color) {
     auto& e=engine();std::lock_guard lock(e.mutex);fill_rect(e.get_write(id),x,y,w,h,color);
 }
+void rounded_rectangle(Handle id,int x,int y,int w,int h,int radius,Color color) {
+    if(w<1||h<1||w>4096||h>4096||radius<0||radius>4096)
+        throw std::runtime_error("Rounded rectangle dimensions or radius outside bounds.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    radius=std::min({radius,w/2,h/2});
+    const auto right=static_cast<std::int64_t>(x)+w,bottom=static_cast<std::int64_t>(y)+h;
+    const int y0=std::max(y,0),y1=static_cast<int>(std::min<std::int64_t>(c.height,bottom));
+    if(y0>=y1||right<=0||x>=c.width)return;
+    int min_x=c.width,max_x=0,min_y=c.height,max_y=0;
+    const int twice_radius=2*radius,radius_sq=twice_radius*twice_radius;
+    for(int yy=y0;yy<y1;++yy) {
+        const int local_y=yy-y;
+        const int mirrored_y=std::min(local_y,h-1-local_y);
+        int inset=0;
+        if(mirrored_y<radius) {
+            const int dy=twice_radius-(2*mirrored_y+1);
+            // Exact integer circle inequality for pixel centers. Binary search
+            // the first included pixel; fill one contiguous span per row.
+            int lo=0,hi=radius;
+            while(lo<hi) {
+                const int mid=lo+(hi-lo)/2,dx=twice_radius-(2*mid+1);
+                if(dx*dx+dy*dy<=radius_sq)hi=mid;else lo=mid+1;
+            }
+            inset=lo;
+        }
+        const auto left=static_cast<std::int64_t>(x)+inset,end=right-inset;
+        const int begin=static_cast<int>(std::max<std::int64_t>(left,0));
+        const int finish=static_cast<int>(std::min<std::int64_t>(end,c.width));
+        if(begin>=finish)continue;
+        auto row=c.pixels.begin()+static_cast<std::size_t>(yy)*c.width;
+        std::fill(row+begin,row+finish,color);
+        min_x=std::min(min_x,begin);max_x=std::max(max_x,finish);
+        min_y=std::min(min_y,yy);max_y=std::max(max_y,yy+1);
+    }
+    if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
+}
 void line(Handle id,int ax,int ay,int bx,int by,Color color) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get_write(id);
     double x0=ax,y0=ay,x1=bx,y1=by;

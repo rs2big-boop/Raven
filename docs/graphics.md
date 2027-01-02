@@ -1010,3 +1010,16 @@ single sprite batch mutates the destination. The existing straight-alpha
 sprite composition, clipping and nearest-neighbor sampling apply. Source
 and destination must be different live canvases. This also supports transparent
 skins and is useful for custom resizable UI controls.
+
+### Rounded RGBA rectangle primitive
+
+`gfx_rounded_rect_rgba(canvas,x,y,width,height,radius,r,g,b,a)` and
+`graphics_fill_rounded_rect(canvas,x,y,width,height,radius,[r,g,b,a])`
+replace pixels inside a rounded rectangle on the active canvas.
+Dimensions are 1..4096; radius 0..4096 clamps to half the shorter side.
+Corners use an exact integer pixel-center circle test, rather than
+antialiasing. Rows are clipped and filled as contiguous spans; offscreen
+shapes do not dirty the canvas, and visible shapes advance the revision
+once with bounded upload damage. This is RGBA replacement, not
+source-over blending; use the result as a sprite for compositing.
+Radius zero fills an ordinary RGBA rectangle.

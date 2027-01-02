@@ -5884,3 +5884,34 @@ TEST(GraphicsTest, NineSliceResizesCornersAndRejectsInvalidSourceAtomically){
     std::ostringstream output;Interpreter i(output);i.interpret(stmts);
     EXPECT_EQ(output.str(),"[20, 30, 10, 128] [70, 90, 10, 128] [120, 150, 10, 128]\n2 [70, 90, 10, 128]\n[120, 150, 10, 255]\n");
 }
+
+TEST(GraphicsTest, RoundedRgbaRectangleMatchesPixelCentersAndClips){
+    auto c=gfx::canvas(13,9);const gfx::Color clear{0,0,0,0},fill{30,50,70,120};gfx::clear(c,clear);
+    const auto before=gfx::canvas_revision(c);gfx::rounded_rectangle(c,-1,1,10,7,4,fill);
+    EXPECT_EQ(gfx::canvas_revision(c),before+1);
+    for(int y=0;y<9;++y)for(int x=0;x<13;++x){
+        const int u=x+1,v=y-1,r=3;
+        const int dx=std::max(0,std::abs(2*u+1-10)-(10-2*r));
+        const int dy=std::max(0,std::abs(2*v+1-7)-(7-2*r));
+        const bool inside=u>=0&&u<10&&v>=0&&v<7&&dx*dx+dy*dy<=4*r*r;
+        EXPECT_EQ(gfx::get_pixel(c,x,y),inside?fill:clear);
+    }
+    const auto rev=gfx::canvas_revision(c);
+    gfx::rounded_rectangle(c,std::numeric_limits<int>::min(),0,100,100,10,fill);
+    gfx::rounded_rectangle(c,std::numeric_limits<int>::max(),0,100,100,10,fill);
+    EXPECT_THROW(gfx::rounded_rectangle(c,0,0,0,10,1,fill),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(c),rev);gfx::close(c);
+}
+TEST(GraphicsTest, RoundedRgbaRectangleBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let c=gfx_canvas(7,5);gfx_clear_rgba(c,0,0,0,0);
+      gfx_rounded_rect_rgba(c,0,0,7,5,2,30,50,70,120);
+      println(gfx_get_pixel_rgba(c,0,0),gfx_get_pixel_rgba(c,3,2),gfx_get_pixel_rgba(c,6,4));
+      gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[0, 0, 0, 0] [30, 50, 70, 120] [0, 0, 0, 0]\n");EXPECT_EQ(ast.str(),out.str());
+}

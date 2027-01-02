@@ -489,3 +489,7 @@ fn graphics_draw_nine_slice(canvas,atlas,source,destination,borders,opacity=255)
     }
     gfx_blit_sprites(canvas,atlas,commands);
 }
+
+fn graphics_fill_rounded_rect(canvas,x,y,width,height,radius,rgba) {
+    gfx_rounded_rect_rgba(canvas,x,y,width,height,radius,rgba[0],rgba[1],rgba[2],rgba[3]);
+}

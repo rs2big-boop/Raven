@@ -1319,6 +1319,10 @@ void Interpreter::register_builtins() {
     def("gfx_rect", 8, [gfx_handle,gfx_coord,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::rectangle(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]),gfx_coord(a[3]),gfx_coord(a[4]),gfx_color(a,5)); return Value();
     });
+    def("gfx_rounded_rect_rgba",10,[gfx_handle,gfx_coord,gfx_int,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
+        auto color=gfx_color(a,6);color.a=static_cast<std::uint8_t>(gfx_int(a[9],"alpha",0,255));
+        graphics::rounded_rectangle(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]),gfx_int(a[3],"width",1,4096),gfx_int(a[4],"height",1,4096),gfx_int(a[5],"radius",0,4096),color);return Value();
+    });
     def("gfx_line", 8, [gfx_handle,gfx_coord,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::line(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]),gfx_coord(a[3]),gfx_coord(a[4]),gfx_color(a,5)); return Value();
     });

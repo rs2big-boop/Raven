@@ -127,6 +127,8 @@ void clear(Handle, Color);
 void pixel(Handle, int x, int y, Color);
 Color get_pixel(Handle, int x, int y);
 void rectangle(Handle, int x, int y, int width, int height, Color);
+// Pixel-center rounded rectangle. Replace RGBA pixels, preserving alpha.
+void rounded_rectangle(Handle,int x,int y,int width,int height,int radius,Color);
 void line(Handle, int x0, int y0, int x1, int y1, Color);
 void present(Handle);
 struct PresentStats {std::uint64_t frames,full_uploads,partial_uploads,skipped_uploads,uploaded_pixels,last_upload_pixels,last_upload_rectangles;};
