@@ -1307,7 +1307,8 @@ void Interpreter::register_builtins() {
         (*m)["partial_uploads"]=Value(static_cast<double>(s.partial_uploads));
         (*m)["skipped_uploads"]=Value(static_cast<double>(s.skipped_uploads));
         (*m)["uploaded_pixels"]=Value(static_cast<double>(s.uploaded_pixels));
-        (*m)["last_upload_pixels"]=Value(static_cast<double>(s.last_upload_pixels));return Value(m);
+        (*m)["last_upload_pixels"]=Value(static_cast<double>(s.last_upload_pixels));
+        (*m)["last_upload_rectangles"]=Value(static_cast<double>(s.last_upload_rectangles));return Value(m);
     });
     def("gfx_ui_input",2,[gfx_handle,ui_bool](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::ordered_ui_input(gfx_handle(a[0]),ui_bool(a[1]));return Value();

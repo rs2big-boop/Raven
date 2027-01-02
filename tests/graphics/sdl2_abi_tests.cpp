@@ -1063,3 +1063,17 @@ TEST(GraphicsSDL2ABI, ExplicitPresentationModeAndActualRendererInfo){
     EXPECT_TRUE(info.software);EXPECT_FALSE(info.accelerated);EXPECT_FALSE(info.name.empty());
     gfx::clear(w,{20,30,40,255});gfx::present(w);EXPECT_EQ(gfx::present_stats(w).frames,1u);
 }
+
+TEST(GraphicsSDL2ABI, DisjointPartialUploadsAvoidLargeUnionAndReadBackExactly){
+    auto w=gfx::open_window("Raven disjoint damage",200,120,false,gfx::RendererMode::Software);
+    auto atlas=gfx::canvas(4,4);struct Guard{gfx::Handle w,a;~Guard(){gfx::close(a);gfx::close(w);}} guard{w,atlas};
+    gfx::clear(w,{5,8,11,255});gfx::clear(atlas,{231,84,47,255});gfx::present(w);
+    std::array<gfx::Sprite,1> a{{{0,0,4,4,2,3,4,4,255}}},b{{{0,0,4,4,190,110,4,4,255}}};
+    gfx::blit_sprites(w,atlas,a);gfx::blit_sprites(w,atlas,b);gfx::present(w);
+    const auto stats=gfx::present_stats(w);EXPECT_EQ(stats.partial_uploads,1u);EXPECT_EQ(stats.last_upload_pixels,32u);EXPECT_EQ(stats.last_upload_rectangles,2u);
+    SDL_Window* native=nullptr;for(Uint32 id=1;id<=4096&&!native;++id){auto* c=SDL_GetWindowFromID(id);if(c&&std::string_view(SDL_GetWindowTitle(c))=="Raven disjoint damage")native=c;}
+    ASSERT_NE(native,nullptr);auto* renderer=SDL_GetRenderer(native);ASSERT_NE(renderer,nullptr);
+    std::vector<gfx::Color> pixels(200*120);ASSERT_EQ(SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_RGBA32,pixels.data(),200*4),0);
+    for(int y=0;y<120;++y)for(int x=0;x<200;++x)ASSERT_EQ(pixels[y*200+x],gfx::get_pixel(w,x,y));
+    gfx::present(w);EXPECT_EQ(gfx::present_stats(w).last_upload_rectangles,0u);
+}

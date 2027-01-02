@@ -129,7 +129,7 @@ Color get_pixel(Handle, int x, int y);
 void rectangle(Handle, int x, int y, int width, int height, Color);
 void line(Handle, int x0, int y0, int x1, int y1, Color);
 void present(Handle);
-struct PresentStats {std::uint64_t frames,full_uploads,partial_uploads,skipped_uploads,uploaded_pixels,last_upload_pixels;};
+struct PresentStats {std::uint64_t frames,full_uploads,partial_uploads,skipped_uploads,uploaded_pixels,last_upload_pixels,last_upload_rectangles;};
 PresentStats present_stats(Handle);
 Input poll(Handle);
 // Ordered-only native route; validates window dimensions before consuming input.

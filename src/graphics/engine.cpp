@@ -1,4 +1,5 @@
 #include "raven/graphics/engine.hpp"
+#include "raven/graphics/damage_regions.hpp"
 #include "raven/graphics/utf8.hpp"
 #include "raven/graphics/grapheme.hpp"
 #include "raven/graphics/input_state.hpp"
@@ -309,7 +310,7 @@ struct Canvas {
     bool drag_events=false,drag_pressed=false,drag_cancel_pending=false;
     bool clipboard_events=false,wheel_events=false;
     bool full_upload=true,recreate_texture=false;
-    std::optional<UiDamage> upload_damage;
+    detail::DamageRegions upload_damage;
     std::uint64_t revision=0;
     PresentStats upload_stats{};
     detail::InputTracker input;
@@ -324,12 +325,7 @@ struct Canvas {
         ++revision;
         if(!region){full_upload=true;upload_damage.reset();return;}
         if(full_upload)return;
-        if(!upload_damage){upload_damage=region;return;}
-        const auto a=*upload_damage,b=*region;
-        const int x=std::min(a.x,b.x),y=std::min(a.y,b.y);
-        upload_damage=UiDamage{x,y,std::max(a.x+a.width,b.x+b.width)-x,std::max(a.y+a.height,b.y+b.height)-y};
-        if(static_cast<std::uint64_t>(upload_damage->width)*upload_damage->height>
-           static_cast<std::uint64_t>(width)*height/2){full_upload=true;upload_damage.reset();}
+        if(!upload_damage.add(*region,width,height))full_upload=true;
     }
     Canvas(int w, int h) : width(w), height(h),
         pixels(static_cast<std::size_t>(w) * h, Color{0,0,0,255}) {}
@@ -1028,18 +1024,18 @@ void present(Handle id) {
         c.texture=replacement;c.recreate_texture=false;c.full_upload=true;c.upload_damage.reset();
     }
     const bool full=c.full_upload;
-    const auto region=c.upload_damage;
-    std::uint64_t uploaded=0;
+    const auto regions=c.upload_damage.regions();
+    std::uint64_t uploaded=0,rectangles=0;
     int upload_result=0;
     if(full){
         upload_result=e.sdl.update_texture(c.texture,nullptr,c.pixels.data(),c.width*4);
-        uploaded=static_cast<std::uint64_t>(c.width)*c.height;
-    }else if(region){
-        const auto offset=static_cast<std::size_t>(region->y)*c.width+region->x;
-        // UiDamage is the SDL_Rect scalar ABI (x,y,w,h); pitch remains that
-        // of the complete source canvas, not the width of the subrectangle.
-        upload_result=e.sdl.update_texture(c.texture,&*region,c.pixels.data()+offset,c.width*4);
-        uploaded=static_cast<std::uint64_t>(region->width)*region->height;
+        uploaded=static_cast<std::uint64_t>(c.width)*c.height;rectangles=1;
+    }else for(const auto& region:regions){
+        const auto offset=static_cast<std::size_t>(region.y)*c.width+region.x;
+        // Each subrectangle uses the complete source canvas pitch.
+        upload_result=e.sdl.update_texture(c.texture,&region,c.pixels.data()+offset,c.width*4);
+        if(upload_result!=0)break; // all regions remain pending for retry
+        uploaded+=static_cast<std::uint64_t>(region.width)*region.height;++rectangles;
     }
     if(upload_result!=0||e.sdl.render_clear(c.renderer)!=0||e.sdl.render_copy(c.renderer,c.texture,nullptr,nullptr)!=0)
         throw e.sdl.failure("SDL2 frame presentation failed");
@@ -1047,9 +1043,10 @@ void present(Handle id) {
     c.full_upload=false;c.upload_damage.reset();
     ++c.upload_stats.frames;
     if(full)++c.upload_stats.full_uploads;
-    else if(region)++c.upload_stats.partial_uploads;
+    else if(rectangles)++c.upload_stats.partial_uploads;
     else ++c.upload_stats.skipped_uploads;
     c.upload_stats.last_upload_pixels=uploaded;c.upload_stats.uploaded_pixels+=uploaded;
+    c.upload_stats.last_upload_rectangles=rectangles;
 }
 PresentStats present_stats(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);return e.get(id).upload_stats;

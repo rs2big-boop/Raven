@@ -933,3 +933,14 @@ SDL2 makes the information available. A headless canvas reports
 `window=false,available=false`; an old native API can report
 `window=true,available=false`. Do not infer GPU rasterization or real
 hardware performance from the presence of an accelerated presentation driver.
+
+
+Successive partial drawing calls retain up to eight bounded damaged
+rectangles before native presentation. Nearby rectangles merge only
+when a bounding union costs no more than separate uploads; distant
+updates stay separate. Excess fragmentation or high total area falls
+back to a full canvas update. `gfx_present_stats(window).last_upload_rectangles`
+reports actual texture update calls (0 skipped, 1 full, up to 8 partial).
+`last_upload_pixels` counts transferred pixels including overlaps,
+not merely the dirty bounding box. The software canvas is still the
+authoritative image and failed presentations keep all damage pending.

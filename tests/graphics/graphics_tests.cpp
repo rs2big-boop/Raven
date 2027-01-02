@@ -15,6 +15,7 @@
 #include <numbers>
 
 #include "raven/graphics/engine.hpp"
+#include "raven/graphics/damage_regions.hpp"
 #include "raven/graphics/ui.hpp"
 #include "raven/graphics/shaping.hpp"
 #include "raven/graphics/grapheme.hpp"
@@ -5783,4 +5784,16 @@ TEST(GraphicsTest, RendererInfoHeadlessScriptMatchesSerializedVM){
     ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"false false false false false 0\n");EXPECT_EQ(out.str(),ast.str());
+}
+
+TEST(GraphicsTest, BoundedDamageRegionsPreserveCoverageAndFallback){
+    gfx::detail::DamageRegions planner;
+    ASSERT_TRUE(planner.add({0,0,10,10},200,100));ASSERT_TRUE(planner.add({180,80,10,10},200,100));
+    ASSERT_EQ(planner.regions().size(),2u);
+    ASSERT_TRUE(planner.add({10,0,10,10},200,100));ASSERT_EQ(planner.regions().size(),2u);
+    EXPECT_TRUE(std::any_of(planner.regions().begin(),planner.regions().end(),[](auto r){return r.x==0&&r.y==0&&r.width==20&&r.height==10;}));
+    planner.reset();for(int i=0;i<8;++i)ASSERT_TRUE(planner.add({i*20,0,1,1},200,100));
+    EXPECT_FALSE(planner.add({180,0,1,1},200,100));EXPECT_TRUE(planner.regions().empty());
+    EXPECT_TRUE(planner.add({-10,-10,15,15},200,100));ASSERT_EQ(planner.regions().size(),1u);
+    EXPECT_EQ(planner.regions()[0].width,5);EXPECT_EQ(planner.regions()[0].height,5);
 }
