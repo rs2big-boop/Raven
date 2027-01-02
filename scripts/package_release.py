@@ -210,6 +210,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("four_dimensional_slice_preview", "raven-four-dimensional-slice.ppm", 480, 320, "16 [4, 0, 0] nil\n[3, 0, 0, 1]\ntrue"),
         ("lit_mesh4_preview", "raven-lit-mesh4.ppm", 720, 400, "16 48\ntrue"),
         ("lit_mesh_preview", "raven-lit-mesh.ppm", 720, 400, "12\ntrue"),
+        ("primitive_gallery", "raven-primitive-gallery.ppm", 960, 704, "0\ntrue"),
         ("dense_mesh_culling_preview", "raven-dense-culling.ppm", 640, 360, "true true\ntrue\ntrue"),
         ("mesh_pick_preview", "raven-mesh-pick.ppm", 640, 400, "1 5\n[0, 0, 0]\ntrue\ntrue\ntrue\ntrue"),
         ("mesh_instances_preview", "raven-mesh-instances.ppm", 640, 420, "8 12\ntrue\n0"),

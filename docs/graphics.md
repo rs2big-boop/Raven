@@ -1216,3 +1216,22 @@ is not per-pixel Phong lighting or material/texture shading.
 Normal scratch is reused by the engine and included in mesh
 scratch statistics; the last closed 3D mesh releases it. Ambient
 1 follows the exact unlit path. Existing flat lighting is unchanged.
+
+### Geometry Lab example
+
+Run the nine-shape headless gallery from the repository root:
+
+```sh
+raven run examples/graphics/primitive_gallery.rvn
+# writes raven-primitive-gallery.ppm (960 × 704)
+```
+
+It renders five 3D primitives (box, sphere, frustum, torus and
+heightfield) beside projections of four 4D primitives (tesseract,
+4-simplex, 16-cell and duoprism). The sphere, torus and heightfield
+use opt-in smooth lighting; flat lighting preserves hard edges on
+the box and frustum. Each card uses the same reusable tile canvas
+and a newly created retained mesh, closed immediately after drawing.
+No window, model download, external texture, GPU or optional font
+library is required. The packaged CLI checks the image and resource
+release across source, serialized VM and standalone executable routes.
