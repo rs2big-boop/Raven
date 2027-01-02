@@ -1105,16 +1105,39 @@ void fill_rect(Canvas& c,int x,int y,int w,int h,Color color) {
         std::fill(first,first+(x1-x0),color);
     }
 }
+std::optional<UiDamage> clipped_rectangle(const Canvas& c,int x,int y,int w,int h){
+    const int x0=std::max(x,0),y0=std::max(y,0);
+    const auto x1=std::min<std::int64_t>(c.width,static_cast<std::int64_t>(x)+w);
+    const auto y1=std::min<std::int64_t>(c.height,static_cast<std::int64_t>(y)+h);
+    if(x0>=x1||y0>=y1)return std::nullopt;
+    return UiDamage{x0,y0,static_cast<int>(x1-x0),static_cast<int>(y1-y0)};
+}
 }
 void rectangle(Handle id,int x,int y,int w,int h,Color color) {
     if(w<0||h<0)throw std::runtime_error("Rectangle dimensions must be nonnegative.");
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
-    const int x0=std::max(x,0),y0=std::max(y,0);
-    const auto x1=std::min<std::int64_t>(c.width,static_cast<std::int64_t>(x)+w);
-    const auto y1=std::min<std::int64_t>(c.height,static_cast<std::int64_t>(y)+h);
-    if(x0>=x1||y0>=y1)return;
-    const int width=static_cast<int>(x1-x0),height=static_cast<int>(y1-y0);
-    fill_rect(c,x0,y0,width,height,color);c.mark_ui(UiDamage{x0,y0,width,height});
+    const auto region=clipped_rectangle(c,x,y,w,h);if(!region)return;
+    fill_rect(c,region->x,region->y,region->width,region->height,color);c.mark_ui(*region);
+}
+std::size_t rectangle_batch(Handle id,std::span<const RectangleCommand> commands){
+    if(commands.size()>max_rectangle_commands)throw std::runtime_error("Rectangle batch exceeds 65536 commands.");
+    for(const auto& command:commands)if(command.width<0||command.height<0)
+        throw std::runtime_error("Rectangle dimensions must be nonnegative.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    // Budget actual clipped writes, including repeated/overlapping rectangles.
+    // Validate the entire batch before filling; no temporary canvas or region
+    // array is required. Preserve each visible scalar write's damage/revision.
+    std::uint64_t total=0;
+    for(const auto& command:commands)if(const auto region=clipped_rectangle(c,command.x,command.y,command.width,command.height)){
+        const auto area=static_cast<std::uint64_t>(region->width)*static_cast<std::uint64_t>(region->height);
+        if(area>max_rectangle_batch_pixels-total)throw std::runtime_error("Rectangle batch exceeds visible pixel work capacity.");
+        total+=area;
+    }
+    std::size_t count=0;
+    for(const auto& command:commands)if(const auto region=clipped_rectangle(c,command.x,command.y,command.width,command.height)){
+        fill_rect(c,region->x,region->y,region->width,region->height,command.color);c.mark_ui(*region);++count;
+    }
+    return count;
 }
 void rounded_rectangle(Handle id,int x,int y,int w,int h,int radius,Color color) {
     if(w<1||h<1||w>4096||h>4096||radius<0||radius>4096)

@@ -127,6 +127,11 @@ void clear(Handle, Color);
 void pixel(Handle, int x, int y, Color);
 Color get_pixel(Handle, int x, int y);
 void rectangle(Handle, int x, int y, int width, int height, Color);
+// Ordered RGBA replacement rectangles, validated before any pixel writes.
+struct RectangleCommand {int x,y,width,height;Color color;};
+inline constexpr std::size_t max_rectangle_commands=65536;
+inline constexpr std::uint64_t max_rectangle_batch_pixels=64ull*1024*1024;
+std::size_t rectangle_batch(Handle,std::span<const RectangleCommand>);
 // Pixel-center rounded rectangle. Replace RGBA pixels, preserving alpha.
 void rounded_rectangle(Handle,int x,int y,int width,int height,int radius,Color);
 // Filled ellipse in its width/height bounding rectangle, exact pixel centers.

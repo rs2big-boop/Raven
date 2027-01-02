@@ -7146,3 +7146,27 @@ TEST(GraphicsTest, Camera4ScreenBatchBuiltinsMatchSerializedVM){
     )RVN";
     Lexer l(source);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[[50, 40, 5, 0], [90, 0, 5, 2], nil]\n[[0, 0, 0, 0], [1, 1, 0, 2], nil]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, RectangleBatchMatchesOrderedScalarAndRejectsAtomically){
+    auto a=gfx::canvas(64,48),b=gfx::canvas(64,48);
+    using R=gfx::RectangleCommand;
+    std::vector<R> commands{{-3,-2,10,10,{255,0,0,128}},{5,5,20,10,{0,255,0,0}},
+        {20,10,std::numeric_limits<int>::max(),std::numeric_limits<int>::max(),{3,7,11,255}},{std::numeric_limits<int>::min(),0,10,3,{9,9,9,255}},{0,0,0,12,{1,2,3,4}}};
+    for(const auto& q:commands)gfx::rectangle(a,q.x,q.y,q.width,q.height,q.color);
+    EXPECT_EQ(gfx::rectangle_batch(b,commands),3u);EXPECT_EQ(gfx::canvas_revision(a),gfx::canvas_revision(b));
+    for(int y=0;y<48;++y)for(int x=0;x<64;++x)EXPECT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    const auto rev=gfx::canvas_revision(b);commands.push_back({0,0,-1,1,{9,8,7,6}});
+    EXPECT_THROW(gfx::rectangle_batch(b,commands),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(b),rev);
+    for(int y=0;y<48;++y)for(int x=0;x<64;++x)EXPECT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    EXPECT_EQ(gfx::rectangle_batch(b,{}),0u);gfx::close(a);gfx::close(b);
+    auto larger=gfx::canvas(512,512);std::vector<R> over(257,{0,0,512,512,{255,100,50,255}});
+    EXPECT_THROW(gfx::rectangle_batch(larger,over),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(larger),0u);
+    EXPECT_EQ(gfx::get_pixel(larger,0,0),(gfx::Color{0,0,0,255}));gfx::close(larger);
+}
+TEST(GraphicsTest, RectangleBatchBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let c=gfx_canvas(12,10);println(gfx_rect_batch(c,[[-3,-2,6,5,255,0,0,128],[1,1,3,4,0,255,0,0],[20,20,1,1,1,2,3,4]]));
+        println(gfx_get_pixel_rgba(c,0,0),gfx_get_pixel_rgba(c,1,1),gfx_get_pixel_rgba(c,11,9));println(gfx_rect_batch(c,[]));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"2\n[255, 0, 0, 128] [0, 255, 0, 0] [0, 0, 0, 255]\n0\n");EXPECT_EQ(ast.str(),out.str());
+}

@@ -88,6 +88,7 @@ and dummy tests do not validate a visible desktop window or physical input.
 | `gfx_pixel(handle,x,y,r,g,b)` | Set one clipped pixel |
 | `gfx_get_pixel(handle,x,y)` | Read RGB array, errors outside canvas |
 | `gfx_rect(handle,x,y,width,height,r,g,b)` | Draw solid clipped rectangle |
+| `gfx_rect_batch(handle,commands)` | Ordered RGBA rectangles, one engine lock, returns visible count |
 | `gfx_line(handle,x0,y0,x1,y1,r,g,b)` | Draw clipped integer line |
 | `gfx_present(handle)` | Present current frame (headless no-op) |
 | `gfx_poll(handle)` | Pump events and return `{quit,exposed,resized,resize_blocked,width,height,mouse_x,mouse_y,mouse_buttons,mouse_pressed,mouse_released,left_press_x,left_press_y,left_release_x,left_release_y,text_events,text_overflow,ui_events,ui_overflow}` |
@@ -1491,3 +1492,15 @@ position, and an automatically checked round trip of all 16 vertices.
 Set `RAVEN_4D_LAB_WINDOW=1` for the SDL viewport; Left/Right rotates,
 Up/Down selects a vertex, Esc exits. This is software-rendered geometry
 on a 2D screen.
+
+
+`gfx_rect_batch(canvas,[[x,y,width,height,r,g,b,a],...])` draws up to
+65,536 immediate-mode rectangles in input order. Each command uses
+integer coordinates, nonnegative dimensions, and RGBA bytes. All geometry
+and the visible pixel work budget (64 Mi pixels counting overlaps) are
+validated before drawing; a rejected batch changes no pixels. This is
+RGBA replacement rather than alpha blending. Clip/empty semantics,
+per-visible-write revision and presentation damage match scalar rectangle
+drawing. It reuses the existing canvas without allocating intermediate
+regions or a temporary frame. Use the `graphics_rect_batch` wrapper for
+dashboards, tile-like updates and simple particle rectangles.

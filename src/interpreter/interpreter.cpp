@@ -1350,6 +1350,16 @@ void Interpreter::register_builtins() {
     def("gfx_rect", 8, [gfx_handle,gfx_coord,gfx_color](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::rectangle(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]),gfx_coord(a[3]),gfx_coord(a[4]),gfx_color(a,5)); return Value();
     });
+    def("gfx_rect_batch",2,[gfx_handle,gfx_coord,gfx_int,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto entries=graphics::script_input::bounded(a[1],graphics::max_rectangle_commands,"Rectangle batch requires a bounded array.");
+        std::vector<graphics::RectangleCommand> commands;commands.reserve(entries.size());
+        for(const auto& entry:entries){
+            const auto row=graphics::script_input::fixed<8>(entry,"Rectangle command requires [x,y,width,height,r,g,b,a].");
+            auto color=gfx_color(row,4);color.a=static_cast<std::uint8_t>(gfx_int(row[7],"alpha",0,255));
+            commands.push_back({gfx_coord(row[0]),gfx_coord(row[1]),gfx_coord(row[2]),gfx_coord(row[3]),color});
+        }
+        return Value(static_cast<double>(graphics::rectangle_batch(gfx_handle(a[0]),commands)));
+    });
     def("gfx_rounded_rect_rgba",10,[gfx_handle,gfx_coord,gfx_int,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
         auto color=gfx_color(a,6);color.a=static_cast<std::uint8_t>(gfx_int(a[9],"alpha",0,255));
         graphics::rounded_rectangle(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]),gfx_int(a[3],"width",1,4096),gfx_int(a[4],"height",1,4096),gfx_int(a[5],"radius",0,4096),color);return Value();
