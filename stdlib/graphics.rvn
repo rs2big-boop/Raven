@@ -26,7 +26,10 @@ fn graphics_line4(handle, a, b, distance, rgb) {
     gfx_line4(handle,a,b,distance,rgb[0],rgb[1],rgb[2]);
 }
 
-fn graphics_load_image(path) { return gfx_load_ppm(path); }
+fn graphics_load_image(path) {
+    if len(path)>=4 && to_lower(slice(path,len(path)-4,len(path)))==".png" { return gfx_load_png(path); }
+    return gfx_load_ppm(path);
+}
 fn graphics_blit(handle, image, x, y, opacity) { gfx_blit(handle,image,x,y,opacity); }
 fn graphics_triangle_tex(handle, texture, a, b, c, uv_a, uv_b, uv_c, tint) {
     gfx_triangle_tex(handle,texture,a,b,c,uv_a,uv_b,uv_c,tint[0],tint[1],tint[2]);
@@ -448,3 +451,6 @@ fn graphics_ui_multi_damage(tree,enabled){gfx_ui_multi_damage(tree,enabled);}
 fn graphics_ui_accessibility(tree,include_text_values=false){return gfx_ui_accessibility(tree,include_text_values);}
 
 fn graphics_save_png(canvas,path){return gfx_save_png(canvas,path);}
+
+fn graphics_png_available(){return gfx_png_available();}
+fn graphics_load_png(path){return gfx_load_png(path);}

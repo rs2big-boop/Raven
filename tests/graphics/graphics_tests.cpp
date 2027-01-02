@@ -5851,3 +5851,18 @@ TEST(GraphicsTest, PortableRgbaPngMatchesKnownIndependentBytes){
     const std::string expected("\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x02\x00\x00\x00\x01\x08\x06\x00\x00\x00\xf4\x22\x7f\x8a\x00\x00\x00\x14\x49\x44\x41\x54\x78\x01\x01\x09\x00\xf6\xff\x00\xff\x00\x01\x11\x0a\x14\x1e\x63\x09\x5f\x01\xb1\xc5\x65\xf6\x02\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82",77);EXPECT_EQ(bytes,expected);
     EXPECT_FALSE(gfx::save_png(c,(std::filesystem::path(temp.path())/"missing"/"fail.png").string()));gfx::close(c);
 }
+
+TEST(GraphicsTest, OptionalPngLoadRoundTripsRgbaAndRejectsMalformedWithoutCanvas){
+    if(!gfx::png_available())GTEST_SKIP()<<"Optional zlib decoder unavailable";
+    raven::platform::TemporaryDirectory temp;ASSERT_FALSE(temp.path().empty());auto path=std::filesystem::path(temp.path())/"sample.png";
+    auto c=gfx::canvas(5,3);for(int y=0;y<3;++y)for(int x=0;x<5;++x)gfx::pixel(c,x,y,{static_cast<uint8_t>(x*41),static_cast<uint8_t>(y*71),static_cast<uint8_t>(x+y),static_cast<uint8_t>(x*17+y*37)});
+    ASSERT_TRUE(gfx::save_png(c,path.string()));auto loaded=gfx::load_png(path.string());
+    for(int y=0;y<3;++y)for(int x=0;x<5;++x)ASSERT_EQ(gfx::get_pixel(c,x,y),gfx::get_pixel(loaded,x,y));
+    gfx::close(loaded);const auto before=gfx::canvas_resources().count;
+    std::ifstream in(path,std::ios::binary);std::vector<char> data((std::istreambuf_iterator<char>(in)),{});ASSERT_GT(data.size(),30u);
+    auto bad=std::filesystem::path(temp.path())/"bad.png";data[20]^=1;
+    {std::ofstream f(bad,std::ios::binary);f.write(data.data(),data.size());}
+    EXPECT_THROW(gfx::load_png(bad.string()),std::runtime_error);
+    {std::ofstream f(bad,std::ios::binary);f.write(data.data(),12);}
+    EXPECT_THROW(gfx::load_png(bad.string()),std::runtime_error);EXPECT_EQ(gfx::canvas_resources().count,before);gfx::close(c);
+}

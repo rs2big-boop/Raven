@@ -1483,6 +1483,16 @@ void Interpreter::register_builtins() {
         if(!a[1].is_string())throw RuntimeError(Token{TokenType::Identifier,"gfx_save_png",0,0},"gfx_save_png expects a path string.");
         return Value(graphics::save_png(gfx_handle(a[0]),a[1].as_string()));
     });
+    def("gfx_png_available",0,[](Interpreter& interp,const std::vector<Value>&)->Value{
+        if(interp.sandbox().enabled&&!interp.sandbox().allow_ffi)throw RuntimeError(Token{TokenType::Identifier,"gfx_png_available",0,0},"Security violation: PNG native codec loading is blocked by sandbox policy.");
+        return Value(graphics::png_available());
+    });
+    def("gfx_load_png",1,[](Interpreter& interp,const std::vector<Value>& a)->Value{
+        if(interp.sandbox().enabled&&!interp.sandbox().allow_ffi)throw RuntimeError(Token{TokenType::Identifier,"gfx_load_png",0,0},"Security violation: PNG native codec loading is blocked by sandbox policy.");
+        if(!a[0].is_string())throw RuntimeError(Token{TokenType::Identifier,"gfx_load_png",0,0},"gfx_load_png expects a path string.");
+        try{return Value(static_cast<double>(graphics::load_png(a[0].as_string())));}
+        catch(const RuntimeError&){throw;}catch(const std::runtime_error& e){throw RuntimeError(Token{TokenType::Identifier,"gfx_load_png",0,0},e.what());}
+    });
     def("gfx_load_ppm", 1, [](Interpreter&, const std::vector<Value>& a) -> Value {
         if (!a[0].is_string()) throw std::runtime_error("gfx_load_ppm expects a path string.");
         return Value(static_cast<double>(graphics::load_ppm(a[0].as_string())));

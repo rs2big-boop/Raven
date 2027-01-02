@@ -1938,6 +1938,143 @@ bool save_png(Handle id,const std::string& path){
     png_chunk(out,"IEND",{});out.close();return !out.fail();
 }
 
+namespace {
+class PngZlib {
+#ifdef _WIN32
+    HMODULE lib=nullptr;
+#else
+    void* lib=nullptr;
+#endif
+public:
+    using Uncompress=int(*)(unsigned char*,unsigned long*,const unsigned char*,unsigned long*);
+    Uncompress uncompress=nullptr;
+    PngZlib(){
+        const auto* override_path=std::getenv("RAVEN_ZLIB_LIBRARY");
+#ifdef _WIN32
+        const char* names[]={"zlib1.dll","zlib.dll"};
+        const auto open=[](const char* name){return LoadLibraryA(name);};
+#elif defined(__APPLE__)
+        const char* names[]={"/usr/lib/libz.1.dylib","libz.1.dylib","libz.dylib"};
+        const auto open=[](const char* name){return dlopen(name,RTLD_NOW|RTLD_LOCAL);};
+#else
+        const char* names[]={"libz.so.1","libz.so"};
+        const auto open=[](const char* name){return dlopen(name,RTLD_NOW|RTLD_LOCAL);};
+#endif
+        if(override_path&&*override_path)lib=open(override_path);
+        else for(auto name:names)if((lib=open(name)))break;
+        if(!lib)return;
+#ifdef _WIN32
+        uncompress=reinterpret_cast<Uncompress>(GetProcAddress(lib,"uncompress2"));
+#else
+        uncompress=reinterpret_cast<Uncompress>(dlsym(lib,"uncompress2"));
+#endif
+    }
+    ~PngZlib(){
+        if(!lib)return;
+#ifdef _WIN32
+        FreeLibrary(lib);
+#else
+        dlclose(lib);
+#endif
+    }
+    PngZlib(const PngZlib&)=delete;PngZlib& operator=(const PngZlib&)=delete;
+};
+std::uint32_t png_read_u32(const std::uint8_t* b){return (std::uint32_t(b[0])<<24)|(std::uint32_t(b[1])<<16)|(std::uint32_t(b[2])<<8)|b[3];}
+int png_paeth(int a,int b,int c){
+    int p=a+b-c,pa=std::abs(p-a),pb=std::abs(p-b),pc=std::abs(p-c);
+    return pa<=pb&&pa<=pc?a:pb<=pc?b:c;
+}
+}
+bool png_available(){PngZlib z;return z.uncompress!=nullptr;}
+Handle load_png(const std::string& path){
+    constexpr std::size_t max_file=80u*1024u*1024u,max_compressed=72u*1024u*1024u;
+    std::ifstream in(path,std::ios::binary);if(!in)throw std::runtime_error("Cannot open PNG image.");
+    std::size_t consumed=0;
+    const auto read=[&](std::span<std::uint8_t> bytes){
+        if(bytes.size()>max_file-consumed)throw std::runtime_error("PNG file exceeds 80 MiB.");
+        if(!bytes.empty()&&!in.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())))throw std::runtime_error("Truncated PNG.");
+        consumed+=bytes.size();
+    };
+    std::array<std::uint8_t,8> signature{};read(signature);
+    if(signature!=std::array<std::uint8_t,8>{137,80,78,71,13,10,26,10})throw std::runtime_error("Invalid PNG signature.");
+    int w=0,h=0,kind=-1,channels=0;bool header=false,palette_seen=false,transparent_seen=false,idat=false,closed_idat=false;
+    std::vector<std::uint8_t> compressed,palette,transparent;
+    std::array<std::uint8_t,65536> scratch{};
+    for(std::size_t count=0;;++count){
+        if(count>=65536)throw std::runtime_error("PNG chunk count exceeded.");
+        std::array<std::uint8_t,8> prefix{};read(prefix);const auto len=png_read_u32(prefix.data());
+        if(len>max_file-consumed||max_file-consumed-len<4)throw std::runtime_error("PNG chunk exceeds file budget.");
+        const auto type=std::string_view(reinterpret_cast<const char*>(prefix.data()+4),4);
+        for(char x:type)if(!((x>='A'&&x<='Z')||(x>='a'&&x<='z')))throw std::runtime_error("Invalid PNG chunk type.");
+        if(type[2]>='a'&&type[2]<='z')throw std::runtime_error("Invalid PNG reserved chunk bit.");
+        if(!header&&type!="IHDR")throw std::runtime_error("PNG requires IHDR first.");
+        if(idat&&type!="IDAT")closed_idat=true;
+        std::uint32_t crc=0xffffffffu;
+        const auto update=[&](std::uint8_t v){crc=png_crc_table[(crc^v)&255u]^(crc>>8);};
+        for(int i=4;i<8;++i)update(prefix[i]);
+        const auto body=[&](std::span<std::uint8_t> b){read(b);for(auto v:b)update(v);};
+        if(type=="IDAT"){
+            if(closed_idat||!header||(kind==3&&!palette_seen))throw std::runtime_error("Invalid PNG image-data order.");
+            if(len>max_compressed-compressed.size())throw std::runtime_error("PNG compressed data exceeds 72 MiB.");
+            const auto old=compressed.size();compressed.resize(old+len);body(std::span<std::uint8_t>(compressed).subspan(old));idat=true;
+        }else if(type=="IHDR"||type=="PLTE"||type=="tRNS"||type=="IEND"){
+            if(len>768)throw std::runtime_error("Invalid PNG metadata size.");
+            body(std::span<std::uint8_t>(scratch).first(len));
+            if(type=="IHDR"){
+                if(header||len!=13)throw std::runtime_error("Invalid PNG IHDR.");
+                const auto width=png_read_u32(scratch.data()),height=png_read_u32(scratch.data()+4);
+                if(!width||!height||width>4096||height>4096||scratch[8]!=8||scratch[10]||scratch[11]||scratch[12])
+                    throw std::runtime_error("PNG requires 1..4096 dimensions, 8-bit samples and no interlace.");
+                w=static_cast<int>(width);h=static_cast<int>(height);kind=scratch[9];
+                switch(kind){case 0:case 3:channels=1;break;case 2:channels=3;break;case 4:channels=2;break;case 6:channels=4;break;default:throw std::runtime_error("Unsupported PNG color type.");}
+                header=true;
+            }else if(type=="PLTE"){
+                if(palette_seen||idat||!len||len%3||kind==0||kind==4)throw std::runtime_error("Invalid PNG palette.");
+                palette.assign(scratch.begin(),scratch.begin()+len);palette_seen=true;
+            }else if(type=="tRNS"){
+                const bool valid=kind==0?len==2&&scratch[0]==0:kind==2?len==6&&scratch[0]==0&&scratch[2]==0&&scratch[4]==0:kind==3?palette_seen&&len>0&&len<=palette.size()/3:false;
+                if(transparent_seen||idat||!valid)throw std::runtime_error("Invalid PNG transparency.");
+                transparent.assign(scratch.begin(),scratch.begin()+len);transparent_seen=true;
+            }else if(len||!idat||compressed.empty())throw std::runtime_error("Invalid PNG IEND.");
+        }else{
+            if(type[0]>='A'&&type[0]<='Z')throw std::runtime_error("Unsupported critical PNG chunk.");
+            std::size_t remaining=len;while(remaining){const auto take=std::min(remaining,scratch.size());body(std::span<std::uint8_t>(scratch).first(take));remaining-=take;}
+        }
+        std::array<std::uint8_t,4> stored{};read(stored);
+        if((crc^0xffffffffu)!=png_read_u32(stored.data()))throw std::runtime_error("PNG CRC mismatch.");
+        if(type=="IEND"){if(in.peek()!=std::char_traits<char>::eof())throw std::runtime_error("PNG trailing bytes.");break;}
+    }
+    const std::size_t stride=static_cast<std::size_t>(w)*channels,scan=stride+1;
+    std::vector<std::uint8_t> data(scan*h);
+    PngZlib z;if(!z.uncompress)throw std::runtime_error("PNG decoding requires zlib with uncompress2.");
+    unsigned long dest_len=static_cast<unsigned long>(data.size()),src_len=static_cast<unsigned long>(compressed.size());
+    if(z.uncompress(data.data(),&dest_len,compressed.data(),&src_len)!=0||dest_len!=data.size()||src_len!=compressed.size())
+        throw std::runtime_error("PNG compressed data does not match dimensions.");
+    std::vector<std::uint8_t>().swap(compressed);
+    for(int y=0;y<h;++y){
+        auto* row=data.data()+static_cast<std::size_t>(y)*scan+1;const auto filter=row[-1];
+        if(filter>4)throw std::runtime_error("Invalid PNG filter.");
+        const auto* prev=y?row-scan:nullptr;
+        for(std::size_t x=0;x<stride;++x){
+            const int a=x>=static_cast<std::size_t>(channels)?row[x-channels]:0,b=prev?prev[x]:0,c=prev&&x>=static_cast<std::size_t>(channels)?prev[x-channels]:0;
+            const int predictor=filter==0?0:filter==1?a:filter==2?b:filter==3?(a+b)/2:png_paeth(a,b,c);
+            row[x]=static_cast<std::uint8_t>(row[x]+predictor);
+            if(kind==3&&row[x]>=palette.size()/3)throw std::runtime_error("PNG palette index out of range.");
+        }
+    }
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto id=e.create(w,h);auto& canvas=e.get(id);
+    for(int y=0;y<h;++y){const auto* row=data.data()+static_cast<std::size_t>(y)*scan+1;
+        for(int x=0;x<w;++x){const auto* p=row+static_cast<std::size_t>(x)*channels;Color color{};
+            if(kind==6)color={p[0],p[1],p[2],p[3]};
+            else if(kind==4)color={p[0],p[0],p[0],p[1]};
+            else if(kind==0)color={p[0],p[0],p[0],static_cast<std::uint8_t>(!transparent.empty()&&p[0]==transparent[1]?0:255)};
+            else if(kind==2)color={p[0],p[1],p[2],static_cast<std::uint8_t>(!transparent.empty()&&p[0]==transparent[1]&&p[1]==transparent[3]&&p[2]==transparent[5]?0:255)};
+            else {const auto i=static_cast<std::size_t>(p[0]);color={palette[3*i],palette[3*i+1],palette[3*i+2],static_cast<std::uint8_t>(i<transparent.size()?transparent[i]:255)};}
+            canvas.pixels[static_cast<std::size_t>(y)*w+x]=color;
+        }
+    }
+    return id;
+}
 Handle load_ppm(const std::string& path) {
     std::ifstream in(path,std::ios::binary);
     if(!in)throw std::runtime_error("Cannot open PPM image.");

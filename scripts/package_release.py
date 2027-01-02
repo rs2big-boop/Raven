@@ -87,6 +87,11 @@ def smoke(bin_dir, work, env, version):
         offset=end+4
     if header!=(2,1,8,6,0,0,0) or zlib.decompress(compressed)!=bytes([0,255,0,1,17,10,20,30,99]):
         raise RuntimeError("PNG export did not preserve exact RGBA")
+    png_load = work / "png load smoke.rvn"
+    png_load.write_text('if gfx_png_available(){let c=gfx_load_png("colors.png");println(gfx_get_pixel_rgba(c,0,0),gfx_get_pixel_rgba(c,1,0));gfx_close(c);}else{println("optional codec unavailable");}',encoding="utf-8")
+    decoded=run([raven,"run",png_load],cwd=work,env=env)
+    if decoded not in ("optional codec unavailable","[255, 0, 1, 17] [10, 20, 30, 99]"):
+        raise RuntimeError("PNG decoder did not preserve RGBA")
     source = work / "plain program.rvn"
     source.write_text('println(6 * 7);\n', encoding="utf-8")
     bytecode = work / "plain program.rvc"

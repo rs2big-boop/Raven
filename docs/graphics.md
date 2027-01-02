@@ -974,3 +974,13 @@ codec library. The output uses stored (uncompressed) DEFLATE, so files
 are larger than compressed PNGs. It returns false on a file I/O failure
 and follows the sandbox's file-write permission. PPM load/export remain
 unchanged; PNG import and adaptive compression are separate future work.
+
+
+`gfx_load_png(path)` imports bounded, non-interlaced 8-bit PNGs using
+optional zlib (uncompress2), grayscale, gray-alpha, RGB, RGBA and 8-bit
+indexed palette images including supported tRNS transparency. All
+standard scanline filters are supported. Files/chunks/dimensions and
+decoded byte counts are bounded, CRCs checked, and invalid inputs create
+no canvas. Unsupported higher bit depths/interlacing fail explicitly.
+`gfx_png_available()` probes the optional codec; both operations respect
+native-library sandbox policy. Export remains dependency-free.
