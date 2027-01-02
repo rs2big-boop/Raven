@@ -249,6 +249,13 @@ identical values preserve them; hints, enabled state, focus and other
 widgets remain unchanged. This issues retained damage, not a layout or
 user edit event.
 
+Try `raven examples/graphics/form_studio.rvn` for an original retained
+workspace form with five input fields, ordered preset loading and reset
+buttons. Headless mode exercises load/no-op/reset/reload and writes a PPM.
+Set `RAVEN_FORM_STUDIO_WINDOW=1` for interactive SDL input, Tab navigation
+and event-driven repaint; Esc exits. This demo uses in-memory presets,
+not filesystem persistence.
+
 For a window, call `gfx_text_input(window,enabled)` on the main thread
 when text focus changes. It starts/stops SDL2 text input; headless canvases
 do not provide OS input. `gfx_poll(window)` now also returns

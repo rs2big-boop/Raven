@@ -1,0 +1,48 @@
+// Native retained form example: load or reset several settings at once.
+// Headless by default; RAVEN_FORM_STUDIO_WINDOW=1 enables interactive SDL.
+let window=get_env("RAVEN_FORM_STUDIO_WINDOW")=="1";
+let canvas=nil;if window{canvas=gfx_open("Raven / Form Studio",540,376);}else{canvas=gfx_canvas(540,376);}
+let t=gfx_ui_create(["column",0,0,0,14,8]);
+gfx_ui_theme(t,[[15,26,39],[28,43,58],[49,74,93],[58,86,112],[59,97,116],[39,49,63],[218,233,240],[111,209,191],2]);
+let title=gfx_ui_add(t,0,["leaf",0,30,0,0,0]);gfx_ui_widget(t,title,["label","RAVEN / WORKSPACE SETTINGS",true,false]);
+let subtitle=gfx_ui_add(t,0,["leaf",0,24,0,0,0]);gfx_ui_widget(t,subtitle,["label","LOAD A PRESET OR EDIT THE FORM",true,false]);gfx_ui_style(t,subtitle,[nil,nil,nil,nil,[154,193,200],nil]);
+let panel=gfx_ui_add(t,0,["column",0,0,1,10,6]);gfx_ui_widget(t,panel,["panel","",true,false]);gfx_ui_corner_radius(t,panel,8);gfx_ui_border(t,panel,1,[49,74,93]);
+let names=["PROJECT","AUTHOR","LANGUAGE","TARGET","PROFILE"];
+let defaults=["Untitled","Developer","Raven","Desktop","Default"];
+let preset=["Flight of Raven","Studio team","Raven / Rust","Desktop + games","Performance"];
+let fields=[];
+for i in [0,1,2,3,4]{
+    let row=gfx_ui_add(t,panel,["row",0,30,0,0,10]);
+    let label=gfx_ui_add(t,row,["leaf",110,0,0,0,0]);gfx_ui_widget(t,label,["label",names[i],true,false]);
+    let field=gfx_ui_add(t,row,["leaf",0,0,1,0,0]);gfx_ui_widget(t,field,["text",defaults[i],true,false]);gfx_ui_corner_radius(t,field,5);push(fields,field);
+}
+let actions=gfx_ui_add(t,0,["row",0,36,0,0,8]);
+let load=gfx_ui_add(t,actions,["leaf",0,0,1,0,0]);gfx_ui_widget(t,load,["button","Load preset",true,false,"center"]);gfx_ui_corner_radius(t,load,8);
+let reset=gfx_ui_add(t,actions,["leaf",0,0,1,0,0]);gfx_ui_widget(t,reset,["button","Reset fields",true,false,"center"]);gfx_ui_corner_radius(t,reset,8);
+let status=gfx_ui_add(t,0,["leaf",0,27,0,0,0]);gfx_ui_widget(t,status,["label","READY TO EDIT",true,false]);gfx_ui_style(t,status,[nil,nil,nil,nil,[111,209,191],nil]);
+gfx_ui_layout(t,540,376);gfx_ui_damage(t,true);gfx_ui_set_focus(t,fields[0],false);
+fn load_values(values,label){
+    let updates=[];let i=0;while i<len(fields){push(updates,[fields[i],values[i]]);i+=1;}
+    let changed=gfx_ui_set_values(t,updates);gfx_ui_set_label(t,status,label+" / "+str(changed)+" CHANGES");return changed;
+}
+if window{
+    gfx_ui_input(canvas,true);gfx_ui_drag_input(canvas,true);gfx_text_input(canvas,true);
+    let running=true;
+    while running{
+        let e=gfx_ui_wait(t,canvas,100);
+        if e.quit||gfx_key(canvas,"Escape"){running=false;continue;}
+        for a in e.activations{
+            if a[0]==load{load_values(preset,"PRESET LOADED");}
+            if a[0]==reset{load_values(defaults,"FORM RESET");}
+        }
+        if gfx_ui_render(t,canvas,false)||e.exposed{gfx_present(canvas);}
+    }
+}else{
+    gfx_ui_render(t,canvas,true);
+    let first=load_values(preset,"PRESET LOADED");let again=load_values(preset,"PRESET LOADED");
+    let back=load_values(defaults,"FORM RESET");let final=load_values(preset,"PRESET LOADED");
+    assert(first==5&&again==0&&back==5&&final==5,"batch form semantics");
+    assert(gfx_ui_focused(t)==fields[0],"focus retained");
+    println(first,again,back,final,gfx_ui_focused(t)==fields[0],gfx_ui_render(t,canvas,false),gfx_save_ppm(canvas,"raven-form-studio.ppm"));
+}
+gfx_ui_close(t);gfx_close(canvas);if !window{println(gfx_canvas_resources().count);}

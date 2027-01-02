@@ -216,6 +216,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         raise RuntimeError("Choice preview standalone image differs")
     cases = (
         ("raven_fireflies", "raven-fireflies.ppm", 600, 360, "3 200 true\n0"),
+        ("form_studio", "raven-form-studio.ppm", 540, 376, "5 0 5 5 true true true\n0"),
         ("ui_image_filter_preview", "raven-ui-image-filter.ppm", 752, 436, "2 true false true"),
         ("texture_studio", "raven-texture-studio.ppm", 840, 500, "true nearest smooth true\n0 0"),
         ("smooth_batch_gallery", "raven-lighting-studio.ppm", 824, 474, "true true\n0"),
