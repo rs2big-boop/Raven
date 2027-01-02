@@ -747,6 +747,11 @@ viewport resize exceeding the pool capacity disables all slots and
 invalidates the cached binding. Resize to a supported viewport or rebuild
 with a larger pool, then refresh before accepting input. Binders update row data without polling input.
 Consume activation events before refresh, as in the window example.
+The helper owns its consecutive stable slot array; do not reorder or
+replace those slots or reconfigure its column using the low-level API.
+Refresh resolves the first actual logical index once and binds in linear
+pool order rather than repeatedly scanning prior sibling slots.
+
 For keyboard navigation or programmatic selection, call
 `gfx_ui_virtual_scroll_to(tree,column,index,alignment)` (or
 `graphics_ui_virtual_scroll_to(list,index,alignment="nearest")`).

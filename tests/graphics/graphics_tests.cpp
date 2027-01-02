@@ -6607,3 +6607,28 @@ TEST(GraphicsTest, FrustumClipPreservesTexturedFanOrderPixelsAndDepth){
     }
     gfx::close(tex);gfx::close(reference);gfx::close(original);
 }
+
+TEST(GraphicsTest, VirtualListWidePoolKeepsActualOffsetAndInactiveTail){
+    const std::string source=R"RVN(
+import "stdlib/graphics";
+let t=gfx_ui_create(["column",0,0,0,0,0]);
+// A preexisting child makes the pool's first index nonzero.
+let head=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);
+let l=graphics_ui_virtual_list(t,0,1000000,20,1024);
+let calls=0;let sum=0;let matches=true;
+fn bind(tree,slot,index){calls+=1;sum+=index;matches=matches&&gfx_ui_virtual_index(tree,0,slot)==index;gfx_ui_set_label(tree,slot,str(index));}
+gfx_ui_layout(t,120,80);
+assert(graphics_ui_virtual_refresh(l,bind)&&calls==1024&&matches,"initial ordered pool");
+println(calls,sum,graphics_ui_virtual_activation(l,l.slots[0]));
+gfx_ui_set_scroll(t,0,19999500);calls=0;sum=0;graphics_ui_virtual_refresh(l,bind);
+println(calls,sum,graphics_ui_virtual_activation(l,l.slots[0]),matches);
+graphics_ui_virtual_reconfigure(l,4,20);gfx_ui_layout(t,120,80);calls=0;sum=0;graphics_ui_virtual_refresh(l,bind);
+println(calls,sum,gfx_ui_enabled(t,l.slots[2]),gfx_ui_enabled(t,l.slots[3]));
+println(graphics_ui_virtual_focus(l,3,bind),graphics_ui_virtual_focused_index(l));
+println(matches,gfx_ui_stats(t).nodes);gfx_ui_close(t);
+
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto stmts=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream out;Interpreter interp(out);interp.interpret(stmts);
+    EXPECT_EQ(out.str(),"1024 524800 1\n24 23999700 999976 true\n3 6 true false\ntrue 3\ntrue 1026\n");
+}

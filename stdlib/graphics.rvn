@@ -187,11 +187,16 @@ fn graphics_ui_virtual_refresh(list,bind_row,force=false) {
     for slot in list.slots {gfx_ui_set_enabled(list.tree,slot,false);}
     try {
         gfx_ui_virtual_start(list.tree,list.column,rows[0]);
-        for slot in list.slots {
-            let index=gfx_ui_virtual_index(list.tree,list.column,slot);
-            if index>=0 {
+        // Owned slots are consecutive siblings, and the engine forbids
+        // direct virtual-row reordering. Resolve the first actual index
+        // once (including any preceding siblings), then walk linearly.
+        let index=gfx_ui_virtual_index(list.tree,list.column,list.slots[0]);
+        if index>=0 {
+            for slot in list.slots {
+                if index>=list.count {break;}
                 gfx_ui_set_enabled(list.tree,slot,true);
                 bind_row(list.tree,slot,index);
+                index+=1;
             }
         }
     } catch(err) {
@@ -232,14 +237,12 @@ fn graphics_ui_virtual_focus(list,index,bind_row,alignment="nearest") {
     if index<0||index>=list.count{return false;}
     graphics_ui_virtual_scroll_to(list,index,alignment);
     graphics_ui_virtual_refresh(list,bind_row);
-    for slot in list.slots {
-        if gfx_ui_virtual_index(list.tree,list.column,slot)==index {
-            if !gfx_ui_enabled(list.tree,slot){return false;}
-            gfx_ui_set_focus(list.tree,slot,false);
-            return gfx_ui_focused(list.tree)==slot;
-        }
-    }
-    return false;
+    let first=gfx_ui_virtual_index(list.tree,list.column,list.slots[0]);
+    if first<0||index<first||index-first>=len(list.slots){return false;}
+    let slot=list.slots[index-first];
+    if gfx_ui_virtual_index(list.tree,list.column,slot)!=index||!gfx_ui_enabled(list.tree,slot){return false;}
+    gfx_ui_set_focus(list.tree,slot,false);
+    return gfx_ui_focused(list.tree)==slot;
 }
 
 // Gamepad helpers keep the low-level fixed snapshot available for hot loops.
