@@ -1,3 +1,4 @@
+#include <functional>
 #include <iterator>
 #include "raven/vm.hpp"
 #include "raven/bytecode_verifier.hpp"
@@ -437,6 +438,21 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, bool propag
         throw std::runtime_error("operands must be numbers or strings.");
     };
 
+    // Ordering has the same two homogeneous operand domains as the AST
+    // and C++ backend. Keep the numeric-only fused load path unchanged;
+    // both dispatch loops use these comparators for unfused expressions.
+    const auto order_by = [](auto predicate) {
+        return [predicate](const Value& a,const Value& b) -> bool {
+            if(a.is_number()&&b.is_number())return predicate(a.as_number(),b.as_number());
+            if(a.is_string()&&b.is_string())return predicate(a.as_string(),b.as_string());
+            throw std::runtime_error("Operands must be two numbers or two strings.");
+        };
+    };
+    const auto compare_greater=order_by(std::greater<>{});
+    const auto compare_greater_equal=order_by(std::greater_equal<>{});
+    const auto compare_less=order_by(std::less<>{});
+    const auto compare_less_equal=order_by(std::less_equal<>{});
+
     auto divide = [](const Value& a, const Value& b) {
         if (b.as_number() == 0.0) throw std::runtime_error("division by zero.");
         return a.as_number() / b.as_number();
@@ -768,19 +784,19 @@ InterpretResult VM::run_chunk(const Chunk& chunk, size_t initial_ip, bool propag
         DISPATCH();
 
     op_Greater:
-        binary([](const Value& a, const Value& b) { return a.as_number() > b.as_number(); });
+        binary(compare_greater);
         DISPATCH();
 
     op_GreaterEqual:
-        binary([](const Value& a, const Value& b) { return a.as_number() >= b.as_number(); });
+        binary(compare_greater_equal);
         DISPATCH();
 
     op_Less:
-        binary([](const Value& a, const Value& b) { return a.as_number() < b.as_number(); });
+        binary(compare_less);
         DISPATCH();
 
     op_LessEqual:
-        binary([](const Value& a, const Value& b) { return a.as_number() <= b.as_number(); });
+        binary(compare_less_equal);
         DISPATCH();
 
     op_Not: push(Value(!pop().is_truthy())); DISPATCH();
@@ -1068,16 +1084,16 @@ vm_exit_ok:;
                 binary([](const Value& a, const Value& b) { return a != b; });
                 break;
             case OpCode::Greater:
-                binary([](const Value& a, const Value& b) { return a.as_number() > b.as_number(); });
+                binary(compare_greater);
                 break;
             case OpCode::GreaterEqual:
-                binary([](const Value& a, const Value& b) { return a.as_number() >= b.as_number(); });
+                binary(compare_greater_equal);
                 break;
             case OpCode::Less:
-                binary([](const Value& a, const Value& b) { return a.as_number() < b.as_number(); });
+                binary(compare_less);
                 break;
             case OpCode::LessEqual:
-                binary([](const Value& a, const Value& b) { return a.as_number() <= b.as_number(); });
+                binary(compare_less_equal);
                 break;
             case OpCode::Not:
                 push(Value(!pop().is_truthy()));

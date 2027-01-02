@@ -20,6 +20,56 @@ fn since_ms(start_ms) {
     return time() - start_ms;
 }
 
+// Monotonic clock: milliseconds, with an unspecified origin. Do not
+// compare these readings to Unix timestamps from now_ms().
+fn monotonic_ms() {
+    return clock()*1000;
+}
+
+fn monotonic_since_ms(start_ms) {
+    return monotonic_ms()-start_ms;
+}
+
+// Start-running stopwatch with private, constant-size state. Use the
+// explicit clock constructor for deterministic testing or simulation.
+fn create_stopwatch() {return create_stopwatch_with_clock(monotonic_ms);}
+fn create_stopwatch_with_clock(clock_fn) {
+    if type(clock_fn)!="function" {
+        panic("Stopwatch clock must be a function");
+    }
+    let last=nil;
+    let sample=fn() {
+        let t=clock_fn();
+        if type(t)!="number" || t-t!=0 || t< -9007199254740991 || t>9007199254740991 {
+            panic("Stopwatch clock returned an invalid time");
+        }
+        // A custom clock may move backward; never report negative elapsed
+        // time or reduce the accumulated duration.
+        if last!=nil && t<last {return last;}
+        last=t;return t;
+    };
+    let started=sample();let accumulated=0;let active=true;let watch={};
+    watch.elapsed_ms=fn() {
+        if !active{return accumulated;}
+        return accumulated+(sample()-started);
+    };
+    watch.pause=fn() {
+        if !active{return false;}
+        accumulated+=sample()-started;active=false;return true;
+    };
+    watch.resume=fn() {
+        if active{return false;}
+        started=sample();active=true;return true;
+    };
+    // Clear elapsed time without changing the running or paused state.
+    watch.reset=fn() {
+        if active{started=sample();}
+        accumulated=0;
+    };
+    watch.is_running=fn(){return active;};
+    return watch;
+}
+
 fn format_duration(ms) {
     if (ms < 1000) {
         return str(int(ms)) + "ms";

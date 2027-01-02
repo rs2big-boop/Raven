@@ -221,7 +221,7 @@ export class RavenLanguageClient implements vscode.Disposable {
         return new vscode.Hover(new vscode.MarkdownString(value));
     }
 
-    async formatting(document: vscode.TextDocument): Promise<vscode.TextEdit[]> {
+    async formatting(document: vscode.TextDocument, options: vscode.FormattingOptions = { tabSize: 4, insertSpaces: true }): Promise<vscode.TextEdit[]> {
         if (!this.ready) {
             return [];
         }
@@ -229,7 +229,7 @@ export class RavenLanguageClient implements vscode.Disposable {
         this.flushDocument(document);const version=document.version;
         const result = await this.request('textDocument/formatting', {
             textDocument: { uri: document.uri.toString() },
-            options: { tabSize: 4, insertSpaces: true }
+            options: { tabSize: options.tabSize, insertSpaces: options.insertSpaces }
         });
 
         if (!Array.isArray(result)||document.version!==version) {

@@ -26,6 +26,7 @@ Compiler::Compiler(Chunk& chunk) : chunk_(chunk) {}
 
 bool Compiler::compile(const std::vector<std::shared_ptr<Stmt>>& statements) {
     error_message_.clear();
+    global_name_constants_.clear();
     potential_locals_.clear();
     potential_locals_.emplace_back(); // global names are late-bound, not captured
     try {
@@ -33,10 +34,12 @@ bool Compiler::compile(const std::vector<std::shared_ptr<Stmt>>& statements) {
             if (stmt) stmt->accept(*this);
         }
         emit_op(OpCode::Return);
+        global_name_constants_.clear();
         return true;
     } catch (const std::runtime_error& error) {
         error_message_ = error.what();
         chunk_ = Chunk{};
+        global_name_constants_.clear();
         locals_.clear();
         loop_stack_.clear();
         enclosing_.clear();upvalues_.clear();potential_locals_.clear();
@@ -95,6 +98,14 @@ uint32_t Compiler::make_constant(Value value) {
     if (chunk_.constants.size() >= (1u << 24)) fail("constant pool exceeds 24-bit limit");
     int constant = chunk_.add_constant(std::move(value));
     return static_cast<uint32_t>(constant);
+}
+
+uint32_t Compiler::make_global_name_constant(const std::string& name) {
+    const auto existing = global_name_constants_.find(name);
+    if (existing != global_name_constants_.end()) return existing->second;
+    const auto index = make_constant(Value(name));
+    global_name_constants_.emplace(name, index);
+    return index;
 }
 
 // emit_constant: encodes the constant-load instruction using the minimal
@@ -235,7 +246,7 @@ void Compiler::visit(const UnaryExpr& expr) {
                 emit_op(OpCode::SetUpvalue,var_expr->name.line);emit_byte(static_cast<uint8_t>(up),var_expr->name.line);
                 emit_op(OpCode::Pop,var_expr->name.line);return;
             } else {
-                uint32_t name = make_constant(Value(var_expr->name.lexeme));
+                uint32_t name = make_global_name_constant(var_expr->name.lexeme);
                 emit_get_global(name, var_expr->name.line);
                 emit_constant(Value(var_expr->name.lexeme), var_expr->name.line);
                 emit_op(OpCode::MakeMoved, var_expr->name.line);
@@ -324,7 +335,7 @@ void Compiler::visit(const VariableExpr& expr) {
     } else if(const auto up=resolve_upvalue(expr.name);up!=-1){
         emit_op(OpCode::GetUpvalue,expr.name.line);emit_byte(static_cast<uint8_t>(up),expr.name.line);
     } else {
-        uint32_t name = make_constant(Value(expr.name.lexeme));
+        uint32_t name = make_global_name_constant(expr.name.lexeme);
         emit_get_global(name, expr.name.line);
     }
 }
@@ -338,7 +349,7 @@ void Compiler::visit(const AssignExpr& expr) {
     } else if(const auto up=resolve_upvalue(expr.name);up!=-1){
         emit_op(OpCode::SetUpvalue,expr.name.line);emit_byte(static_cast<uint8_t>(up),expr.name.line);
     } else {
-        uint32_t name = make_constant(Value(expr.name.lexeme));
+        uint32_t name = make_global_name_constant(expr.name.lexeme);
         emit_set_global(name, expr.name.line);
     }
 }
@@ -630,7 +641,7 @@ void Compiler::visit(const VarDeclStmt& stmt) {
             emit_op(OpCode::Pop,stmt.name.line);
         }else add_local(stmt.name);
     } else {
-        uint32_t name = make_constant(Value(stmt.name.lexeme));
+        uint32_t name = make_global_name_constant(stmt.name.lexeme);
         emit_define_global(name, stmt.name.line);
     }
 }
@@ -650,7 +661,7 @@ void Compiler::visit(const DestructureStmt& stmt) {
             emit_constant(Value(name.lexeme),name.line);
             emit_op(OpCode::DestructureMapGet,name.line);
         }
-        if(scope_depth_==0)emit_define_global(make_constant(Value(name.lexeme)),name.line);
+        if(scope_depth_==0)emit_define_global(make_global_name_constant(name.lexeme),name.line);
         else{
             const auto existing=resolve_local(name);
             if(existing>=0&&locals_[existing].depth==scope_depth_){
@@ -881,7 +892,7 @@ void Compiler::visit(const FunctionStmt& stmt) {
     }else{
         if(!captures.empty())fail("global named function cannot capture a local");
         emit_constant(Value(fn_obj));
-        emit_define_global(make_constant(Value(stmt.name.lexeme)));
+        emit_define_global(make_global_name_constant(stmt.name.lexeme));
     }
 }
 void Compiler::visit(const ReturnStmt& stmt) {

@@ -680,11 +680,16 @@ struct Tree {
         }
         width=w;height=h;dirty=false;
         if constexpr(WithScroll||WithHidden){
-            // An old hover or off-screen keyboard target must not survive
-            // a viewport movement. The next pointer poll restores hover.
+            // An old hover must not survive a viewport movement. The
+            // next pointer poll restores hover using the new geometry.
             hover=no_node;
-            if(focus!=no_node&&!interactive(focus))focus=no_node;
+        }else if(hover!=no_node&&!interactive(hover)){
+            hover=no_node;
         }
+        // Ordinary responsive layouts can also collapse a control to
+        // an empty rectangle. Do not resurrect its keyboard focus on a
+        // later expansion; preserve focus on still-interactive controls.
+        if(focus!=no_node&&!interactive(focus))focus=no_node;
         invalidate_all();++passes;return true;
     }
     // Changing one scroll offset preserves all measured sizes, child

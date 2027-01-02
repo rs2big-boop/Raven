@@ -134,8 +134,19 @@ service label. Each implementation reads and writes real files. A Python
 driver checks every output byte against an independent reference after
 each execution. Timing includes process startup, file I/O, Raven source
 compilation and shutdown. Fixture creation and validation are outside the
-timer. It reports six timed runs per implementation after a warmup. The
-filesystem cache is not flushed.
+timer. It reports six timed runs per implementation after one warmup by
+default. Implementations rotate through all positions in each full cycle;
+the next cycle reverses direction. The filesystem cache is not flushed.
+Use `--runs N` (1–100) and `--warmup N` (0–20) to control repetitions;
+a multiple of the number of implementations balances measured positions.
+Optional `--cpu ID` pins the driver and child processes on Linux; the CPU
+must be in the process's allowed affinity set. `--json` emits absolute
+command paths, raw millisecond samples, actual execution orders (zero-based
+implementation indexes), fixture SHA-256 hashes, and effective affinity
+when available. The driver validates output and unchanged input after each
+execution, including warmups. Optional `--timeout N` limits child processes
+to N seconds; leave it unset for benchmarking short processes, since
+Python's timed wait can introduce polling overhead.
 
 ```sh
 cmake --build build/base --target rvm

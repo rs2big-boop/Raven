@@ -21,6 +21,7 @@ import zipfile
 import struct
 import zlib
 import gzip
+import stat
 
 
 def run(argv, *, cwd, env=None, expected=None):
@@ -53,6 +54,72 @@ def sha256(path):
         for chunk in iter(lambda: file.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+
+def archive_epoch():
+    """Unix timestamp for reproducible archive metadata (default: epoch zero)."""
+    value = os.environ.get("SOURCE_DATE_EPOCH", "0")
+    if not re.fullmatch(r"[0-9]+", value):
+        raise ValueError("SOURCE_DATE_EPOCH must be a nonnegative integer timestamp")
+    epoch = int(value)
+    # The gzip header has a 32-bit unsigned Unix timestamp field.
+    if epoch > 0xFFFFFFFF:
+        raise ValueError("SOURCE_DATE_EPOCH is outside the gzip timestamp range")
+    return epoch
+
+
+def write_release_archive(package, archive, *, zip_format, epoch):
+    """Archive an immutable staging tree with sorted paths and stable metadata.
+
+    File executable bits are retained; other permissions are normalized to
+    public release defaults. Staging copies dereference source symlinks,
+    so an unexpected link or special file here is an error, not an entry
+    whose extraction semantics differ between ZIP and tar.
+    """
+    entries = [package] + sorted(package.rglob("*"), key=lambda path: path.relative_to(package).as_posix())
+    metadata = []
+    for path in entries:
+        status = path.lstat()
+        is_directory = stat.S_ISDIR(status.st_mode)
+        if not is_directory and not stat.S_ISREG(status.st_mode):
+            raise RuntimeError(f"Unsupported release archive entry: {path}")
+        name = package.name if path == package else package.name + "/" + path.relative_to(package).as_posix()
+        mode = 0o755 if is_directory else 0o644 | (status.st_mode & 0o111)
+        metadata.append((path, status, is_directory, name, mode))
+    if zip_format:
+        # DOS ZIP timestamps cannot represent pre-1980 dates; use UTC
+        # rather than the host's timezone or the staging files' mtimes.
+        stamp = time.gmtime(max(epoch, 315532800))[:6]
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for path, status, is_directory, name, mode in metadata:
+                if is_directory:
+                    continue  # Preserve the existing file-only ZIP layout.
+                entry = zipfile.ZipInfo(name, date_time=stamp)
+                entry.create_system = 3  # Stable Unix-style permissions.
+                entry.external_attr = (stat.S_IFREG | mode) << 16
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                entry.file_size = status.st_size
+                with path.open("rb") as source, zf.open(entry, "w") as destination:
+                    shutil.copyfileobj(source, destination)
+    else:
+        # Set gzip mtime and suppress filename metadata, not just tar mtimes.
+        with archive.open("wb") as output:
+            with gzip.GzipFile(filename="", fileobj=output, mode="wb", mtime=epoch) as compressed:
+                with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.PAX_FORMAT) as tf:
+                    for path, status, is_directory, name, mode in metadata:
+                        entry = tarfile.TarInfo(name)
+                        entry.mtime = epoch
+                        entry.uid = entry.gid = 0
+                        entry.uname = entry.gname = ""
+                        entry.mode = mode
+                        if is_directory:
+                            entry.type = tarfile.DIRTYPE
+                            tf.addfile(entry)
+                        else:
+                            entry.size = status.st_size
+                            with path.open("rb") as source:
+                                tf.addfile(entry, source)
 
 
 def loopback_smoke(bin_dir, work, env, example):
@@ -681,16 +748,9 @@ def main():
                 shutil.copy2(root / "scripts" / script, package / "scripts" / script)
 
         # Build a real distribution archive, then smoke-test its extracted copy.
-        if os_name == "windows":
-            archive = output / (name + ".zip")
-            with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                for file in sorted(package.rglob("*")):
-                    if file.is_file():
-                        zf.write(file, file.relative_to(temp))
-        else:
-            archive = output / (name + ".tar.gz")
-            with tarfile.open(archive, "w:gz") as tf:
-                tf.add(package, arcname=name)
+        zip_format = os_name == "windows"
+        archive = output / (name + (".zip" if zip_format else ".tar.gz"))
+        write_release_archive(package, archive, zip_format=zip_format, epoch=archive_epoch())
         extracted = temp / "extracted"
         extracted.mkdir()
         shutil.unpack_archive(str(archive), str(extracted))
@@ -708,18 +768,42 @@ def main():
                        temp / "archive graphics", env, text_env)
 
         install_prefix = temp / "installed Raven"
-        installer_env = dict(env, RAVEN_INSTALL_PREFIX=str(install_prefix),
-                             RAVEN_NO_PATH_UPDATE="1",
+        # Install through a relative prefix: the result must be independent
+        # of the shell's working directory and report an absolute path.
+        installer_env = dict(env, RAVEN_INSTALL_PREFIX=os.path.relpath(install_prefix, work),
+                             RAVEN_NO_PATH_UPDATE="1" if os_name == "windows" else "0",
                              RAVEN_NO_EDITOR="0" if args.include_editor else "1")
         if args.include_editor:
             (home / ".vscode" / "extensions").mkdir(parents=True)
         if os_name == "windows":
             powershell = shutil.which("pwsh") or str(Path(env["SystemRoot"]) / "System32" /
                                                       "WindowsPowerShell" / "v1.0" / "powershell.exe")
-            run([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                 extracted / name / "install.ps1"], cwd=work, env=installer_env)
+            # Never change a runner's real Windows User PATH.
+            install_output = run([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                                  extracted / name / "install.ps1"], cwd=work, env=installer_env)
+            if f"Raven installed to {install_prefix / 'bin'}." not in install_output:
+                raise RuntimeError("Installer did not report an absolute Windows bin directory")
+            # Reject a non-filesystem provider before accessing package files
+            # or changing the real user environment.
+            invalid_prefix_env = dict(installer_env, RAVEN_INSTALL_PREFIX="Env:RAVEN_TEST_INVALID_PREFIX")
+            invalid = subprocess.run([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                                      str(extracted / name / "install.ps1")], cwd=work, env=invalid_prefix_env,
+                                     capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+            if invalid.returncode == 0 or "must be a FileSystem path" not in invalid.stderr:
+                raise RuntimeError(f"Installer did not reject a non-filesystem provider: {invalid.stderr}")
         else:
+            # HOME is isolated. Source its generated profile in another CWD,
+            # ensuring Raven remains visible after the installing shell exits.
+            (home / ".profile").touch()
             run(["/bin/bash", extracted / name / "install.sh"], cwd=work, env=installer_env)
+            run(["/bin/sh", "-c", '. "$HOME/.profile"; raven --version'],
+                cwd=temp, env=env, expected=banner)
+            # A prefix with spaces is quoted in the profile; repeating the
+            # install must recognise that quoted entry, not append duplicates.
+            run(["/bin/bash", extracted / name / "install.sh"], cwd=work,
+                env=dict(installer_env, RAVEN_NO_EDITOR="1"))
+            if (home / ".profile").read_text().count("export PATH=") != 1:
+                raise RuntimeError("Installer appended duplicate shell-profile PATH entries")
         license_dir = install_prefix / "licenses" if os_name == "windows" else install_prefix / "share" / "raven" / "licenses"
         installed_unicode = license_dir / "UNICODE-LICENSE.txt"
         if not installed_unicode.is_file() or sha256(installed_unicode) != sha256(root / "licenses" / "UNICODE-LICENSE.txt"):

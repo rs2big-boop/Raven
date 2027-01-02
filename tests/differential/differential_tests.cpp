@@ -3,6 +3,7 @@
 #ifdef RAVEN_LLVM_JIT
 #include "raven/vm/loop_jit.hpp"
 #endif
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -22,6 +23,7 @@
 #include "raven/concurrency/spawn_registry.hpp"
 #include "raven/interpreter.hpp"
 #include "raven/lexer.hpp"
+#include "raven/optimizer.hpp"
 #include "raven/parser.hpp"
 #include "raven/vm.hpp"
 
@@ -81,6 +83,70 @@ TEST(DifferentialTest, ArithmeticAndLogicPrecedence) {
         "print(b);\n"
         "print(c);\n";
     assert_differential_match(source);
+}
+
+TEST(DifferentialTest, OrderedComparisonsSupportHomogeneousNumbersAndByteLexicographicStrings) {
+    const std::string source=R"(
+        let a="a";let ab="ab";let z="z";
+        let accent=utf8_from_codepoint(233);
+        let hebrew=utf8_from_codepoints([1513,1500,1493,1501]);
+        println(a<ab,ab>a,a<=a,ab>=ab);
+        println(z<accent,accent>z,accent<hebrew,hebrew>=accent);
+        let nul_a="a"+char(0);let nul_b="a"+char(0)+"b";
+        println(""<a,a<nul_a,nul_a<nul_b,nul_b>=nul_a);
+        println("same"<"same","same">"same","same"<="same","same">="same");
+        if a<z {println("ordered");} else {println("wrong");}
+        let i=0;while i<5 {i+=1;}
+        println(i,1<2,3>=3,1.5>1,2<= -1,-0.0<=0);
+        let n=num("nan");println(n<0,n>0,n<=0,n>=0);
+    )";
+    const std::string expected=
+        "true true true true\n"
+        "true true true true\n"
+        "true true true true\n"
+        "false false true true\n"
+        "ordered\n"
+        "5 true true true false true\n"
+        "false false false false\n";
+    EXPECT_EQ(run_with_interpreter(source),expected);
+    EXPECT_EQ(run_with_vm(source),expected);
+
+    // Verify an optimized chunk round-trips with unchanged opcode format.
+    Lexer lexer(source);
+    Parser parser(lexer.tokenize());
+    auto stmts=parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    auto optimized=Optimizer::optimize(stmts);
+    Chunk chunk;
+    Compiler compiler(chunk);
+    ASSERT_TRUE(compiler.compile(optimized))<<compiler.error_message();
+    ASSERT_TRUE(BytecodeVerifier::verify(chunk).is_valid);
+    std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);
+    ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));
+    bytes.seekg(0);
+    Chunk loaded;
+    ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(out.str(),expected);
+}
+
+TEST(DifferentialTest, OrderedComparisonsRejectMixedOrUnsupportedOperands) {
+    for(const std::string source:{
+        "println(1<\"2\");println(\"continued\");",
+        "println(\"a\">=nil);println(\"continued\");",
+        "println(false>true);println(\"continued\");",
+        "println([1]<=[2]);println(\"continued\");"
+    }){
+        try{
+            (void)run_with_interpreter(source);
+            ADD_FAILURE()<<"Expected ordinary ordering error: "<<source;
+        }catch(const RuntimeError& error){
+            EXPECT_STREQ(error.what(),"Operands must be two numbers or two strings.");
+        }
+        EXPECT_EQ(run_with_vm(source),"Runtime error: Operands must be two numbers or two strings.\n");
+    }
 }
 
 TEST(DifferentialTest, VariablesAndBlockScoping) {
@@ -780,6 +846,56 @@ TEST(DifferentialTest, PipelineAndPrintEvaluateInOrder) {
     const std::string expected = "LR10\n\n1 2 3\n";
     EXPECT_EQ(run_with_interpreter(source), expected);
     EXPECT_EQ(run_with_vm(source), expected);
+}
+
+TEST(DifferentialTest, PipelineRejectsWrongArityAfterEvaluatingBothOperands) {
+    const auto check=[](const std::string& declaration,const std::string& expected){
+        const std::string source=declaration+R"(
+            fn left(){print("L");return 5;}
+            fn right(){print("R");return target;}
+            println(left() |> right());
+            println("continued");
+        )";
+        Lexer lexer(source);
+        Parser parser(lexer.tokenize());
+        auto stmts=parser.parse();
+        ASSERT_FALSE(parser.has_error());
+        std::ostringstream out;
+        Interpreter interpreter(out);
+        try{
+            interpreter.interpret(stmts);
+            ADD_FAILURE()<<"Expected pipeline arity failure";
+        }catch(const RuntimeError& error){
+            EXPECT_EQ(error.what(),"Expected "+expected);
+        }
+        EXPECT_EQ(out.str(),"LR");
+
+        Chunk chunk;
+        Compiler compiler(chunk);
+        ASSERT_TRUE(compiler.compile(stmts))<<compiler.error_message();
+        std::ostringstream vm_out;
+        VM vm(vm_out);
+        ASSERT_EQ(vm.run(chunk),InterpretResult::RuntimeError);
+        EXPECT_EQ(vm_out.str(),"LRRuntime error: expected "+expected+"\n");
+    };
+    check("fn target(){print(\"body executed\");return 7;}","0 arguments but got 1.");
+    check("fn target(a,b){print(\"body executed\");return b;}","2 arguments but got 1.");
+}
+
+TEST(DifferentialTest, PipelineKeepsTemporaryArgumentAndCallableCapturesAlive) {
+    const std::string source=R"(
+        fn make_cycle(){let a=[];push(a,a);return a;}
+        fn inspect(a){gc_collect();return len(a);}
+        fn select(){gc_collect();return inspect;}
+        println(make_cycle() |> select());
+        fn make_closure(){
+            let captured=[];push(captured,captured);
+            return fn(arg){gc_collect();return len(arg)+len(captured);};
+        }
+        println(make_cycle() |> make_closure());
+    )";
+    EXPECT_EQ(run_with_interpreter(source),"1\n2\n");
+    EXPECT_EQ(run_with_vm(source),"1\n2\n");
 }
 
 TEST(DifferentialTest, CorvusMoveInvalidatesAndReassignmentRevives) {
@@ -1729,4 +1845,89 @@ TEST(DifferentialTest, DotenvFormatSnapshotsBeforeStringification){
     auto loop=std::make_shared<std::unordered_map<std::string,Value>>();
     (*loop)["self"]=Value(loop);auto formatted=format->call(interp,{Value(loop)});
     EXPECT_FALSE(formatted.as_string().empty());loop->clear();
+}
+
+TEST(DifferentialTest, RepeatedGlobalNamesShareBytecodeIndexWithoutChangingBindings) {
+    std::string source = R"(
+        let score = 10;
+        fn increase(amount) { score = score + amount; return score; }
+        fn shadow(score) {
+            fn step() { score = score + 1; return score; }
+            return step();
+        }
+        println(increase(2), shadow(40), score);
+    )";
+    // Force several genuine 24-bit global operands; those names must remain
+    // distinct while all earlier score accesses keep their original index.
+    for (int i = 0; i < 300; ++i)
+        source += "let unique_global_" + std::to_string(i) + " = " + std::to_string(i) + ";\n";
+    source += R"(
+        unique_global_299 = unique_global_299 + 4;
+        println(unique_global_299);
+        let score = 50;
+        println(increase(8), score, shadow(90));
+    )";
+
+    const std::string expected = "12 41 12\n303\n58 58 91\n";
+    EXPECT_EQ(run_with_interpreter(source), expected);
+    EXPECT_EQ(run_with_vm(source), expected);
+    Lexer lexer(source);
+    Parser parser(lexer.tokenize());
+    auto statements = parser.parse();
+    ASSERT_FALSE(parser.has_error());
+    auto compile_and_serialize = [&](Chunk& chunk, std::stringstream& bytes) {
+        Compiler compiler(chunk);
+        ASSERT_TRUE(compiler.compile(statements)) << compiler.error_message();
+        ASSERT_TRUE(BytecodeVerifier::verify(chunk).is_valid);
+        ASSERT_TRUE(BytecodeSerializer::serialize(chunk, bytes));
+    };
+    Chunk first, second;
+    std::stringstream bytes(std::ios::in | std::ios::out | std::ios::binary);
+    std::stringstream again(std::ios::in | std::ios::out | std::ios::binary);
+    compile_and_serialize(first, bytes);
+    compile_and_serialize(second, again);
+    EXPECT_EQ(bytes.str(), again.str());
+
+    auto name_count = [&](const std::string& name) {
+        return std::count_if(first.constants.begin(), first.constants.end(),
+            [&](const Value& value) { return value.is_string() && value.as_string() == name; });
+    };
+    EXPECT_EQ(name_count("score"), 1);
+    EXPECT_EQ(name_count("increase"), 1);
+    EXPECT_EQ(name_count("shadow"), 1);
+    EXPECT_EQ(name_count("unique_global_299"), 1);
+    for (int i = 0; i < 300; ++i)
+        EXPECT_EQ(name_count("unique_global_" + std::to_string(i)), 1);
+    ASSERT_GT(first.constants.size(), 256u);
+
+    bytes.seekg(0);
+    Chunk loaded;
+    ASSERT_TRUE(BytecodeSerializer::deserialize(bytes, loaded));
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(loaded), InterpretResult::Ok);
+    EXPECT_EQ(out.str(), expected);
+}
+
+TEST(DifferentialTest, GlobalNameIndexDoesNotSurviveFailedCompilation) {
+    Lexer bad_lexer("let value = 7; throw 42;");
+    Parser bad_parser(bad_lexer.tokenize());
+    auto bad = bad_parser.parse();
+    ASSERT_FALSE(bad_parser.has_error());
+    Chunk chunk;
+    Compiler compiler(chunk);
+    EXPECT_FALSE(compiler.compile(bad));
+    EXPECT_TRUE(chunk.constants.empty());
+    EXPECT_TRUE(chunk.code.empty());
+
+    Lexer good_lexer("let value = 2; value = value + 3; println(value);");
+    Parser good_parser(good_lexer.tokenize());
+    auto good = good_parser.parse();
+    ASSERT_FALSE(good_parser.has_error());
+    ASSERT_TRUE(compiler.compile(good)) << compiler.error_message();
+    ASSERT_TRUE(BytecodeVerifier::verify(chunk).is_valid);
+    std::ostringstream out;
+    VM vm(out);
+    EXPECT_EQ(vm.run(chunk), InterpretResult::Ok);
+    EXPECT_EQ(out.str(), "5\n");
 }

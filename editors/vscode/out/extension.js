@@ -358,7 +358,7 @@ async function activate(context) {
         provideHover: async (document, position) => client?.hover(document, position) ?? null
     }));
     context.subscriptions.push(vscode.languages.registerDocumentFormattingEditProvider({ language: 'raven' }, {
-        provideDocumentFormattingEdits: async (document) => client?.formatting(document) ?? []
+        provideDocumentFormattingEdits: async (document, options) => client?.formatting(document, options) ?? []
     }));
     context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider({ language: 'raven' }, { provideDocumentSymbols: async (document) => client?.symbols(document) ?? [] }));
     context.subscriptions.push(vscode.workspace.onDidOpenTextDocument((document) => client?.didOpen(document)));

@@ -17,6 +17,11 @@ bool identical_tokens(const std::vector<Token>& a,const std::vector<Token>& b){
 }
 }
 std::string Formatter::format(const std::string& source) {
+    return format(source,FormattingOptions{});
+}
+std::string Formatter::format(const std::string& source,const FormattingOptions& options) {
+    if(options.max_output_bytes&&source.size()>options.max_output_bytes)return source;
+    const auto tab_size=options.tab_size>=1&&options.tab_size<=32?options.tab_size:4;
     std::vector<Lexer::ProtectedSpan> spans;
     Lexer lexer(source);const auto before=lexer.tokenize(spans);
     // Malformed lexical input is left alone. Formatting should not attempt
@@ -44,11 +49,14 @@ std::string Formatter::format(const std::string& source) {
                     --level;++at;while(at<last&&horizontal(source[at]))++at;
                 }
                 // Avoid huge indentation amplification for malformed/deep input.
-                out.append(4*std::min<std::size_t>(128,level),' ');
+                out.append((options.insert_spaces?tab_size:1)*std::min<std::size_t>(128,level),options.insert_spaces?' ':'\t');
                 out.append(source,first,last-first);
             }
         }else out.append(source,line_begin,content_end-line_begin);
         out.append(source,content_end,end-content_end); // preserve LF/CRLF and EOF
+        // Editor requests should never expand a bounded open document into
+        // an arbitrarily large response. Refuse the whole edit, not a prefix.
+        if(options.max_output_bytes&&out.size()>options.max_output_bytes)return source;
         // Count only actual source delimiters; lexical spans exclude quoted
         // braces, comments, escapes and synthesized interpolation tokens.
         for(auto at=line_begin;at<content_end;){

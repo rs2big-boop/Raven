@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <vector>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "raven/ast.hpp"
@@ -99,12 +100,16 @@ private:
     // make_constant adds to constant pool and returns the index; callers are
     // responsible for emitting the appropriate opcode + operand bytes.
     uint32_t make_constant(Value value);
+    uint32_t make_global_name_constant(const std::string& name);
 
     int resolve_local(const Token& name);
     void add_local(const Token& name);
     [[noreturn]] void fail(const std::string& message) const;
 
     Chunk& chunk_;
+    // Global operands refer to immutable identifier strings. Sharing their
+    // indices also lets repeated accesses use the same VM cache slot.
+    std::unordered_map<std::string, uint32_t> global_name_constants_;
     std::string error_message_;
     int current_line_ = 1;
     std::vector<Local> locals_;

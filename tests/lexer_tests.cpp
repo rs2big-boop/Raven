@@ -191,3 +191,21 @@ TEST(FormatterTest, LexerProtectedByteSpansCoverCommentsAndInterpolatedStrings){
     Lexer l(source);std::vector<Lexer::ProtectedSpan> spans;auto a=l.tokenize(spans);Lexer plain(source);EXPECT_EQ(a,plain.tokenize());
     ASSERT_EQ(spans.size(),4u);EXPECT_EQ(source.substr(spans[0].begin,spans[0].end-spans[0].begin),"// {");EXPECT_EQ(source.substr(spans[1].begin,spans[1].end-spans[1].begin),"\"\"\"hello\nworld\"\"\"");EXPECT_EQ(source.substr(spans[2].begin,spans[2].end-spans[2].begin),"/* } */");EXPECT_EQ(source.substr(spans[3].begin,spans[3].end-spans[3].begin),"f\"{1+2}\"");
 }
+
+TEST(FormatterTest, IndentationOptionsKeepRawBytesAndCliDefault){
+    const std::string source="fn f(){\r\nlet a=\"\"\"  line \r\n  raw } \r\n\"\"\";\r\n/* comment \r\n  raw {\r\n*/\r\nlet b=[\r\n1\r\n];\r\n}\r\n";
+    const std::string two="fn f(){\r\n  let a=\"\"\"  line \r\n  raw } \r\n\"\"\";\r\n  /* comment \r\n  raw {\r\n*/\r\n  let b=[\r\n    1\r\n  ];\r\n}\r\n";
+    const std::string tabs="fn f(){\r\n\tlet a=\"\"\"  line \r\n  raw } \r\n\"\"\";\r\n\t/* comment \r\n  raw {\r\n*/\r\n\tlet b=[\r\n\t\t1\r\n\t];\r\n}\r\n";
+    const auto a=Formatter::format(source,{2,true,0});
+    const auto b=Formatter::format(source,{8,false,0});
+    EXPECT_EQ(a,two);EXPECT_EQ(b,tabs);
+    EXPECT_EQ(Formatter::format(a,{2,true,0}),a);EXPECT_EQ(Formatter::format(b,{8,false,0}),b);
+    EXPECT_EQ(Formatter::format(source),Formatter::format(source,{4,true,0}));
+    EXPECT_EQ(Formatter::format(source,{0,true,0}),Formatter::format(source));
+    EXPECT_EQ(Formatter::format(source,{32,true,source.size()}),source);
+    auto tokens=Lexer(source).tokenize();
+    for(const auto& formatted:{a,b}){
+        auto other=Lexer(formatted).tokenize();ASSERT_EQ(tokens.size(),other.size());
+        for(std::size_t i=0;i<tokens.size();++i){EXPECT_EQ(tokens[i].type,other[i].type);EXPECT_EQ(tokens[i].lexeme,other[i].lexeme);}
+    }
+}

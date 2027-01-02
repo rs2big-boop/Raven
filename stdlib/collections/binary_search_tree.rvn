@@ -9,10 +9,9 @@ fn _bst_rotate_left(n) {
 fn _bst_rotate_right(n) {
     let l=n[1];n[1]=l[2];l[2]=n;_bst_update(n);_bst_update(l);return l;
 }
-fn _bst_insert_node(n,value) {
-    if n==nil {return [value,nil,nil,1];}
-    if value<n[0] {n[1]=_bst_insert_node(n[1],value);}
-    else {n[2]=_bst_insert_node(n[2],value);}
+// Shared rebalancing handles both insertion and deletion, including a
+// zero-balanced heavy child after removal.
+fn _bst_rebalance(n) {
     _bst_update(n);let balance=_bst_balance_factor(n);
     if balance>1 {
         if _bst_balance_factor(n[1])<0 {n[1]=_bst_rotate_left(n[1]);}
@@ -23,6 +22,27 @@ fn _bst_insert_node(n,value) {
         return _bst_rotate_left(n);
     }
     return n;
+}
+fn _bst_insert_node(n,value) {
+    if n==nil {return [value,nil,nil,1];}
+    if value<n[0] {n[1]=_bst_insert_node(n[1],value);}
+    else {n[2]=_bst_insert_node(n[2],value);}
+    return _bst_rebalance(n);
+}
+// Only called for a known present key. For two children, move the
+// in-order successor into the current node and remove it from the right.
+fn _bst_remove_node(n,value) {
+    if value<n[0] {n[1]=_bst_remove_node(n[1],value);}
+    else if value>n[0] {n[2]=_bst_remove_node(n[2],value);}
+    else {
+        if n[1]==nil{return n[2];}
+        if n[2]==nil{return n[1];}
+        let successor=n[2];
+        while successor[1]!=nil {successor=successor[1];}
+        n[0]=successor[0];
+        n[2]=_bst_remove_node(n[2],n[0]);
+    }
+    return _bst_rebalance(n);
 }
 fn _bst_valid_key(value) {
     let kind=type(value);
@@ -45,6 +65,14 @@ fn create_bst() {
         if tree.contains(value){return nil;}
         if count>=1000000{panic("Ordered tree capacity exceeded");}
         root=_bst_insert_node(root,value);count+=1;kind=type(value);
+    };
+    // Return whether a key was removed. Missing or incompatible keys
+    // do not mutate the tree; draining it releases the key-type constraint.
+    tree.remove=fn(value) {
+        if !tree.contains(value){return false;}
+        root=_bst_remove_node(root,value);count-=1;
+        if count==0{kind=nil;}
+        return true;
     };
     tree.min=fn() {
         if root==nil{return nil;}

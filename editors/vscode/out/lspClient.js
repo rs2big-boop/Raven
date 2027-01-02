@@ -261,7 +261,7 @@ class RavenLanguageClient {
         }
         return new vscode.Hover(new vscode.MarkdownString(value));
     }
-    async formatting(document) {
+    async formatting(document, options = { tabSize: 4, insertSpaces: true }) {
         if (!this.ready) {
             return [];
         }
@@ -269,7 +269,7 @@ class RavenLanguageClient {
         const version = document.version;
         const result = await this.request('textDocument/formatting', {
             textDocument: { uri: document.uri.toString() },
-            options: { tabSize: 4, insertSpaces: true }
+            options: { tabSize: options.tabSize, insertSpaces: options.insertSpaces }
         });
         if (!Array.isArray(result) || document.version !== version) {
             return [];

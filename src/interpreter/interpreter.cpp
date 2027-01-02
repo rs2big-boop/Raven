@@ -4835,6 +4835,27 @@ Value Interpreter::visit(const LogicalExpr& expr) {
     return evaluate(*expr.right);
 }
 
+// Pipelines are single-argument calls. Apply exactly the same arity
+// rules and diagnostics as an ordinary call, including default/variadic
+// parameters and callable constructors.
+static void validate_call_arity(const Token& token,const Callable& function,std::size_t count) {
+    const int min_a = function.min_arity();
+    const int max_a = function.arity();
+    const bool too_few = min_a >= 0 && count < static_cast<std::size_t>(min_a);
+    const bool too_many = max_a >= 0 && count > static_cast<std::size_t>(max_a);
+    if (!too_few && !too_many) return;
+    if (max_a < 0) {
+        throw RuntimeError(token, "Expected at least " + std::to_string(min_a) +
+            " arguments but got " + std::to_string(count) + ".");
+    }
+    if (min_a == max_a) {
+        throw RuntimeError(token, "Expected " + std::to_string(max_a) +
+            " arguments but got " + std::to_string(count) + ".");
+    }
+    throw RuntimeError(token, "Expected between " + std::to_string(min_a) +
+        " and " + std::to_string(max_a) + " arguments but got " + std::to_string(count) + ".");
+}
+
 Value Interpreter::visit(const CallExpr& expr) {
     Value callee = evaluate(*expr.callee);
     gc::ScopedRoots callee_root;
@@ -4853,23 +4874,7 @@ Value Interpreter::visit(const CallExpr& expr) {
     }
 
     auto function = callee.as_callable();
-    int min_a = function->min_arity();
-    int max_a = function->arity();
-    if (max_a >= 0 && (static_cast<int>(arguments.size()) < min_a || static_cast<int>(arguments.size()) > max_a)) {
-        if (min_a == max_a) {
-            throw RuntimeError(expr.paren, "Expected " +
-                std::to_string(max_a) + " arguments but got " +
-                std::to_string(arguments.size()) + ".");
-        } else {
-            throw RuntimeError(expr.paren, "Expected between " +
-                std::to_string(min_a) + " and " + std::to_string(max_a) + " arguments but got " +
-                std::to_string(arguments.size()) + ".");
-        }
-    } else if (max_a < 0 && static_cast<int>(arguments.size()) < min_a) {
-        throw RuntimeError(expr.paren, "Expected at least " +
-            std::to_string(min_a) + " arguments but got " +
-            std::to_string(arguments.size()) + ".");
-    }
+    validate_call_arity(expr.paren, *function, arguments.size());
 
     SafepointManager::instance().poll_safepoint();
     return function->call(*this, arguments);
@@ -5018,11 +5023,16 @@ Value Interpreter::visit(const PipelineExpr& expr) {
     left_root.add(left);
     Value right = evaluate(*expr.right);
 
+    const Token pipe{TokenType::PipeGreater, "|>", 0, 0};
     if (!right.is_callable()) {
-        throw RuntimeError(Token{TokenType::PipeGreater, "|>", 0, 0}, "Right side of pipeline must be a callable.");
+        throw RuntimeError(pipe, "Right side of pipeline must be a callable.");
     }
 
-    return right.as_callable()->call(*this, {left});
+    gc::ScopedRoot right_root(right);
+    auto function = right.as_callable();
+    validate_call_arity(pipe, *function, 1);
+    SafepointManager::instance().poll_safepoint();
+    return function->call(*this, {left});
 }
 
 Value Interpreter::visit(const MatchExpr& expr) {

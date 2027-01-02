@@ -412,7 +412,11 @@ Time and duration utilities, inspired by Go's `time` package.
 | `now_unix` | `now_unix()` | Current Unix time in seconds |
 | `sleep_duration_ms` | `sleep_duration_ms(ms)` | Sleep for `ms` milliseconds |
 | `sleep_seconds` | `sleep_seconds(secs)` | Sleep for `secs` seconds |
-| `since_ms` | `since_ms(start_ms)` | Elapsed milliseconds since `start_ms` |
+| `since_ms` | `since_ms(start_ms)` | Elapsed epoch-clock milliseconds (uses `now_ms()`; wall-clock changes can affect it) |
+| `monotonic_ms` | `monotonic_ms()` | Monotonic milliseconds with an unspecified origin; not a Unix timestamp |
+| `monotonic_since_ms` | `monotonic_since_ms(start_ms)` | Elapsed milliseconds since a `monotonic_ms()` reading |
+| `create_stopwatch` | `create_stopwatch()` | Start a monotonic stopwatch with pause/resume/reset |
+| `create_stopwatch_with_clock` | `create_stopwatch_with_clock(clock_fn)` | Start a stopwatch with a custom clock for simulation/testing |
 | `format_duration` | `format_duration(ms)` | Format milliseconds as `"Xms"`, `"Xs"`, or `"XmYs"` |
 
 ### Example
@@ -427,6 +431,30 @@ print(format_duration(elapsed));  // "1s" (approximately)
 
 print(now_unix());  // e.g. 1730000000
 ```
+
+Prefer the monotonic clock for frame timing, profiling and elapsed durations:
+```raven
+import "stdlib/time";
+
+let watch = create_stopwatch();
+sleep_duration_ms(20);
+watch.pause();
+print(watch.elapsed_ms());  // elapsed running milliseconds
+watch.resume();
+watch.reset();              // clear elapsed time; state remains running
+```
+
+The stopwatch starts running. `pause()` and `resume()` return true when
+they change state and false if already paused/running. `elapsed_ms()`
+excludes paused time, and `reset()` clears elapsed while preserving state.
+`is_running()` reports that state. `monotonic_ms()` and stopwatch
+durations use floating-point milliseconds; resolution depends on the host
+monotonic clock, not the number of decimal digits displayed. A custom
+`clock_fn` passed to `create_stopwatch_with_clock` supplies deterministic
+milliseconds (finite numeric values within ±2^53−1), with
+backward readings clamped to the last accepted time. Invalid readings
+raise an error without advancing the stopwatch. This stopwatch is
+synchronous, not a shared thread-safe timer.
 
 ---
 
@@ -650,14 +678,16 @@ amortized as needed. This module is synchronous; it is not a
 thread-safe asynchronous message queue.
 
 The modular `stdlib/collections/binary_search_tree` is an AVL ordered
-set with logarithmic insertion, membership and bound queries even for
-sorted input. It accepts homogeneous finite numeric keys or strings,
+set with logarithmic insertion, removal, membership and bound queries even
+for sorted input. It accepts homogeneous finite numeric keys or strings,
 ignores duplicates, and rejects incompatible insertions. `height()`
 reports the current tree height, `lower_bound(value)` finds the first
 key greater than or equal to the requested value, and
 `upper_bound(value)` finds the first strictly greater key (nil if no
 key matches). `in_order()` returns a sorted snapshot using an iterative
-traversal. `clear()` resets the key type. Up to one million unique keys
+traversal. `remove(value)` returns true for a present key and false for an
+absent or incompatible key (without changing the tree). Removing the last
+key resets the key type, as does `clear()`. Up to one million unique keys
 are accepted. The older public tree in `stdlib/collections` is unchanged.
 
 The modular `stdlib/collections/trie` is a bounded byte-string prefix
@@ -765,6 +795,34 @@ and reads no more than the limit plus one lookahead byte. It is intended
 for application-owned data, not a filesystem security sandbox against
 concurrent untrusted path changes. The older `read_file` semantics are
 unchanged.
+
+### Versioned game and app save state
+
+Run the self-checking, import-free example with either execution route:
+
+```sh
+raven run examples/projects/06_game_save.rvn
+raven --vm examples/projects/06_game_save.rvn
+```
+
+It migrates a version-1 JSON document into a fresh version-2 player state,
+validates field types/ranges and inventory size, then serializes and
+restores it with `to_json` and `parse_json`. JSON object key order is
+not canonical; compare parsed data for round-trip equality. A schema error returns nil
+without replacing live state. Malformed JSON raises a runtime error; an
+application using the interpreter can catch it and retain current state.
+Only commit a loaded candidate after parsing and validation succeed.
+
+For a disk round trip, set `RAVEN_SAVE_DEMO_FILE` to a **new, disposable
+path in an application-owned directory** (for example, on POSIX:
+`RAVEN_SAVE_DEMO_FILE="./demo-save.json" raven run examples/projects/06_game_save.rvn`).
+The demo refuses an existing path, writes a valid save, atomically
+replaces it, checks that an invalid candidate cannot overwrite it,
+and reloads using a 4096-byte limit. It leaves the new file for
+inspection; without the variable it performs no file operations.
+Use a different unused path for each run. Atomic replacement is not an
+exclusive-create mechanism, power-loss durability guarantee, or
+concurrent-writer lock.
 
 `arr_sorted_by(array,key_fn,descending)` (helpers
 `stdlib/sort.sort_by_key` and `stdlib/slices.slices_sorted_by`, descending

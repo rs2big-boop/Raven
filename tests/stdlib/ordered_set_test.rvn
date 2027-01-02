@@ -1,0 +1,91 @@
+// Run with: raven test tests/stdlib/ordered_set_test.rvn
+import "stdlib/collections/binary_search_tree";
+
+fn check_tree(tree,expected) {
+    assert(tree.size()==len(expected),"ordered-set size");
+    assert(tree.in_order()==expected,"ordered-set order");
+    assert(tree.is_empty()==(len(expected)==0),"ordered-set empty");
+    if len(expected)==0 {
+        assert(tree.height()==0 && tree.min()==nil && tree.max()==nil,"empty tree");
+        return;
+    }
+    assert(tree.min()==expected[0],"ordered-set minimum");
+    assert(tree.max()==expected[len(expected)-1],"ordered-set maximum");
+    // An AVL tree of height h has at least N(h) nodes, where
+    // N(0)=0, N(1)=1, N(h)=1+N(h-1)+N(h-2).
+    let a=0;let b=1;let h=0;
+    while h<tree.height() {
+        let next=1+a+b;a=b;b=next;h+=1;
+    }
+    assert(len(expected)>=a,"AVL height bound");
+}
+
+let tree=create_bst();
+assert(!tree.remove(4),"empty removal");
+for let x in [4,2,6,1,3,5,7] {tree.insert(x);}
+assert(tree.remove(4),"root with two children");
+check_tree(tree,[1,2,3,5,6,7]);
+assert(!tree.remove(4) && !tree.remove("5") && !tree.remove(nil),"absent/incompatible");
+check_tree(tree,[1,2,3,5,6,7]);
+assert(tree.remove(1) && tree.remove(2),"leaf and one-child removal");
+check_tree(tree,[3,5,6,7]);
+assert(tree.lower_bound(4)==5 && tree.upper_bound(5)==6,"bounds after deletion");
+for let x in [3,5,6,7] {assert(tree.remove(x),"draining tree");}
+check_tree(tree,[]);
+tree.insert(-0.0);assert(tree.remove(0),"signed zero numeric equality");
+check_tree(tree,[]);
+
+// Explicit deletion cases: single rotations with equal-height children,
+// double rotations, leaf/one-child/two-child removal.
+for let scenario in [
+    [[4,2,5,1,3],5,[1,2,3,4]], [[2,1,4,3,5],1,[2,3,4,5]],
+    [[5,2,7,1,4,6,3],6,[1,2,3,4,5,7]],
+    [[5,3,8,4,6,9,7],4,[3,5,6,7,8,9]]
+] {
+    for let x in scenario[0] {tree.insert(x);}
+    assert(tree.remove(scenario[1]),"rotation deletion");
+    check_tree(tree,scenario[2]);tree.clear();
+}
+
+// Deterministic randomized mixed insert/delete against a dense reference.
+// Check after every mutation, including duplicate inserts and absent keys.
+let present=arr_filled(128,false);let seed=101;let step=0;
+while step<512 {
+    seed=(seed*48271)%2147483647;let index=seed%128;let x=index-64;
+    seed=(seed*48271)%2147483647;
+    if seed%2==0 {tree.insert(x);present[index]=true;}
+    else {
+        let was=present[index];assert(tree.remove(x)==was,"reference removal result");
+        present[index]=false;
+    }
+    let expected=[];let low=nil;let upper=nil;let i=0;
+    while i<128 {
+        if present[i] {
+            let key=i-64;push(expected,key);
+            if low==nil && key>=x {low=key;}
+            if upper==nil && key>x {upper=key;}
+        }
+        i+=1;
+    }
+    check_tree(tree,expected);
+    assert(tree.contains(x)==present[index],"reference membership");
+    assert(tree.lower_bound(x)==low && tree.upper_bound(x)==upper,"reference bounds");
+    step+=1;
+}
+
+// Sorted bulk insertion then alternating endpoint removal must not leave a
+// linear-height tree, even when all keys are removed and the set is reused.
+tree.clear();let i=0;
+while i<512 {tree.insert(i);i+=1;}
+let lo=0;let hi=511;
+while lo<=hi {
+    assert(tree.remove(lo),"sorted drain lower");lo+=1;
+    if lo<=hi {assert(tree.remove(hi),"sorted drain upper");hi-=1;}
+    let expected=[];let j=lo;
+    while j<=hi {push(expected,j);j+=1;}
+    check_tree(tree,expected);
+}
+tree.insert("reused");check_tree(tree,["reused"]);
+assert(tree.contains("reused"),"type reset");tree.clear();
+check_tree(tree,[]);tree.insert(42);check_tree(tree,[42]);
+println("ordered-set removal PASS",step,512);

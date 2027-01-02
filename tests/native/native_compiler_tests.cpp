@@ -215,6 +215,22 @@ TEST(NativeCompilerTest, IterationPipelineAndDeclaredTypeParity) {
     EXPECT_EQ(run_with_native_compiler("let x: Number = \"bad\";"), "ERROR: process exited with code 70");
 }
 
+TEST(NativeCompilerTest, PipelineRootsTemporaryArgumentsAndCallableCaptures) {
+    const std::string source=R"(
+        fn make_cycle(){let a=[];push(a,a);return a;}
+        fn inspect(a){gc_collect();return len(a);}
+        fn select(){gc_collect();return inspect;}
+        println(make_cycle() |> select());
+        fn make_closure(){
+            let captured=[];push(captured,captured);
+            return fn(arg){gc_collect();return len(arg)+len(captured);};
+        }
+        println(make_cycle() |> make_closure());
+    )";
+    ASSERT_EQ(run_with_interpreter(source),"1\n2\n");
+    EXPECT_EQ(run_with_native_compiler(source),"1\n2\n");
+}
+
 TEST(NativeCompilerTest, CollectionAccessBoundsAndOptionalParity) {
     const std::string source = R"(
         let arr = [10, 20, 30];

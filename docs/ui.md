@@ -930,7 +930,10 @@ not a sandboxed execution environment.
 pass -1 to move it to the end. The root and direct virtual-row pool slots
 cannot be reordered. Node IDs, widget values, radio groups, and the current
 focus remain stable; call `gfx_ui_layout` before rendering/input after a
-change. Normal layout retains its compact parent-before-child storage.
+change. A control that collapses to empty geometry during layout loses
+keyboard focus and hover; expanding it again does not restore them. Focus
+on a still-interactive control survives ordinary responsive relayout.
+Normal layout retains its compact parent-before-child storage.
 
 `gfx_ui_tab_order(tree,[ids...])` selects an explicit Tab traversal subset.
 Empty restores creation-order traversal and releases the optional vector.

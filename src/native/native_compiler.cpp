@@ -470,7 +470,8 @@ public:
         std::string l = emit(*expr.left);
         std::string r = emit(*expr.right);
         return "([&]() -> Value { Value _pipe_left = " + l +
-               "; Value _pipe_right = " + r + "; return rvn_rt::call(_pipe_right, {_pipe_left}); })()";
+               "; rvn_rt::TemporaryRoot _pipe_left_root(_pipe_left); Value _pipe_right = " + r +
+               "; rvn_rt::TemporaryRoot _pipe_right_root(_pipe_right); return rvn_rt::call(_pipe_right, {_pipe_left}); })()";
     }
 
     std::string visit(const MatchExpr& expr) override {

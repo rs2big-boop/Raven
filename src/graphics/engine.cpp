@@ -9,6 +9,8 @@
 #include "font5x7.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <new>
 #include <cstring>
 #include <array>
 #include <charconv>
@@ -1128,11 +1130,61 @@ std::size_t rectangle_batch(Handle id,std::span<const RectangleCommand> commands
     // Budget actual clipped writes, including repeated/overlapping rectangles.
     // Validate the entire batch before filling; no temporary canvas or region
     // array is required. Preserve each visible scalar write's damage/revision.
-    std::uint64_t total=0;
+    std::uint64_t total=0,wide_area=0;
+    int left=c.width,right=0,top=c.height,bottom=0;
     for(const auto& command:commands)if(const auto region=clipped_rectangle(c,command.x,command.y,command.width,command.height)){
         const auto area=static_cast<std::uint64_t>(region->width)*static_cast<std::uint64_t>(region->height);
         if(area>max_rectangle_batch_pixels-total)throw std::runtime_error("Rectangle batch exceeds visible pixel work capacity.");
         total+=area;
+        if(region->width>=32)wide_area+=area;
+        left=std::min(left,region->x);right=std::max(right,region->x+region->width);
+        top=std::min(top,region->y);bottom=std::max(bottom,region->y+region->height);
+    }
+    // Replacement writes are independent of previous pixel contents. At high
+    // overdraw, resolve their last writer in reverse order with bounded scratch.
+    // Preserve original visible-write damage/revision order separately.
+    // A word-aligned bounding box also permits concentrated damage on a
+    // larger canvas without allocating scratch for untouched pixels.
+    const auto word_origin=static_cast<std::size_t>(left)/64;
+    const auto words=total ? (static_cast<std::size_t>(right)+63)/64-word_origin : 0;
+    const auto scratch_words=total ? words*static_cast<std::size_t>(bottom-top) : 0;
+    const auto bounds_area=total ? static_cast<std::uint64_t>(right-left)*static_cast<std::uint64_t>(bottom-top) : 0;
+    std::vector<std::uint64_t> coverage;
+    if(total && total>=4ull*bounds_area && wide_area>=total-total/4 && scratch_words<=16384){
+        try{coverage.resize(scratch_words);}catch(const std::bad_alloc&){}
+    }
+    if(!coverage.empty()){
+        constexpr auto all=~std::uint64_t{0};
+        for(auto it=commands.rbegin();it!=commands.rend();++it){
+            const auto region=clipped_rectangle(c,it->x,it->y,it->width,it->height);
+            if(!region)continue;
+            const auto first=static_cast<std::size_t>(region->x),last=first+region->width-1;
+            const auto w0=first/64,w1=last/64;
+            for(int y=region->y;y<region->y+region->height;++y){
+                auto* bits=coverage.data()+static_cast<std::size_t>(y-top)*words;
+                auto* pixels=c.pixels.data()+static_cast<std::size_t>(y)*c.width;
+                for(std::size_t i=w0;i<=w1;++i){
+                    auto mask=all;
+                    if(i==w0)mask&=all<<(first%64);
+                    if(i==w1)mask&=all>>(63-last%64);
+                    auto unseen=mask&~bits[i-word_origin];
+                    if(!unseen)continue;
+                    bits[i-word_origin]|=unseen;
+                    while(unseen){
+                        const auto start=static_cast<unsigned>(std::countr_zero(unseen));
+                        const auto len=static_cast<unsigned>(std::countr_one(unseen>>start));
+                        std::fill_n(pixels+i*64+start,len,it->color);
+                        const auto run=len==64?all:((std::uint64_t{1}<<len)-1)<<start;
+                        unseen&=~run;
+                    }
+                }
+            }
+        }
+        std::size_t count=0;
+        for(const auto& command:commands)if(const auto region=clipped_rectangle(c,command.x,command.y,command.width,command.height)){
+            c.mark_ui(*region);++count;
+        }
+        return count;
     }
     std::size_t count=0;
     for(const auto& command:commands)if(const auto region=clipped_rectangle(c,command.x,command.y,command.width,command.height)){

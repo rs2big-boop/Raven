@@ -416,8 +416,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         vscode.languages.registerDocumentFormattingEditProvider(
             { language: 'raven' },
             {
-                provideDocumentFormattingEdits: async (document) =>
-                    client?.formatting(document) ?? []
+                provideDocumentFormattingEdits: async (document, options) =>
+                    client?.formatting(document, options) ?? []
             }
         )
     );

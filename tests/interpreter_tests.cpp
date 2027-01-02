@@ -204,6 +204,23 @@ TEST(InterpreterTest, PipelineOperator) {
     EXPECT_EQ(run_code(source), "15\n");
 }
 
+TEST(InterpreterTest, PipelineUsesOrdinaryCallableArityRanges) {
+    EXPECT_EQ(run_code(R"(
+        fn defaults(x,y=x+1){return x+y;}
+        fn collect(first,...rest){return first+len(rest);}
+        println(5 |> defaults,5 |> collect);
+        class Box { Box(x){this.value=x;} }
+        let box=7 |> Box;
+        println(box.value);
+        fn factory(x){return fn(y){return x+y;};}
+        println(3 |> factory(4));
+    )"),"11 5\n7\n7\n");
+    EXPECT_THROW(run_code("fn f(x,y,z=3){return x;} 1 |> f;"),RuntimeError);
+    EXPECT_THROW(run_code("fn f(x,y,...rest){return x;} 1 |> f;"),RuntimeError);
+    EXPECT_THROW(run_code("class Pair { Pair(x,y){this.x=x;} } 1 |> Pair;"),RuntimeError);
+    EXPECT_THROW(run_code("1 |> 2;"),RuntimeError);
+}
+
 TEST(InterpreterTest, ForInLoop) {
     std::string source =
         "let sum = 0;\n"

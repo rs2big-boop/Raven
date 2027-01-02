@@ -7282,3 +7282,110 @@ println(end==base);
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"2 4 2 5 4 true\n1 2 1 3 4 true\ntrue\n");EXPECT_EQ(out.str(),ast.str());
 }
+
+TEST(GraphicsTest, ResponsiveLayoutClearsCollapsedFocusAndHoverWithoutResurrection){
+    namespace u=gfx::ui;using D=u::Direction;using K=u::WidgetKind;using A=gfx::UiAction;
+    const auto tree=u::create({D::Row,0,0,0,0,0});
+    const auto a=u::add(tree,0,{D::Leaf,20,20,1,0,0}),b=u::add(tree,0,{D::Leaf,20,20,1,0,0});
+    for(auto id:{a,b})u::widget(tree,id,{K::Button,"",true,false});
+    u::layout(tree,100,20);
+    const auto c=gfx::canvas(100,20);
+    u::damage_repaint(tree,true);
+    ASSERT_EQ(u::dispatch(tree,{5,5,5,5,true},0,false).focus,a);
+    ASSERT_TRUE(u::render(tree,c));
+    ASSERT_EQ(gfx::get_pixel(c,5,5),u::Theme{}.hover);
+    ASSERT_TRUE(u::layout(tree,1,20));
+    ASSERT_EQ(u::rect(tree,a).width,0);
+    EXPECT_EQ(u::focused(tree),u::no_node);
+    ASSERT_TRUE(u::layout(tree,100,20));
+    EXPECT_EQ(u::focused(tree),u::no_node);
+    const auto snapshot=u::accessibility_snapshot(tree);
+    ASSERT_EQ(snapshot.size(),2u);
+    EXPECT_FALSE(snapshot[0].focused);
+    EXPECT_FALSE(snapshot[1].focused);
+    EXPECT_TRUE(u::render(tree,c));
+    EXPECT_EQ(gfx::get_pixel(c,5,5),u::Theme{}.button);
+    const auto r=u::dispatch_events(tree,99,19,std::array{gfx::UiInputEvent{A::Activate}});
+    EXPECT_TRUE(r.activations.empty());
+    EXPECT_EQ(u::dispatch_events(tree,99,19,std::array{gfx::UiInputEvent{A::TabForward}}).focus,a);
+    EXPECT_EQ(u::dispatch_events(tree,99,19,std::array{gfx::UiInputEvent{A::TabForward}}).focus,b);
+    ASSERT_TRUE(u::layout(tree,1,20));
+    ASSERT_GT(u::rect(tree,b).width,0);
+    EXPECT_EQ(u::focused(tree),b);
+    ASSERT_TRUE(u::layout(tree,100,20));
+    EXPECT_EQ(u::focused(tree),b);
+    EXPECT_EQ(u::dispatch_events(tree,99,19,std::array{gfx::UiInputEvent{A::TabBackward}}).focus,a);
+    ASSERT_TRUE(u::layout(tree,100,0));
+    EXPECT_EQ(u::focused(tree),u::no_node);
+    ASSERT_TRUE(u::layout(tree,100,20));
+    EXPECT_EQ(u::focused(tree),u::no_node);
+    u::set_focus(tree,a,false);
+    u::set_shown(tree,a,false);u::layout(tree,100,20);
+    EXPECT_EQ(u::focused(tree),u::no_node);
+    u::set_shown(tree,a,true);u::layout(tree,100,20);
+    EXPECT_EQ(u::focused(tree),u::no_node);
+    gfx::close(c);u::close(tree);
+    const auto scroll=u::create({D::Column,0,0,0,0,0});
+    u::scrollable(scroll,0,true);
+    const auto first=u::add(scroll,0,{D::Leaf,20,20,0,0,0}),second=u::add(scroll,0,{D::Leaf,20,20,0,0,0});
+    for(auto id:{first,second})u::widget(scroll,id,{K::Button,"",true,false});
+    u::layout(scroll,100,20);u::set_focus(scroll,first,false);
+    EXPECT_TRUE(u::set_scroll(scroll,0,20));EXPECT_EQ(u::focused(scroll),u::no_node);
+    EXPECT_TRUE(u::set_scroll(scroll,0,0));EXPECT_EQ(u::focused(scroll),u::no_node);
+    u::close(scroll);
+}
+
+TEST(GraphicsTest, RectangleBatchDenseLocalizedOverlapPreservesUnwrittenAndClippedPixels){
+    using R=gfx::RectangleCommand;
+    constexpr int width=257,height=103;
+    const std::array<std::pair<int,int>,5> origins{{{63,9},{64,27},{65,37},{-7,-5},{188,71}}};
+    for(const auto& [ox,oy]:origins){
+        SCOPED_TRACE(ox);
+        SCOPED_TRACE(oy);
+        auto a=gfx::canvas(width,height),b=gfx::canvas(width,height);
+        const gfx::Color bg{11,12,13,14};gfx::clear(a,bg);gfx::clear(b,bg);
+        std::vector<R> commands;
+        // Two repeated 61-pixel bands leave an untouched 7-pixel gap.
+        // In-bounds trials exceed 4x bounding-area overdraw and 75%
+        // wide writes even with the small later overlays.
+        for(int i=0;i<9;++i){
+            commands.push_back({ox,oy,61,33,{std::uint8_t(i),31,41,std::uint8_t(i*29)}});
+            commands.push_back({ox+68,oy,61,33,{51,std::uint8_t(i),61,std::uint8_t(i*17)}});
+        }
+        commands.insert(commands.end(),{{ox+13,oy+1,44,20,{201,202,203,0}},
+            {ox+67,oy+2,2,3,{91,92,93,128}},
+            {ox+127,oy+30,2,3,{9,8,7,6}},
+            {std::numeric_limits<int>::min(),0,5,5,{255,0,0,255}},
+            {std::numeric_limits<int>::max(),0,5,5,{255,0,0,255}},
+            {ox,oy,0,12,{255,0,0,255}}});
+        std::size_t visible=0;std::uint64_t area=0,wide=0;
+        int left=width,right=0,top=height,bottom=0;
+        for(const auto& q:commands){
+            const auto x0=std::max<std::int64_t>(0,q.x),y0=std::max<std::int64_t>(0,q.y);
+            const auto x1=std::min<std::int64_t>(width,std::int64_t(q.x)+q.width);
+            const auto y1=std::min<std::int64_t>(height,std::int64_t(q.y)+q.height);
+            if(x0<x1&&y0<y1){
+                ++visible;const auto pixels=std::uint64_t(x1-x0)*(y1-y0);area+=pixels;
+                if(x1-x0>=32)wide+=pixels;
+                left=std::min(left,int(x0));right=std::max(right,int(x1));
+                top=std::min(top,int(y0));bottom=std::max(bottom,int(y1));
+            }
+            gfx::rectangle(a,q.x,q.y,q.width,q.height,q.color);
+        }
+        // Assert these test inputs genuinely qualify for bounded coverage.
+        ASSERT_GE(area,4ull*std::uint64_t(right-left)*(bottom-top));
+        ASSERT_GE(wide,area-area/4);
+        ASSERT_LE(std::size_t((right+63)/64-left/64)*(bottom-top),16384u);
+        EXPECT_EQ(gfx::rectangle_batch(b,commands),visible);
+        EXPECT_EQ(gfx::canvas_revision(a),gfx::canvas_revision(b));
+        for(int y=0;y<height;++y)for(int x=0;x<width;++x)
+            ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y))<<x<<","<<y;
+        const auto rev=gfx::canvas_revision(b);
+        commands.push_back({ox,oy,-1,3,{1,2,3,4}});
+        EXPECT_THROW(gfx::rectangle_batch(b,commands),std::runtime_error);
+        EXPECT_EQ(gfx::canvas_revision(b),rev);
+        for(int y=0;y<height;++y)for(int x=0;x<width;++x)
+            ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y))<<x<<","<<y;
+        gfx::close(a);gfx::close(b);
+    }
+}

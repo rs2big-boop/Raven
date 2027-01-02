@@ -1,0 +1,19 @@
+import "stdlib/time";
+
+// Custom clock failures must leave the running state and accumulated
+// duration unchanged, so subsequent valid samples remain usable.
+let x=10;let safe=create_stopwatch_with_clock(fn(){return x;});
+let errors=0;x="bad";try{safe.pause();}catch(e){errors+=1;}
+assert(safe.is_running(),"invalid pause leaves running");
+x=15;assert(safe.elapsed_ms()==5,"recovered clock");
+x=9007199254740992;try{safe.reset();}catch(e){errors+=1;}
+x=17;assert(safe.elapsed_ms()==7,"invalid reset leaves elapsed");
+assert(safe.pause(),"valid pause");x=nil;try{safe.resume();}catch(e){errors+=1;}
+assert(!safe.is_running() && safe.elapsed_ms()==7,"invalid resume leaves paused");
+try{create_stopwatch_with_clock(42);}catch(e){errors+=1;}
+try{create_stopwatch_with_clock(fn(){return "bad";});}catch(e){errors+=1;}
+try{create_stopwatch_with_clock(fn(){return exp(1000);});}catch(e){errors+=1;}
+try{create_stopwatch_with_clock(fn(){return sqrt(-1);});}catch(e){errors+=1;}
+assert(errors==7,"invalid inputs rejected, including infinity/NaN");
+
+println("stopwatch error state PASS",errors);

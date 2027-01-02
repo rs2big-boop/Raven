@@ -420,10 +420,22 @@ if(RAVEN_BUILD_TESTS)
     endif()
 
     if(Python3_Interpreter_FOUND)
+        add_test(NAME CLI.PackageArchiveReproducibility
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/package_archive_fixture.py)
+        set_tests_properties(CLI.PackageArchiveReproducibility PROPERTIES TIMEOUT 60)
+    endif()
+
+    if(Python3_Interpreter_FOUND)
         add_test(NAME CLI.RepeatedBenchmark
           COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/benchmark_fixture.py
             $<TARGET_FILE:raven>)
         set_tests_properties(CLI.RepeatedBenchmark PROPERTIES TIMEOUT 60)
+    endif()
+
+    if(UNIX AND Python3_Interpreter_FOUND)
+        add_test(NAME CLI.LogBenchmarkHarness
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/log_benchmark_fixture.py)
+        set_tests_properties(CLI.LogBenchmarkHarness PROPERTIES TIMEOUT 60)
     endif()
 
     add_executable(audio_tests tests/audio/audio_tests.cpp)

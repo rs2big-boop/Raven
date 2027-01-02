@@ -17,8 +17,6 @@ if [ -z "$PREFIX" ]; then
         PREFIX="$HOME/.local"
     fi
 fi
-BIN_DIR="$PREFIX/bin"
-STDLIB_DIR="$PREFIX/share/raven/stdlib"
 TMP_DIR=""
 cleanup() { if [ -n "$TMP_DIR" ]; then rm -rf -- "$TMP_DIR"; fi; }
 trap cleanup EXIT
@@ -93,6 +91,13 @@ if [ -n "$VERSION" ] && [ "${BASH_REMATCH[1]}" != "$VERSION" ]; then
     echo "Release v$VERSION contains a binary reporting v${BASH_REMATCH[1]}; refusing a mislabelled installation." >&2
     exit 1
 fi
+# Resolve the chosen directory only after package validation, before writing
+# any bins or shell-profile PATH entry. Relative prefixes must never leave a
+# working-directory-dependent PATH in future shells.
+mkdir -p -- "$PREFIX"
+PREFIX="$(CDPATH= cd -- "$PREFIX" && pwd -P)"
+BIN_DIR="$PREFIX/bin"
+STDLIB_DIR="$PREFIX/share/raven/stdlib"
 mkdir -p "$BIN_DIR" "$STDLIB_DIR"
 for tool in raven ravenc rvm rvndb; do
     if [ -x "$BIN_SOURCE/$tool" ]; then
@@ -118,9 +123,10 @@ if [ "${RAVEN_NO_PATH_UPDATE:-0}" != 1 ]; then
     case ":$PATH:" in
         *":$BIN_DIR:"*) ;;
         *)
+            path_line="$(printf 'export PATH=%q:"$PATH"' "$BIN_DIR")"
             for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
-                if [ -f "$rc" ] && ! grep -Fq "$BIN_DIR" "$rc"; then
-                    printf '\nexport PATH=%q:"$PATH"\n' "$BIN_DIR" >> "$rc"
+                if [ -f "$rc" ] && ! grep -Fxq -- "$path_line" "$rc" && ! grep -Fq -- "$BIN_DIR" "$rc"; then
+                    printf '\n%s\n' "$path_line" >> "$rc"
                 fi
             done
             ;;

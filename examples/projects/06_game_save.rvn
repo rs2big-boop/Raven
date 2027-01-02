@@ -1,0 +1,111 @@
+// Versioned game state: validate, migrate, serialize, and optionally save.
+// No file operations by default. RAVEN_SAVE_DEMO_FILE selects a disposable
+// output path for the optional atomic file write/read exercise.
+// Direct builtins keep this demo executable in both AST and Corvus VM.
+
+fn valid_integer(value,low,high) {
+    return type(value)=="number" && value-value==0 &&
+           value>=low && value<=high && floor(value)==value;
+}
+
+// Normalize supported save versions into a fresh version-2 data map.
+// Returning nil means invalid schema; the caller can retain its live state.
+fn normalize_save(raw) {
+    if type(raw)!="map" {return nil;}
+    if type(raw.name)!="string" || len(raw.name)<1 || len(raw.name)>64 {return nil;}
+    if !valid_integer(raw.level,1,100) || !valid_integer(raw.score,0,1000000000) {return nil;}
+
+    let position=nil;let inventory=[];
+    if raw.version==1 {
+        // Version 1 had separate coordinates and no inventory.
+        position=[raw.x,raw.y];
+    } else if raw.version==2 {
+        position=raw.position;
+        if type(raw.inventory)!="array" || len(raw.inventory)>32 {return nil;}
+        for let item in raw.inventory {
+            if type(item)!="string" || len(item)<1 || len(item)>32 {return nil;}
+            push(inventory,item);
+        }
+    } else {
+        return nil;
+    }
+    if type(position)!="array" || len(position)!=2 {return nil;}
+    if !valid_integer(position[0],-100000,100000) ||
+       !valid_integer(position[1],-100000,100000) {return nil;}
+
+    return {version:2,name:raw.name,level:raw.level,score:raw.score,
+            position:[position[0],position[1]],inventory:inventory};
+}
+
+fn decode_save(text) {
+    if type(text)!="string" || len(text)>4096 {return nil;}
+    // parse_json raises on malformed JSON; schema errors return nil.
+    return normalize_save(parse_json(text));
+}
+
+fn save_game(path,state) {
+    // Validate before touching the file: invalid data never replaces
+    // an existing save. The written document always uses current schema.
+    let candidate=normalize_save(state);
+    if candidate==nil {return false;}
+    let data=to_json(candidate);
+    if len(data)>4096 {return false;}
+    return write_file_atomic(path,data);
+}
+
+fn load_game(path) {
+    // A small application-owned file limit prevents huge allocations.
+    let data=read_file_bounded(path,4096);
+    if data==nil {return nil;}
+    return decode_save(data);
+}
+
+let legacy="{\"version\":1,\"name\":\"רייבן\",\"level\":3,\"score\":42,\"x\":12,\"y\":-7}";
+let live=decode_save(legacy);
+assert(live!=nil && live.version==2 && live.position==[12,-7],"version-1 migration");
+assert(live.inventory==[],"default inventory");
+push(live.inventory,"key");
+push(live.inventory,"équipement");
+live.score+=8;
+let encoded=to_json(live);
+let restored=decode_save(encoded);
+assert(restored==live,"version-2 round trip");
+
+// Returned maps/arrays do not alias the input state.
+let independent=normalize_save(live);push(independent.inventory,"extra");
+assert(len(live.inventory)==2,"independent snapshot");
+
+// Do not replace live state until a candidate is valid.
+let invalid=[
+    {version:99,name:"test",level:1,score:0,position:[0,0],inventory:[]},
+    {version:2,name:"test",level:1,score:1.5,position:[0,0],inventory:[]},
+    {version:2,name:"test",level:1,score:0,position:[0,100001],inventory:[]},
+    {version:2,name:"test",level:1,score:0,position:[0,0],inventory:[7]},
+    {version:2,name:"test",level:1,score:0,position:[0,0]},
+    [1,2,3]
+];
+let rejected=0;
+for let raw in invalid {
+    let candidate=decode_save(to_json(raw));
+    if candidate!=nil {live=candidate;}else{rejected+=1;}
+}
+assert(rejected==len(invalid) && live==restored,"invalid schema leaves live state unchanged");
+
+println("game save",live.version,live.level,live.score,live.position,live.inventory);
+println("rejected",rejected);
+
+let path=get_env("RAVEN_SAVE_DEMO_FILE");
+if path!=nil && path!="" {
+    // Caller-selected disposable path. This is not exclusive creation:
+    // keep the directory application-owned and do not share with other writers.
+    assert(!file_exists(path),"choose an unused demo output path");
+    assert(save_game(path,decode_save(legacy)),"first atomic save");
+    assert(save_game(path,live),"atomic replacement");
+    let original=read_file_bounded(path,4096);
+    assert(original==encoded,"exact file bytes");
+    assert(read_file_bounded(path,1)==nil,"bounded read refuses oversized data");
+    assert(!save_game(path,invalid[1]),"invalid save refused");
+    assert(read_file_bounded(path,4096)==original,"invalid save kept previous data");
+    assert(load_game(path)==live,"saved file round trip");
+    println("atomic file round trip PASS");
+}

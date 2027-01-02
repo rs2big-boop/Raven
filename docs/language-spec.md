@@ -681,12 +681,12 @@ Both require O(count) work and constant auxiliary storage.
 | `stdlib/maps` | `map_invert`, `map_size` |
 | `stdlib/math` | `PI`, `E`, `factorial`, `mean`, `variance`, `std_dev`, `clamp` |
 | `stdlib/sort` | `bubble_sort`, `insertion_sort`, `min_of_arr`, `max_of_arr` |
-| `stdlib/io` | `io_read_file`, `io_write_file`, `io_read_lines` |
+| `stdlib/io` | `read_all`, `write_all`, `append_all`, `read_all_lines`, `write_all_atomic`, `read_all_bounded` |
 | `stdlib/bufio` | `bufio_read_lines`, `bufio_scan_words` |
 | `stdlib/path` | `basename`, `dirname`, `extname`, `path_join`, `is_abs` |
 | `stdlib/log` | `log_debug`, `log_info`, `log_warn`, `log_error`, `log_fatal`, `set_log_level` |
 | `stdlib/flag` | `flag_parse`, `flag_get`, `flag_bool`, `flag_string`, `flag_int` |
-| `stdlib/time` | `now`, `since`, `format_duration`, `sleep_secs` |
+| `stdlib/time` | `now_ms`, `now_unix`, `since_ms`, `monotonic_ms`, `monotonic_since_ms`, `create_stopwatch`, `create_stopwatch_with_clock`, `format_duration`, `sleep_seconds`, `sleep_duration_ms` |
 | `stdlib/os` | `get_env`, `path_exists`, `run_command` |
 | `stdlib/context` | `ctx_new`, `ctx_cancel`, `ctx_with_timeout`, `ctx_is_done` |
 | `stdlib/sync` | `go`, `create_channel`, `create_wait_group`, `create_mutex`, `create_once` |
