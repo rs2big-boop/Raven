@@ -6675,3 +6675,43 @@ TEST(GraphicsTest, SmoothMeshBatchBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[200, 120, 80] 224\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, SmoothUiImageFiltersPremultipliedAtlasPixelsAndDamage){
+    constexpr gfx::Color background{10,40,60,255};
+    const auto atlas=gfx::canvas(4,1),a=gfx::canvas(3,3),b=gfx::canvas(3,3);
+    gfx::clear(atlas,{0,255,0,255});gfx::pixel(atlas,1,0,{250,20,30,255});gfx::pixel(atlas,2,0,{0,0,255,0});
+    const gfx::UiPaint p{0,0,3,3,background,background,background,"",false,false,false,false};
+    std::array<gfx::UiImagePaint,1> images{{{0,atlas,gfx::UiImageFit::ContainSmooth,255,0,0,{1,0,2,1}}}};
+    ASSERT_TRUE(gfx::paint_ui(a,3,3,background,1,std::span(&p,1),{}, {},{},images));
+    EXPECT_EQ(gfx::get_pixel(a,0,1),(gfx::Color{250,20,30,255}));
+    EXPECT_EQ(gfx::get_pixel(a,1,1),(gfx::Color{130,30,45,255}));
+    EXPECT_EQ(gfx::get_pixel(a,2,1),background);
+    for(int x=0;x<3;++x){EXPECT_EQ(gfx::get_pixel(a,x,0),background);EXPECT_EQ(gfx::get_pixel(a,x,2),background);}
+    images[0].fit=gfx::UiImageFit::StretchSmooth;images[0].opacity=128;
+    ASSERT_TRUE(gfx::paint_ui(a,3,3,background,1,std::span(&p,1),{}, {},{},images));
+    EXPECT_EQ(gfx::get_pixel(a,1,0),(gfx::Color{70,35,52,255}));
+    // Change source and repaint clipped regions separately; sampling still
+    // uses original widget coordinates rather than the dirty rectangle.
+    gfx::pixel(atlas,1,0,{20,240,40,255});
+    ASSERT_TRUE(gfx::paint_ui(b,3,3,background,1,std::span(&p,1),{}, {},{},images));
+    ASSERT_TRUE(gfx::paint_ui(a,3,3,background,1,std::span(&p,1),gfx::UiDamage{0,0,1,3},{},{},images));
+    ASSERT_TRUE(gfx::paint_ui(a,3,3,background,1,std::span(&p,1),gfx::UiDamage{1,0,2,3},{},{},images));
+    for(int y=0;y<3;++y)for(int x=0;x<3;++x)EXPECT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    gfx::close(atlas);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, SmoothUiImageBuiltinsAndRegionMatchSerializedVM){
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);let n=gfx_ui_add(t,0,["leaf",0,3,0,0,0]);
+        gfx_ui_widget(t,n,["image","",true,false]);gfx_ui_layout(t,3,3);
+        let atlas=gfx_canvas(4,1);gfx_clear(atlas,0,255,0);gfx_pixel_rgba(atlas,1,0,250,20,30,255);gfx_pixel_rgba(atlas,2,0,0,0,255,0);
+        let c=gfx_canvas(3,3);println(gfx_ui_image_region(t,n,atlas,[1,0,2,1],"contain_smooth",255));gfx_ui_render(t,c,true);
+        println(gfx_get_pixel(c,0,1),gfx_get_pixel(c,1,1),gfx_get_pixel(c,2,1));
+        println(gfx_ui_image(t,n,atlas,"stretch_smooth",128));gfx_ui_render(t,c,true);println(gfx_get_pixel(c,0,0));
+        gfx_ui_close(t);gfx_close(c);gfx_close(atlas);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),out.str());EXPECT_NE(ast.str().find("[250, 20, 30]"),std::string::npos);
+}

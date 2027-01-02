@@ -960,9 +960,11 @@ void Interpreter::register_builtins() {
         return Value();
     });
     def("gfx_ui_image",5,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[3].is_string())throw std::runtime_error("UI image fit expects contain or stretch.");
+        if(!a[3].is_string())throw std::runtime_error("UI image fit expects contain, stretch, contain_smooth or stretch_smooth.");
         const auto& name=a[3].as_string();auto fit=graphics::UiImageFit::Contain;
         if(name=="stretch")fit=graphics::UiImageFit::Stretch;
+        else if(name=="contain_smooth")fit=graphics::UiImageFit::ContainSmooth;
+        else if(name=="stretch_smooth")fit=graphics::UiImageFit::StretchSmooth;
         else if(name!="contain")throw std::runtime_error("Invalid UI image fit.");
         const auto source=static_cast<graphics::Handle>(gfx_int(a[2],"UI image canvas",0,std::numeric_limits<int>::max()));
         return Value(graphics::ui::image(ui_handle(a[0]),ui_node(a[1]),source,fit,
@@ -979,6 +981,8 @@ void Interpreter::register_builtins() {
             gfx_int(b[3],"UI image region height",1,graphics::ui::max_dimension)};
         const auto& name=a[4].as_string();auto fit=graphics::UiImageFit::Contain;
         if(name=="stretch")fit=graphics::UiImageFit::Stretch;
+        else if(name=="contain_smooth")fit=graphics::UiImageFit::ContainSmooth;
+        else if(name=="stretch_smooth")fit=graphics::UiImageFit::StretchSmooth;
         else if(name!="contain")throw std::runtime_error("Invalid UI image fit.");
         const auto source=static_cast<graphics::Handle>(gfx_int(a[2],"UI image canvas",0,std::numeric_limits<int>::max()));
         return Value(graphics::ui::image_region(ui_handle(a[0]),ui_node(a[1]),source,region,fit,

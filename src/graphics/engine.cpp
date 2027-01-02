@@ -1696,6 +1696,42 @@ void font_text(Handle id,font::Handle font_id,int x,int y,std::string_view str,C
     font_text_clipped<true>(c,font_id,x,y,str,color,0,0,c.width,c.height,&damage);
 }
 namespace {
+constexpr std::uint64_t ui_filter_one=65536;
+struct UiFilterAxis {int first,second;std::uint64_t fraction;};
+// Map destination pixel centers to source texel centers. Clamp within
+// the selected atlas region before choosing two neighboring texels.
+UiFilterAxis ui_filter_axis(int offset,int dst_size,int src_size){
+    const auto den=std::int64_t(2)*dst_size;
+    const auto numerator=(std::int64_t(2)*offset+1)*src_size-dst_size;
+    if(numerator<=0)return {0,0,0};
+    if(numerator>=std::int64_t(src_size-1)*den)return {src_size-1,src_size-1,0};
+    const auto first=static_cast<int>(numerator/den);
+    const auto fraction=static_cast<std::uint64_t>(((numerator%den)*std::int64_t(ui_filter_one)+den/2)/den);
+    return {first,first+1,fraction};
+}
+void blend_filtered_ui_image(const Canvas& source,UiImageRegion region,UiFilterAxis x,UiFilterAxis y,
+                             std::uint8_t opacity,Color& dst){
+    const auto* row0=source.pixels.data()+static_cast<std::size_t>(region.y+y.first)*source.width+region.x;
+    const auto* row1=source.pixels.data()+static_cast<std::size_t>(region.y+y.second)*source.width+region.x;
+    const std::array<Color,4> sample{row0[x.first],row0[x.second],row1[x.first],row1[x.second]};
+    const std::array<std::uint64_t,4> weights{
+        (ui_filter_one-x.fraction)*(ui_filter_one-y.fraction),x.fraction*(ui_filter_one-y.fraction),
+        (ui_filter_one-x.fraction)*y.fraction,x.fraction*y.fraction};
+    std::uint64_t a=0,r=0,g=0,b=0;
+    for(std::size_t i=0;i<4;++i){
+        const auto alpha=weights[i]*sample[i].a;a+=alpha;
+        r+=alpha*sample[i].r;g+=alpha*sample[i].g;b+=alpha*sample[i].b;
+    }
+    // Filter premultiplied channels then composite over the opaque UI
+    // surface. Invisible colored texels do not contribute RGB (no halo).
+    // Q16×Q16 weights bound every intermediate below 2^57.
+    constexpr auto den=ui_filter_one*ui_filter_one*255*255;
+    const auto remain=den-a*opacity;
+    const auto mix=[&](std::uint64_t premul,std::uint8_t old){
+        return static_cast<std::uint8_t>((premul*opacity+remain*old+den/2)/den);
+    };
+    dst={mix(r,dst.r),mix(g,dst.g),mix(b,dst.b),255};
+}
 UiImageRegion checked_image_region(const Canvas& source,UiImageRegion region){
     if(region==UiImageRegion{})return {0,0,source.width,source.height};
     if(region.x<0||region.y<0||region.width<=0||region.height<=0||
@@ -1781,7 +1817,7 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
     std::size_t previous=0;bool first=true;
     for(auto& image:images){
         if(image.command>=widgets.size()||(!first&&image.command<=previous)||
-           image.source==id||image.fit>UiImageFit::Stretch)
+           image.source==id||image.fit>UiImageFit::StretchSmooth)
             throw std::runtime_error("Invalid UI image paint command.");
         const auto& source=e.get(image.source);
         checked_image_region(source,image.region);
@@ -1851,12 +1887,12 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
             else clipped_rect(p.x,p.y,p.width,p.height,p.background);
         }else if(p.fill)clipped_rect(p.x,p.y,p.width,p.height,p.background);
         if(image){
-            // Nearest-neighbor sample in raw widget coordinates, then clip
-            // to the dirty region/scroll scissors. No intermediate surface.
+            // Sample in raw widget coordinates, then clip to the dirty
+            // region/scroll scissors. No intermediate surface.
             const auto& source=e.get(image->source);
             const auto region=image->region.width?image->region:UiImageRegion{0,0,source.width,source.height};
             int iw=p.width,ih=p.height;
-            if(image->fit==UiImageFit::Contain){
+            if(image->fit==UiImageFit::Contain||image->fit==UiImageFit::ContainSmooth){
                 if(static_cast<std::int64_t>(iw)*region.height>
                    static_cast<std::int64_t>(ih)*region.width)
                     iw=std::max(1,static_cast<int>(static_cast<std::int64_t>(ih)*region.width/region.height));
@@ -1865,7 +1901,16 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
             const int ix=p.x+(p.width-iw)/2,iy=p.y+(p.height-ih)/2;
             const int x0=std::max(ix,cx0),x1=std::min(ix+iw,cx1);
             const int y0=std::max(iy,cy0),y1=std::min(iy+ih,cy1);
-            if(image->opacity)for(int y=y0;y<y1;++y){
+            const bool smooth=image->fit==UiImageFit::ContainSmooth||image->fit==UiImageFit::StretchSmooth;
+            if(image->opacity&&smooth){
+                for(int y=y0;y<y1;++y){
+                    const auto sy=ui_filter_axis(y-iy,ih,region.height);
+                    for(int x=x0;x<x1;++x){
+                        const auto sx=ui_filter_axis(x-ix,iw,region.width);
+                        blend_filtered_ui_image(source,region,sx,sy,image->opacity,c.pixels[static_cast<std::size_t>(y)*width+x]);
+                    }
+                }
+            }else if(image->opacity)for(int y=y0;y<y1;++y){
                 const auto sy=static_cast<std::size_t>(region.y+static_cast<std::int64_t>(y-iy)*region.height/ih);
                 for(int x=x0;x<x1;++x){
                     const auto sx=static_cast<std::size_t>(region.x+static_cast<std::int64_t>(x-ix)*region.width/iw);

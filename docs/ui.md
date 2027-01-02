@@ -185,7 +185,8 @@ Use a leaf image widget with an empty label:
 `gfx_ui_widget(tree,node,["image","",true,false])`, then bind a source canvas
 with `gfx_ui_image(tree,node,source,"contain",255)`. Fit modes are
 `contain` (preserve aspect ratio and center on the panel background) and
-`stretch` (fill the widget). Opacity is 0–255. Setting source to 0 unbinds
+`stretch` (fill the widget). Append `_smooth` for opt-in bilinear
+sampling: `contain_smooth` and `stretch_smooth`. Opacity is 0–255. Setting source to 0 unbinds
 the image. The source may be a loaded PPM, a headless drawing surface, or a
 different window surface; its owner must keep it live while bound.
 
@@ -198,8 +199,12 @@ clipping and revision tracking are the same as for full images. If a source
 is resized so a visible region no longer fits, rendering rejects it before
 painting the destination; update or unbind that region.
 
-Image views use nearest-neighbor sampling directly from the source under the
-renderer lock, without an intermediate image copy. A visible source revision
+Image views use nearest-neighbor sampling by default, preserving pixel
+art and its existing fast path. The smooth modes sample fixed-point
+pixel centers, interpolate premultiplied RGB/alpha (transparent colored
+pixels cannot create halos), clamp to the selected atlas rectangle, and
+compose over the opaque UI surface. Both sample the source under the
+renderer lock without an intermediate image copy or added retained state. A visible source revision
 change invalidates the image's region on the next poll, wait or render;
 hidden images do not redraw. A closed visible source or rendering it into
 itself raises an error before the destination is painted. Change values or

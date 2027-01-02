@@ -1033,7 +1033,7 @@ struct Tree {
         get(id);const auto w=widget_at(id);
         if(w==widgets.end()||w->id!=id||w->spec.kind!=WidgetKind::Image)
             throw std::runtime_error("UI image requires an image widget.");
-        if(fit>UiImageFit::Stretch)throw std::runtime_error("Invalid UI image fit.");
+        if(fit>UiImageFit::StretchSmooth)throw std::runtime_error("Invalid UI image fit.");
         auto it=image_at(id);
         const bool exists=it!=images.end()&&it->id==id;
         if(!source){if(!exists)return false;erase_image(id);invalidate(id);return true;}

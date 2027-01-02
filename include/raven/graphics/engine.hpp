@@ -213,7 +213,7 @@ struct UiPaint {
 };
 std::uint64_t validate_ui_canvas(Handle,int width,int height);
 struct UiDamage {int x,y,width,height;};
-enum class UiImageFit : std::uint8_t { Contain, Stretch };
+enum class UiImageFit : std::uint8_t { Contain, Stretch, ContainSmooth, StretchSmooth };
 struct UiImageRegion {
     int x=0,y=0,width=0,height=0; // all zero selects the full source
     bool operator==(const UiImageRegion&) const = default;
