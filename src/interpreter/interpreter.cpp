@@ -895,6 +895,7 @@ void Interpreter::register_builtins() {
         else if(name=="disclosure")kind=WidgetKind::Disclosure;
         else if(name=="text")kind=WidgetKind::TextField;
         else if(name=="slider")kind=WidgetKind::Slider;
+        else if(name=="spinbox")kind=WidgetKind::SpinBox;
         else if(name=="progress")kind=WidgetKind::Progress;
         else if(name=="image")kind=WidgetKind::Image;
         else throw std::runtime_error("Invalid UI widget type.");

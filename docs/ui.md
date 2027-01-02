@@ -935,3 +935,7 @@ visibility after an ordered or legacy activation; multiple activations
 use final native checked state. Layout again before querying geometry or
 rendering after visibility changes. A hidden body does not occupy layout
 space or keyboard focus; the caller still owns the tree.
+
+### Integer spin box
+
+A leaf widget with kind `"spinbox"` is an integer stepper using the existing numeric range 0..1000. Configure it with `gfx_ui_widget(tree,node,["spinbox","Quantity",true,false,"center"])`, `gfx_ui_set_number`, `gfx_ui_number` or the validated ordered `gfx_ui_set_numbers` batch. Click the minus/plus buttons or use Left/Right (one unit), modified arrows/Page actions (ten units), Home/End (bounds). The numeric value is visible even in a compact row; a label appears above it when height permits. Disabled controls and endpoint clicks do not change state, and pointer movement does not repeat a click. Ordered dispatch emits numeric changes, not button activations. Focus, retained damage and clipping work as for sliders; this is a software widget, not system accessibility integration.

@@ -1,0 +1,14 @@
+// A keyboard-and-pointer integer control alongside existing range widgets.
+let t=gfx_ui_create(["column",0,0,0,14,8]);
+let title=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);gfx_ui_widget(t,title,["label","Raven Studio / Scene settings",true,false]);
+let group=gfx_ui_add(t,0,["grid",0,0,1,8,8,2]);
+let lives=gfx_ui_add(t,group,["leaf",0,56,1,0,0]);gfx_ui_widget(t,lives,["spinbox","Lives",true,false,"center"]);
+let spawn=gfx_ui_add(t,group,["leaf",0,56,1,0,0]);gfx_ui_widget(t,spawn,["spinbox","Spawn count",true,false,"center"]);
+let difficulty=gfx_ui_add(t,group,["leaf",0,56,1,0,0]);gfx_ui_widget(t,difficulty,["spinbox","Difficulty",false,false,"center"]);
+let volume=gfx_ui_add(t,group,["leaf",0,56,1,0,0]);gfx_ui_widget(t,volume,["slider","Volume",true,false]);
+let hint=gfx_ui_add(t,0,["leaf",0,36,0,0,0]);gfx_ui_widget(t,hint,["label","Use minus / plus or arrow keys",true,false]);
+gfx_ui_set_numbers(t,[[lives,5],[spawn,20],[difficulty,2],[volume,650]]);
+gfx_ui_layout(t,540,300);gfx_ui_damage(t,true);
+let r=gfx_ui_rect(t,lives);let event=gfx_ui_dispatch_events(t,{"mouse_x":r[0]+r[2]-4,"mouse_y":r[1]+20,"ui_events":[[7,r[0]+r[2]-4,r[1]+20,""],[4,0,0,""],[30,0,0,""]]});
+println(gfx_ui_number(t,lives),len(event.changes),gfx_ui_number(t,spawn),gfx_ui_number(t,difficulty),gfx_ui_number(t,volume));
+let c=gfx_canvas(540,300);println(gfx_ui_render(t,c,false));println(gfx_ui_render(t,c,false));println(gfx_save_ppm(c,"raven-spinbox.ppm"));gfx_ui_close(t);gfx_close(c);

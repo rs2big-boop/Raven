@@ -144,7 +144,12 @@ TextSize text_size(std::string_view text, int scale);
 void text(Handle, int x, int y, std::string_view text, int scale, Color);
 void font_text(Handle,font::Handle,int x,int y,std::string_view,Color);
 
-enum class UiRangeKind : std::uint8_t { None, Slider, Progress };
+enum class UiRangeKind : std::uint8_t { None, Slider, Progress, SpinBox };
+inline int ui_spin_button_width(int width,int height){
+    if(width<9||height<9)return 0;
+    const int w=width/3<24?width/3:24;
+    return w<height-2?w:height-2;
+}
 struct UiRangeTrack {int x,width;};
 inline UiRangeTrack ui_range_track(int x,int width){
     if(width<=0)return {x,0};

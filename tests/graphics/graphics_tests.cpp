@@ -5081,3 +5081,38 @@ TEST(GraphicsTest, Dense4DCullingPreservesPixelsDepthValidationAndScratch){
     gfx::close_mesh4(mesh);gfx::close(a);gfx::close(b);const auto after=gfx::mesh_resources();
     EXPECT_EQ(after.count,before.count);EXPECT_EQ(after.storage_bytes,before.storage_bytes);EXPECT_EQ(after.scratch_bytes,before.scratch_bytes);
 }
+
+
+TEST(GraphicsTest, SpinBoxUsesIntegerStepsButtonsLimitsAndRetainedDamage){
+    namespace u=gfx::ui;
+    auto t=u::create({u::Direction::Column,0,0,0,3,6});
+    auto spin=u::add(t,0,{u::Direction::Leaf,0,48,0,0,0}),slider=u::add(t,0,{u::Direction::Leaf,0,32,0,0,0});
+    u::widget(t,spin,{u::WidgetKind::SpinBox,"Lives",true,false,gfx::UiTextAlign::Center});
+    u::widget(t,slider,{u::WidgetKind::Slider,"Previous slider",true,false});
+    u::set_number(t,spin,50);u::set_number(t,slider,50);u::layout(t,180,100);
+    auto a=gfx::canvas(180,100),b=gfx::canvas(180,100);u::damage_repaint(t,true);u::render(t,a,true);
+    const auto r=u::rect(t,spin);const int y=r.y+r.height/2;
+    auto click=[&](int x){gfx::UiInputEvent e{gfx::UiAction::Press,x,y};return u::dispatch_events(t,x,y,std::span<const gfx::UiInputEvent>(&e,1));};
+    auto event=click(r.x+3);EXPECT_EQ(event.focus,spin);ASSERT_EQ(event.changes.size(),1u);EXPECT_EQ(event.changes[0].id,spin);EXPECT_EQ(u::number(t,spin),49);EXPECT_TRUE(event.activations.empty());
+    event=click(r.x+r.width-3);EXPECT_EQ(event.changes.size(),1u);EXPECT_EQ(u::number(t,spin),50);
+    EXPECT_TRUE(click(r.x+r.width/2).changes.empty());
+    gfx::UiInputEvent keys[]={{gfx::UiAction::Right},{gfx::UiAction::RangePageIncrease},{gfx::UiAction::Left},{gfx::UiAction::RangeDecrease}};
+    event=u::dispatch_events(t,0,0,keys);EXPECT_EQ(event.changes.size(),4u);EXPECT_EQ(u::number(t,spin),59);
+    gfx::UiInputEvent ends[]={{gfx::UiAction::End},{gfx::UiAction::Right},{gfx::UiAction::RangeMinimum},{gfx::UiAction::Left}};
+    event=u::dispatch_events(t,0,0,ends);EXPECT_EQ(event.changes.size(),2u);EXPECT_EQ(u::number(t,spin),0);EXPECT_TRUE(click(r.x+3).changes.empty());
+    u::set_number(t,spin,1000);EXPECT_TRUE(click(r.x+r.width-3).changes.empty());u::set_enabled(t,spin,false);EXPECT_TRUE(click(r.x+3).changes.empty());EXPECT_EQ(u::number(t,spin),1000);
+    u::set_enabled(t,spin,true);u::set_number(t,spin,123);u::set_focus(t,spin,false);
+    EXPECT_TRUE(u::render(t,a,false));EXPECT_TRUE(u::render(t,b,true));
+    for(int y2=0;y2<100;y2++)for(int x=0;x<180;x++)ASSERT_EQ(gfx::get_pixel(a,x,y2),gfx::get_pixel(b,x,y2));
+    const u::NumberUpdate values[]={{spin,3},{slider,75},{spin,4}};EXPECT_EQ(u::set_numbers(t,values),3u);EXPECT_EQ(u::number(t,spin),4);
+    gfx::UiInputEvent tab{gfx::UiAction::TabForward};event=u::dispatch_events(t,0,0,std::span<const gfx::UiInputEvent>(&tab,1));EXPECT_EQ(event.focus,slider);
+    gfx::UiInputEvent right{gfx::UiAction::Right};u::dispatch_events(t,0,0,std::span<const gfx::UiInputEvent>(&right,1));EXPECT_EQ(u::number(t,slider),85);
+    u::close(t);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, SpinBoxScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);let n=gfx_ui_add(t,0,["leaf",0,56,0,0,0]);gfx_ui_widget(t,n,["spinbox","Lives",true,false]);gfx_ui_set_number(t,n,10);gfx_ui_layout(t,160,80);
+        gfx_ui_set_focus(t,n,false);let e=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[4,0,0,""],[30,0,0,""],[3,0,0,""]]});println(gfx_ui_number(t,n),len(e.changes));gfx_ui_close(t);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"20 3\n");EXPECT_EQ(ast.str(),out.str());
+}

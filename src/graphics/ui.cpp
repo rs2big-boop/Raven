@@ -75,6 +75,10 @@ struct Placeholder {NodeId id;std::string text;};
 // No per-widget group allocation or scan on routine pointer movement.
 constexpr bool exclusive_kind(WidgetKind k){return k==WidgetKind::Radio||k==WidgetKind::Tab;}
 constexpr bool toggle_kind(WidgetKind k){return k==WidgetKind::CheckBox||k==WidgetKind::Disclosure;}
+constexpr bool keyboard_number_kind(WidgetKind k){return k==WidgetKind::Slider||k==WidgetKind::SpinBox;}
+constexpr bool number_kind(WidgetKind k){return keyboard_number_kind(k)||k==WidgetKind::Progress;}
+constexpr int number_step(WidgetKind k){return k==WidgetKind::SpinBox?1:10;}
+
 struct RadioSelection {NodeId parent,selected;};
 struct ImageState {
     NodeId id;Handle source;UiImageFit fit;std::uint8_t opacity;
@@ -955,7 +959,7 @@ struct Tree {
     }
     static bool focusable(const Widget& w){
         return w.spec.enabled&&
-            (w.spec.kind==WidgetKind::Button||toggle_kind(w.spec.kind)||exclusive_kind(w.spec.kind)||w.spec.kind==WidgetKind::TextField||w.spec.kind==WidgetKind::Slider);
+            (w.spec.kind==WidgetKind::Button||toggle_kind(w.spec.kind)||exclusive_kind(w.spec.kind)||w.spec.kind==WidgetKind::TextField||keyboard_number_kind(w.spec.kind));
     }
     bool interactive(const Widget& w) const {
         const auto b=visible_bounds(w.id);
@@ -1075,7 +1079,7 @@ struct Tree {
         auto& n=get(id);
         if(spec.label.size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
         if(spec.kind!=WidgetKind::Panel&&spec.kind!=WidgetKind::Label&&
-           spec.kind!=WidgetKind::Button&&!toggle_kind(spec.kind)&&spec.kind!=WidgetKind::TextField&&spec.kind!=WidgetKind::Slider&&spec.kind!=WidgetKind::Progress&&spec.kind!=WidgetKind::Image&&!exclusive_kind(spec.kind))
+           spec.kind!=WidgetKind::Button&&!toggle_kind(spec.kind)&&spec.kind!=WidgetKind::TextField&&!number_kind(spec.kind)&&spec.kind!=WidgetKind::Image&&!exclusive_kind(spec.kind))
             throw std::runtime_error("Invalid UI widget type.");
         if(spec.kind!=WidgetKind::Panel&&n.spec.direction!=Direction::Leaf)
             throw std::runtime_error("Only panels can be container widgets.");
@@ -1308,6 +1312,14 @@ struct Tree {
         const auto offset=std::clamp<std::int64_t>(static_cast<std::int64_t>(x)-track.x,0,span);
         return set_range(w,static_cast<int>((offset*ui_range_max+span/2)/span));
     }
+    bool pointer_spin(Widget& w,int x){
+        const auto b=nodes[w.id].bounds;
+        const int side=ui_spin_button_width(b.width,b.height);
+        if(!side)return false;
+        if(x>=b.x&&x<b.x+side)return set_range(w,std::max(0,int(w.cursor)-1));
+        if(x>=b.x+b.width-side&&x<b.x+b.width)return set_range(w,std::min(ui_range_max,int(w.cursor)+1));
+        return false;
+    }
     std::optional<ValueChange> drag_to(int x,bool release){
         if(drag==no_node)return std::nullopt;
         if(drag!=focus||!interactive(drag)){drag=no_node;return std::nullopt;}
@@ -1334,7 +1346,7 @@ struct Tree {
     Activation activate_control(NodeId id){
         if(id==no_node)return {no_node,false};
         auto& spec=widget_at(id)->spec;
-        if(spec.kind==WidgetKind::TextField||spec.kind==WidgetKind::Slider)return {no_node,false};
+        if(spec.kind==WidgetKind::TextField||keyboard_number_kind(spec.kind))return {no_node,false};
         if(toggle_kind(spec.kind)){
             spec.checked=!spec.checked;invalidate(id);
             return {id,spec.checked};
@@ -1363,6 +1375,8 @@ struct Tree {
                 focus=interactive(target)?target:no_node;
                 if(focus!=no_node&&widget_at(focus)->spec.kind==WidgetKind::Slider)
                     pointer_range(*widget_at(focus),input.press_x);
+                else if(focus!=no_node&&widget_at(focus)->spec.kind==WidgetKind::SpinBox)
+                    pointer_spin(*widget_at(focus),input.press_x);
                 else place_caret(focus,input.press_x,focus==old_focus);
                 activated=focus;
             }
@@ -1388,15 +1402,15 @@ struct Tree {
         if(!events.empty())drag=scroll_drag=no_node; // keyboard edits terminate capture
         if(!interactive(focus))return false;
         auto& w=*widget_at(focus);
-        if(w.spec.kind==WidgetKind::Slider){
-            bool changed=false;
+        if(keyboard_number_kind(w.spec.kind)){
+            bool changed=false;const int step=number_step(w.spec.kind);
             for(const auto& e:events){
                 int value=w.cursor;
                 switch(e.action){
-                    case EditAction::Left:case EditAction::VisualLeft:value-=10;break;
-                    case EditAction::Right:case EditAction::VisualRight:value+=10;break;
-                    case EditAction::SelectLeft:case EditAction::SelectVisualLeft:value-=100;break;
-                    case EditAction::SelectRight:case EditAction::SelectVisualRight:value+=100;break;
+                    case EditAction::Left:case EditAction::VisualLeft:value-=step;break;
+                    case EditAction::Right:case EditAction::VisualRight:value+=step;break;
+                    case EditAction::SelectLeft:case EditAction::SelectVisualLeft:value-=step*10;break;
+                    case EditAction::SelectRight:case EditAction::SelectVisualRight:value+=step*10;break;
                     case EditAction::Home:case EditAction::SelectHome:value=0;break;
                     case EditAction::End:case EditAction::SelectEnd:value=ui_range_max;break;
                     default:break;
@@ -1683,17 +1697,17 @@ struct Tree {
                 const TextEdit edit_event{action,e.text};
                 if(edit(std::span<const TextEdit>(&edit_event,1))&&focus!=no_node){
                     const auto& w=*widget_at(focus);
-                    if(w.spec.kind==WidgetKind::Slider)result.changes.push_back({w.id,w.cursor});
+                    if(keyboard_number_kind(w.spec.kind))result.changes.push_back({w.id,w.cursor});
                 }
             }else if(e.action>=UiAction::RangeDecrease&&e.action<=UiAction::RangeMaximum){
-                if(interactive(focus)&&widget_at(focus)->spec.kind==WidgetKind::Slider){
+                if(interactive(focus)&&keyboard_number_kind(widget_at(focus)->spec.kind)){
                     drag=scroll_drag=no_node;
-                    auto& w=*widget_at(focus);int value=w.cursor;
+                    auto& w=*widget_at(focus);int value=w.cursor;const int step=number_step(w.spec.kind);
                     switch(e.action){
-                        case UiAction::RangeDecrease:value-=10;break;
-                        case UiAction::RangeIncrease:value+=10;break;
-                        case UiAction::RangePageDecrease:value-=100;break;
-                        case UiAction::RangePageIncrease:value+=100;break;
+                        case UiAction::RangeDecrease:value-=step;break;
+                        case UiAction::RangeIncrease:value+=step;break;
+                        case UiAction::RangePageDecrease:value-=step*10;break;
+                        case UiAction::RangePageIncrease:value+=step*10;break;
                         case UiAction::RangeMinimum:value=0;break;
                         case UiAction::RangeMaximum:value=ui_range_max;break;
                         default:break;
@@ -1709,6 +1723,9 @@ struct Tree {
                         auto& w=*widget_at(focus);
                         if(pointer_range(w,e.x))result.changes.push_back({w.id,w.cursor});
                         drag=focus;drag_x=e.x;
+                    }else if(focus!=no_node&&widget_at(focus)->spec.kind==WidgetKind::SpinBox){
+                        auto& w=*widget_at(focus);
+                        if(pointer_spin(w,e.x))result.changes.push_back({w.id,w.cursor});
                     }else{
                         const int scroll=place_caret(focus,e.x,focus==old_focus);
                         if(scroll>=0){drag=focus;drag_x=e.x;drag_scroll=scroll;}
@@ -1766,7 +1783,8 @@ struct Tree {
             const auto& s=w.spec;
             const bool field=s.kind==WidgetKind::TextField;
             const auto range_kind=s.kind==WidgetKind::Slider?UiRangeKind::Slider:
-                                  s.kind==WidgetKind::Progress?UiRangeKind::Progress:UiRangeKind::None;
+                                  s.kind==WidgetKind::Progress?UiRangeKind::Progress:
+                                  s.kind==WidgetKind::SpinBox?UiRangeKind::SpinBox:UiRangeKind::None;
             const bool control=s.kind==WidgetKind::Button||toggle_kind(s.kind)||exclusive_kind(s.kind)||field||range_kind!=UiRangeKind::None;
             Color background=s.kind==WidgetKind::Panel||s.kind==WidgetKind::Image||(s.kind==WidgetKind::Tab&&s.checked)?colors.panel:colors.button;
             if(control){
@@ -2025,16 +2043,16 @@ Selection selection(TreeHandle h,NodeId id){
 int number(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     auto it=t.widget_at(id);
-    if(it==t.widgets.end()||it->id!=id||(it->spec.kind!=WidgetKind::Slider&&it->spec.kind!=WidgetKind::Progress))
-        throw std::runtime_error("UI numeric value requires a slider or progress bar.");
+    if(it==t.widgets.end()||it->id!=id||!number_kind(it->spec.kind))
+        throw std::runtime_error("UI numeric value requires a slider, spin box or progress bar.");
     return it->cursor;
 }
 bool set_number(TreeHandle h,NodeId id,int value){
     if(value<0||value>ui_range_max)throw std::runtime_error("UI numeric value requires 0..1000.");
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     auto it=t.widget_at(id);
-    if(it==t.widgets.end()||it->id!=id||(it->spec.kind!=WidgetKind::Slider&&it->spec.kind!=WidgetKind::Progress))
-        throw std::runtime_error("UI numeric value requires a slider or progress bar.");
+    if(it==t.widgets.end()||it->id!=id||!number_kind(it->spec.kind))
+        throw std::runtime_error("UI numeric value requires a slider, spin box or progress bar.");
     return t.set_range(*it,value);
 }
 std::size_t set_numbers(TreeHandle h,std::span<const NumberUpdate> updates){
@@ -2054,8 +2072,8 @@ std::size_t set_numbers(TreeHandle h,std::span<const NumberUpdate> updates){
             else if(previous->id<u.node){auto next=previous+1;if(next!=t.widgets.end()&&next->id==u.node)pos=next;}
         }
         if(pos==t.widgets.end())pos=t.widget_at(u.node);
-        if(pos==t.widgets.end()||pos->id!=u.node||(pos->spec.kind!=WidgetKind::Slider&&pos->spec.kind!=WidgetKind::Progress))
-            throw std::runtime_error("UI numeric value requires a slider or progress bar.");
+        if(pos==t.widgets.end()||pos->id!=u.node||!number_kind(pos->spec.kind))
+            throw std::runtime_error("UI numeric value requires a slider, spin box or progress bar.");
         indexes[i]=static_cast<std::uint16_t>(pos-t.widgets.begin());previous=pos;
     }
     std::size_t changed=0;

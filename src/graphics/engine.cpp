@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <numbers>
 #include <cmath>
 #include <cctype>
@@ -1534,7 +1535,7 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
            p.selection_begin>p.selection_end||p.selection_end>p.text.size()||
            p.text_align>UiTextAlign::Right||
            (p.text_align!=UiTextAlign::Left&&(p.caret>=0||p.selection_begin!=p.selection_end||p.text_scroll))||
-           p.range_kind>UiRangeKind::Progress||p.range_value>ui_range_max||
+           p.range_kind>UiRangeKind::SpinBox||p.range_value>ui_range_max||
            (p.radio&&(p.checkbox||p.tab||p.disclosure||p.caret>=0||p.selection_begin!=p.selection_end))||
            (p.tab&&(p.checkbox||p.disclosure||p.caret>=0||p.selection_begin!=p.selection_end))||
            (p.disclosure&&(p.checkbox||p.caret>=0||p.selection_begin!=p.selection_end))||
@@ -1680,6 +1681,46 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
         if(p.font&&p.font!=measured_font){measured_font=p.font;measured_line_height=font::measure(p.font,"").line_height;}
         const int line_height=p.font?measured_line_height:8*scale;
         const int ty=p.y+std::max(0,(p.height-line_height)/2);
+        if(p.range_kind==UiRangeKind::SpinBox){
+            const int side=ui_spin_button_width(p.width,p.height);
+            const auto mix=[](int a,int b){return static_cast<std::uint8_t>((a+b)/2);};
+            const Color muted{mix(p.foreground.r,p.background.r),mix(p.foreground.g,p.background.g),mix(p.foreground.b,p.background.b)};
+            const Color groove{static_cast<std::uint8_t>(p.background.r/2),static_cast<std::uint8_t>(p.background.g/2),static_cast<std::uint8_t>(p.background.b/2)};
+            if(side){
+                const int sy=p.y+1,sh=p.height-2,r=p.x+p.width-side;
+                clipped_rect(p.x+1,sy,side-1,sh,groove);clipped_rect(r,sy,side-1,sh,groove);
+                const int cy=p.y+p.height/2,half=std::min({3,(side-2)/2,(p.height-2)/2});
+                const int lx=p.x+side/2,rx=r+side/2;
+                const Color minus=p.range_enabled&&p.range_value>0?p.foreground:muted;
+                const Color plus=p.range_enabled&&p.range_value<ui_range_max?p.foreground:muted;
+                clipped_rect(lx-half,cy,2*half+1,1,minus);
+                clipped_rect(rx-half,cy,2*half+1,1,plus);
+                clipped_rect(rx,cy-half,1,2*half+1,plus);
+            }
+            // Number formatting stays on a small stack buffer. A label fits
+            // above the number only in a sufficiently tall widget.
+            std::array<char,8> digits{};const auto converted=std::to_chars(digits.data(),digits.data()+digits.size(),p.range_value);
+            const std::string_view value(digits.data(),static_cast<std::size_t>(converted.ptr-digits.data()));
+            const int left=p.x+side+2,right=p.x+p.width-side-2;
+            if(right>left){
+                const bool show_label=!p.text.empty()&&p.height>=2*line_height+4;
+                const int value_y=show_label?p.y+p.height-line_height-2:ty;
+                const int number_width=p.font?font::measure(p.font,value).width:text_size(value,scale).width;
+                const int value_x=left+std::max(0,(right-left-number_width)/2);
+                const auto draw=[&](std::string_view str,int x,int y,int bottom){
+                    if(p.font)font_text_clipped(c,p.font,x,y,str,p.range_enabled?p.foreground:muted,std::max(left,cx0),cy0,std::min(right,cx1),std::min(bottom,cy1));
+                    else text_clipped(c,x,y,str,scale,p.range_enabled?p.foreground:muted,std::max(left,cx0),cy0,std::min(right,cx1),std::min(bottom,cy1));
+                };
+                if(show_label){
+                    const int label_width=p.font?font::measure(p.font,p.text).width:text_size(p.text,scale).width;
+                    const int free=std::max(0,right-left-label_width);
+                    const int label_x=left+(p.text_align==UiTextAlign::Left?0:p.text_align==UiTextAlign::Center?free/2:free);
+                    draw(p.text,label_x,p.y+1,value_y);
+                }
+                draw(value,value_x,value_y,p.y+p.height);
+            }
+            continue;
+        }
         if(p.range_kind!=UiRangeKind::None){
             const auto track=ui_range_track(p.x,p.width);
             const bool slider=p.range_kind==UiRangeKind::Slider;

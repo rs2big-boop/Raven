@@ -106,7 +106,7 @@ ScrollbarInfo scrollbar_info(TreeHandle,NodeId);
 NodeId hit(TreeHandle, int x, int y);
 Stats stats(TreeHandle);
 
-enum class WidgetKind { Panel, Label, Button, CheckBox, TextField, Slider, Progress, Image, Radio, Tab, Disclosure };
+enum class WidgetKind { Panel, Label, Button, CheckBox, TextField, Slider, Progress, Image, Radio, Tab, Disclosure, SpinBox };
 struct WidgetSpec {
     WidgetKind kind=WidgetKind::Label;
     std::string label;
