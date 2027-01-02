@@ -277,3 +277,44 @@ TEST(PhysicsTest, BroadphaseBuiltinMatchesInterpreterAndVM) {
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[[0, 2], [1, 2]] []\n[[0, 1]]\n");EXPECT_EQ(out.str(),ast.str());
 }
+
+TEST(PhysicsTest, FirstSweepBatchMatchesScalarAndValidatesLateObstacles){
+    std::mt19937 rng(159);
+    for(std::size_t n=2;n<=4;++n)for(int trial=0;trial<100;++trial){
+        phys::AabbBounds player;std::array<double,4> motion{};
+        for(size_t i=0;i<n;++i){player.min[i]=int(rng()%50)-25;player.max[i]=player.min[i]+1+rng()%12;motion[i]=int(rng()%80)-40;}
+        std::vector<phys::AabbBounds> boxes(1+rng()%90);
+        for(auto& b:boxes)for(size_t i=0;i<n;++i){b.min[i]=int(rng()%50)-25;b.max[i]=b.min[i]+1+rng()%12;}
+        const auto view=[n](const phys::AabbBounds& b){return phys::Box{{b.min.data(),n},{b.max.data(),n}};};
+        std::optional<phys::IndexedSweepHit> expected;
+        for(size_t i=0;i<boxes.size();++i){auto h=phys::sweep_aabb(view(player),{motion.data(),n},view(boxes[i]));if(h&&(!expected||h->time<expected->hit.time))expected=phys::IndexedSweepHit{i,*h};}
+        auto hit=phys::sweep_aabb_first(view(player),{motion.data(),n},boxes);ASSERT_EQ(bool(hit),bool(expected));
+        if(hit){EXPECT_EQ(hit->index,expected->index);EXPECT_EQ(hit->hit.time,expected->hit.time);EXPECT_EQ(hit->hit.normal,expected->hit.normal);EXPECT_EQ(hit->hit.penetration,expected->hit.penetration);EXPECT_EQ(hit->hit.started_overlapping,expected->hit.started_overlapping);}
+    }
+    std::array<double,2> lo{0,0},hi{1,1},motion{10,0};
+    std::vector<phys::AabbBounds> boxes{{{6,0,0,0},{7,1,1,1}},{{6,0,0,0},{8,1,1,1}}};
+    auto hit=phys::sweep_aabb_first({lo,hi},motion,boxes);ASSERT_TRUE(hit);EXPECT_EQ(hit->index,0u);EXPECT_EQ(hit->hit.time,.5);
+    boxes.insert(boxes.begin(),{{0,0,0,0},{1,1,1,1}});boxes.back().min[0]=std::numeric_limits<double>::infinity();
+    EXPECT_THROW(phys::sweep_aabb_first({lo,hi},motion,boxes),std::runtime_error);
+}
+
+TEST(PhysicsTest, FirstSweepBatchBuiltinMatchesInterpreterAndVM){
+    const std::string source=R"RVN(
+        let h=phys_sweep_aabb_first([0,0],[1,1],[10,0],[[[8,0],[9,1]],[[6,0],[7,1]],[[6,0],[8,1]]]);
+        println(h.index,h.time,h.normal,h.started_overlapping);println(phys_sweep_aabb_first([0,0],[1,1],[10,0],[]));
+        let h4=phys_sweep_aabb_first([0,0,0,0],[1,1,1,1],[0,0,0,10],[[[0,0,0,6],[1,1,1,7]]]);println(h4.index,h4.time,h4.normal);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(chunk),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"1 0.5 [-1, 0] false\nnil\n0 0.5 [0, 0, 0, -1]\n");EXPECT_EQ(out.str(),ast.str());
+}
+
+TEST(PhysicsTest, FirstSweepBatchInvalidCaughtByInterpreter){
+    const std::string source=R"RVN(
+        let errors=0;try{phys_sweep_aabb_first([0,0],[1,1],[10,0],[[[0,0],[1,1]],[[3,0],[2,1]]]);}catch(e){errors+=1;}println(errors);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);EXPECT_EQ(ast.str(),"1\n");
+}

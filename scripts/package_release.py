@@ -165,6 +165,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("retained_texture_preview", "raven-retained-texture.ppm", 640, 420, "8 12 4 true\ntrue\n0"),
         ("tesseract4d_faces", "raven-tesseract-faces.ppm", 900, 470, "48\ntrue"),
         ("obj_textured", "raven-textured-obj.ppm", 800, 500, "12\ntrue"),
+        ("physics_first_contact_preview", "raven-first-contact.ppm", 420, 220, "1 136 [-1, 0] true"),
         ("physics_broadphase_preview", "raven-broadphase.ppm", 460, 260, "[[0, 1], [4, 5], [7, 8]]\n[[0, 1]] []\ntrue"),
         ("physics_bounce", "raven-physics-bounce.ppm", 720, 440, "2\n0.5\n[0, 0, 0, -1]\ntrue"),
         ("sphere_collision_preview", "raven-sphere-collision.ppm", 480, 320, "376 208\n[-340, 0]\n0.5 [0, 0, 0, -1]\ntrue"),

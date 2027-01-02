@@ -96,9 +96,9 @@ bool sphere_overlap(Vector a,double ra,Vector b,double rb) {
     return distance<=ra+rb;
 }
 
-std::optional<SweepHit> sweep_aabb(Box a,Vector delta,Box b) {
+namespace {
+std::optional<SweepHit> sweep_aabb_unchecked(Box a,Vector delta,Box b) {
     const auto n=a.min.size();
-    validate_box(a,n);validate_box(b,n);validate(delta,n);
     if(overlap_unchecked(a,b)){
         // Choose a minimum translation out of b, including containment.
         // Equal distances prefer the lower axis and then negative direction.
@@ -141,7 +141,26 @@ std::optional<SweepHit> sweep_aabb(Box a,Vector delta,Box b) {
     hit.time=std::max(0.0,enter);hit.normal[axis]=sign;
     return hit;
 }
-
+}
+std::optional<SweepHit> sweep_aabb(Box a,Vector delta,Box b){
+    const auto n=a.min.size();validate_box(a,n);validate_box(b,n);validate(delta,n);
+    return sweep_aabb_unchecked(a,delta,b);
+}
+std::optional<IndexedSweepHit> sweep_aabb_first(Box a,Vector delta,std::span<const AabbBounds> obstacles){
+    const auto n=a.min.size();validate_box(a,n);validate(delta,n);
+    if(obstacles.size()>max_aabb_boxes)throw std::runtime_error("Physics sweep obstacle capacity exceeded.");
+    const auto view=[n](const AabbBounds& b){return Box{Vector(b.min.data(),n),Vector(b.max.data(),n)};};
+    // Validate the entire query before selecting a result.
+    for(const auto& obstacle:obstacles)validate_box(view(obstacle),n);
+    std::optional<IndexedSweepHit> first;
+    for(std::size_t i=0;i<obstacles.size();++i){
+        if(auto hit=sweep_aabb_unchecked(a,delta,view(obstacles[i]));hit&&(!first||hit->time<first->hit.time)){
+            first=IndexedSweepHit{i,*hit};
+            if(hit->time==0)break; // no later index can improve this result
+        }
+    }
+    return first;
+}
 std::optional<SweepHit> sweep_sphere(Vector a,double ra,Vector delta,Vector b,double rb){
     const auto n=a.size();
     validate(a,n);validate(b,n);validate(delta,n);validate_radius(ra);validate_radius(rb);

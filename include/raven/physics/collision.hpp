@@ -35,6 +35,10 @@ bool sphere_overlap(Vector a, double radius_a, Vector b, double radius_b); // in
 // Move a by delta against static b. A pure grazing contact is not blocking.
 // Starting interior overlap reports t=0 with a minimum translation axis.
 std::optional<SweepHit> sweep_aabb(Box a, Vector delta, Box b);
+struct IndexedSweepHit {std::size_t index;SweepHit hit;};
+// Earliest hit against up to 65536 static boxes; ties favor input order.
+// All boxes are validated, even if an earlier contact was found.
+std::optional<IndexedSweepHit> sweep_aabb_first(Box a,Vector delta,std::span<const AabbBounds> obstacles);
 // Swept circles/spheres/4D balls; contact normals are radial. Pure tangency
 // and a pair of zero-radius points do not block.
 std::optional<SweepHit> sweep_sphere(Vector a,double radius_a,Vector delta,Vector b,double radius_b);

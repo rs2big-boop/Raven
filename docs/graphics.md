@@ -908,3 +908,13 @@ zoom and rotation around a fixed screen anchor, preserving its world
 position within floating-point precision. Both operations validate all
 input and the new center before changing state; they neither repaint nor
 change a canvas revision.
+
+
+`phys_sweep_aabb_first(min,max,delta,obstacles)` is a headless 2D/3D/4D
+batch query for game-world walls and movement. It returns the same contact
+fields as `phys_sweep_aabb` plus zero-based `index` of the earliest
+static obstacle, or `nil` if none blocks motion. Obstacles are
+`[[min,max],...]` (up to 65536). Equal contact times prefer input order;
+all inputs are validated before selection, including obstacles after a
+time-zero contact. The algorithm reuses the existing swept-box semantics
+without allocating intermediate script maps per obstacle.

@@ -2137,6 +2137,34 @@ void Interpreter::register_builtins() {
         (*result)["started_overlapping"]=Value(hit->started_overlapping);
         return Value(result);
     });
+    def("phys_sweep_aabb_first",4,[phys_value](Interpreter&,const std::vector<Value>& a)->Value{
+        try {
+        const auto vector=[](const Value& v,std::size_t& dim){
+            if(!v.is_array()||!v.as_array())throw std::runtime_error("Physics vector expects an array.");
+            const auto arr=v.as_array();std::lock_guard lock(concurrency::ContainerLock::get_mutex(arr.get()));
+            if(!dim)dim=arr->size();
+            if(dim<2||dim>4||arr->size()!=dim)throw std::runtime_error("Physics vectors require matching dimensions of 2, 3 or 4.");
+            std::array<double,4> out{};
+            for(std::size_t i=0;i<dim;++i){if(!(*arr)[i].is_number())throw std::runtime_error("Physics vector requires numbers.");out[i]=(*arr)[i].as_number();}
+            return out;
+        };
+        std::size_t dim=0;const auto lo=vector(a[0],dim),hi=vector(a[1],dim),delta=vector(a[2],dim);
+        const auto entries=graphics::script_input::bounded(a[3],physics::max_aabb_boxes,"Physics sweep requires a bounded box array.");
+        std::vector<physics::AabbBounds> boxes;boxes.reserve(entries.size());
+        for(const auto& entry:entries){
+            const auto row=graphics::script_input::fixed<2>(entry,"Physics obstacle requires [min,max].");
+            boxes.push_back({vector(row[0],dim),vector(row[1],dim)});
+        }
+        const auto first=physics::sweep_aabb_first({{lo.data(),dim},{hi.data(),dim}},{delta.data(),dim},boxes);
+        if(!first)return Value();
+        const auto& hit=first->hit;
+        auto result=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*result)["index"]=Value(static_cast<double>(first->index));(*result)["time"]=Value(hit.time);
+        (*result)["normal"]=phys_value({hit.normal.data(),dim});(*result)["penetration"]=Value(hit.penetration);
+        (*result)["started_overlapping"]=Value(hit.started_overlapping);return Value(result);
+        } catch(const RuntimeError&) { throw; }
+        catch(const std::runtime_error& e) {throw RuntimeError(Token{TokenType::Identifier,"phys_sweep_aabb_first",0,0},e.what());}
+    });
     def("phys_bounce", 3, [phys_vector,phys_scalar,phys_value](Interpreter&, const std::vector<Value>& a) -> Value {
         auto velocity=phys_vector(a[0]),normal=phys_vector(a[1]);
         auto result=physics::bounce(velocity,normal,phys_scalar(a[2]));

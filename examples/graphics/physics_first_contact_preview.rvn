@@ -1,0 +1,11 @@
+// Headless earliest game-world contact among several walls.
+let c=gfx_canvas(420,220);gfx_clear(c,17,26,41);gfx_text(c,12,10,"SWEPT BOX / FIRST CONTACT",2,232,241,247);
+let walls=[[[290,60],[320,170]],[[160,60],[180,155]],[[100,142],[130,180]]];
+let low=[40,90];let high=[64,114];let moveby=[300,0];
+let hit=phys_sweep_aabb_first(low,high,moveby,walls);
+let i=0;while i<len(walls) {let w=walls[i];let color=[70,98,126];if i==hit.index {color=[184,92,100];}gfx_rect(c,w[0][0],w[0][1],w[1][0]-w[0][0],w[1][1]-w[0][1],color[0],color[1],color[2]);i+=1;}
+let contact=round(low[0]+moveby[0]*hit.time);
+gfx_line(c,low[0]+12,102,contact+12,102,103,197,182);gfx_rect(c,low[0],low[1],24,24,80,155,220);
+gfx_rect(c,contact,low[1],24,24,110,207,177);gfx_line(c,contact+24,102,contact+8,102,238,196,99);
+gfx_text(c,12,190,"BLUE START   GREEN CONTACT   RED WALL",1,214,229,240);
+println(hit.index,contact,hit.normal,gfx_save_ppm(c,"raven-first-contact.ppm"));gfx_close(c);
