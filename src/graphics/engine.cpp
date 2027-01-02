@@ -3124,6 +3124,18 @@ std::size_t draw_animations(Handle dst,std::span<const AnimationDraw> draws){
 
 namespace {
 constexpr std::int64_t rotation_one=1ll<<24,rotation_two=2*rotation_one;
+// Q24 inverse coordinate from the rectangle edge -> clamped Q16 texel centers.
+UiFilterAxis rotated_filter_axis(std::int64_t pos,int dst,int src,bool flip){
+    const auto extent=static_cast<std::int64_t>(dst)*rotation_two;
+    if(flip)pos=extent-pos;
+    const auto den=extent*2;
+    const auto numerator=pos*2*src-extent;
+    if(numerator<=0)return {0,0,0};
+    if(numerator>=static_cast<std::int64_t>(src-1)*den)return {src-1,src-1,0};
+    const auto first=static_cast<int>(numerator/den);
+    const auto fraction=static_cast<std::uint64_t>(((numerator%den)*static_cast<std::int64_t>(ui_filter_one)+den/2)/den);
+    return {first,first+1,fraction};
+}
 struct RasterRotation {std::int64_t cosine,sine,cx2,cy2;SpriteClip clip;};
 std::int64_t floor_div(std::int64_t n,std::int64_t d){
     const auto q=n/d,r=n%d;return q-(r<0);
@@ -3188,7 +3200,10 @@ void blit_rotated_sprites_locked(Canvas& d,const Canvas& source,std::span<const 
         // Precompute the nearest source index for each destination lattice
         // coordinate only for enough covered pixels to amortize the table.
         const auto area=static_cast<std::int64_t>(clip.x1-clip.x0)*(clip.y1-clip.y0);
-        const bool table=area>=4ll*(s.width+s.height);
+        const bool centered_cardinal=turn.sine==0||(turn.cosine==0&&s.width%2==s.height%2);
+        const bool smooth=item.smooth&&!(s.sw==s.width&&s.sh==s.height&&centered_cardinal);
+        const UiImageRegion region{s.sx,s.sy,s.sw,s.sh};
+        const bool table=!smooth&&area>=4ll*(s.width+s.height);
         const auto ix=[&](int p){const int v=p*s.sw/s.width;return s.sx+(s.flip_x?s.sw-1-v:v);};
         const auto iy=[&](int p){const int v=p*s.sh/s.height;return s.sy+(s.flip_y?s.sh-1-v:v);};
         if(table){
@@ -3207,9 +3222,15 @@ void blit_rotated_sprites_locked(Canvas& d,const Canvas& source,std::span<const 
             int first=clip.x1,last=clip.x0-1;
             for(int x=clip.x0;x<clip.x1;++x){
                 if(u>=0&&v>=0&&u<max_u&&v<max_v){
-                    const auto px=static_cast<int>(u/rotation_two),py=static_cast<int>(v/rotation_two);
-                    const auto sx=table?source_x[px]:ix(px),sy=table?source_y[py]:iy(py);
-                    sprite_over(source.pixels[static_cast<std::size_t>(sy)*source.width+sx],*out,s.opacity);
+                    if(smooth){
+                        const auto sx=rotated_filter_axis(u,s.width,s.sw,s.flip_x);
+                        const auto sy=rotated_filter_axis(v,s.height,s.sh,s.flip_y);
+                        blend_filtered_sprite(sample_filtered_image(source,region,sx,sy),s.opacity,*out);
+                    }else{
+                        const auto px=static_cast<int>(u/rotation_two),py=static_cast<int>(v/rotation_two);
+                        const auto sx=table?source_x[px]:ix(px),sy=table?source_y[py]:iy(py);
+                        sprite_over(source.pixels[static_cast<std::size_t>(sy)*source.width+sx],*out,s.opacity);
+                    }
                     if(first==clip.x1)first=x;
                     last=x;
                 }
@@ -3330,7 +3351,7 @@ std::size_t blit_world_sprites(Handle dst,Handle src,std::span<const WorldSprite
         if(center.x< -radius||center.x>d.width+radius||center.y< -radius||center.y>d.height+radius)continue;
         const int x=static_cast<int>(std::lround(center.x-iw*0.5)),y=static_cast<int>(std::lround(center.y-ih*0.5));
         const auto angle=std::remainder(std::remainder(w.degrees,360.0)+camera_angle,360.0);
-        projected.push_back({{w.sx,w.sy,w.sw,w.sh,x,y,iw,ih,w.opacity,w.flip_x,w.flip_y},angle});
+        projected.push_back({{w.sx,w.sy,w.sw,w.sh,x,y,iw,ih,w.opacity,w.flip_x,w.flip_y},angle,w.smooth});
     }
     blit_rotated_sprites_locked(d,source,projected);
     return projected.size();

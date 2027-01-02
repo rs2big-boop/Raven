@@ -1716,7 +1716,12 @@ void Interpreter::register_builtins() {
     def("gfx_animation_close",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
         graphics::close_animation(gfx_handle(a[0]));return Value();
     });
-    def("gfx_blit_rotated_sprites",3,[gfx_handle,gfx_coord,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
+    const auto gfx_rotated_filter=[](const Value& name){
+        if(!name.is_string()||(name.as_string()!="nearest"&&name.as_string()!="smooth"))
+            throw std::runtime_error("Sprite filter must be nearest or smooth.");
+        return name.as_string()=="smooth";
+    };
+    def("gfx_blit_rotated_sprites",3,[gfx_handle,gfx_coord,gfx_int,ui_bool,gfx_rotated_filter](Interpreter&,const std::vector<Value>& a)->Value{
         if(!a[2].is_array()||!a[2].as_array())throw std::runtime_error("Rotated sprite batch expects a bounded array.");
         std::vector<Value> entries;
         {
@@ -1728,13 +1733,16 @@ void Interpreter::register_builtins() {
         for(const auto& entry:entries){
             if(!entry.is_array()||!entry.as_array())throw std::runtime_error("Rotated sprite requires an array.");
             const auto inner=entry.as_array();std::lock_guard lock(concurrency::ContainerLock::get_mutex(inner.get()));const auto& row=*inner;
-            if((row.size()!=10&&row.size()!=12)||!row.back().is_number())
-                throw std::runtime_error("Rotated sprite requires [sx,sy,sw,sh,x,y,w,h,opacity,angle] or flip flags before angle.");
+            const bool flip=row.size()==12||row.size()==13;
+            const bool filter=row.size()==11||row.size()==13;
+            if((row.size()!=10&&!flip&&!filter)||!row[row.size()-1-(filter?1:0)].is_number())
+                throw std::runtime_error("Rotated sprite requires [sx,sy,sw,sh,x,y,w,h,opacity,angle] with optional flips before angle and filter after angle.");
+            const bool smooth=filter&&gfx_rotated_filter(row.back());
             sprites.push_back({{gfx_int(row[0],"source x",0,4096),gfx_int(row[1],"source y",0,4096),
                 gfx_int(row[2],"source width",1,4096),gfx_int(row[3],"source height",1,4096),
                 gfx_coord(row[4]),gfx_coord(row[5]),gfx_int(row[6],"sprite width",1,4096),gfx_int(row[7],"sprite height",1,4096),
-                static_cast<std::uint8_t>(gfx_int(row[8],"opacity",0,255)),row.size()==12&&ui_bool(row[9]),row.size()==12&&ui_bool(row[10])},
-                row.back().as_number()});
+                static_cast<std::uint8_t>(gfx_int(row[8],"opacity",0,255)),flip&&ui_bool(row[9]),flip&&ui_bool(row[10])},
+                row[row.size()-1-(filter?1:0)].as_number(),smooth});
         }
         graphics::blit_rotated_sprites(gfx_handle(a[0]),gfx_handle(a[1]),sprites);return Value();
     });
@@ -1796,17 +1804,20 @@ void Interpreter::register_builtins() {
     def("gfx_unproject2_batch",2,[transform_camera2_batch](Interpreter&,const std::vector<Value>& a)->Value{
         return transform_camera2_batch(a,true);
     });
-    def("gfx_blit_world_sprites",3,[gfx_handle,gfx_int,gfx_number,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
+    def("gfx_blit_world_sprites",3,[gfx_handle,gfx_int,gfx_number,ui_bool,gfx_rotated_filter](Interpreter&,const std::vector<Value>& a)->Value{
         const auto entries=graphics::script_input::bounded(a[2],graphics::max_sprite_commands,"World sprite batch requires a bounded array.");
         std::vector<graphics::WorldSprite> sprites;sprites.reserve(entries.size());
         for(const auto& entry:entries){
             if(!entry.is_array()||!entry.as_array())throw std::runtime_error("World sprite command requires an array.");
             const auto inner=entry.as_array();std::lock_guard lock(concurrency::ContainerLock::get_mutex(inner.get()));const auto& row=*inner;
-            if(row.size()!=10&&row.size()!=12)throw std::runtime_error("World sprite requires [sx,sy,sw,sh,cx,cy,w,h,angle,opacity] or optional flips.");
+            const bool flip=row.size()==12||row.size()==13;
+            const bool filter=row.size()==11||row.size()==13;
+            if(row.size()!=10&&!flip&&!filter)throw std::runtime_error("World sprite requires [sx,sy,sw,sh,cx,cy,w,h,angle,opacity] with optional flips and filter.");
+            const bool smooth=filter&&gfx_rotated_filter(row.back());
             sprites.push_back({gfx_int(row[0],"source x",0,4096),gfx_int(row[1],"source y",0,4096),
                 gfx_int(row[2],"source width",1,4096),gfx_int(row[3],"source height",1,4096),{gfx_number(row[4]),gfx_number(row[5])},
                 gfx_number(row[6]),gfx_number(row[7]),gfx_number(row[8]),static_cast<std::uint8_t>(gfx_int(row[9],"opacity",0,255)),
-                row.size()==12&&ui_bool(row[10]),row.size()==12&&ui_bool(row[11])});
+                flip&&ui_bool(row[10]),flip&&ui_bool(row[11]),smooth});
         }
         return Value(static_cast<double>(graphics::blit_world_sprites(gfx_handle(a[0]),gfx_handle(a[1]),sprites)));
     });

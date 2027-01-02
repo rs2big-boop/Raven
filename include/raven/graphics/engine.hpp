@@ -276,7 +276,7 @@ struct SourcedSprite {Handle source;Sprite sprite;bool smooth=false;};
 void blit_sprite_layers(Handle destination,std::span<const SourcedSprite>);
 // Separate rotated batch leaves the compact axis-aligned Sprite unchanged.
 // Positive degrees turn clockwise in screen coordinates about the center.
-struct RotatedSprite {Sprite sprite;double degrees=0;};
+struct RotatedSprite {Sprite sprite;double degrees=0;bool smooth=false;};
 void blit_rotated_sprites(Handle destination,Handle source,std::span<const RotatedSprite>);
 // A world-space center/size and clockwise angle, projected by the
 // destination's independent Camera2. Raster dimensions round to pixels.
@@ -286,6 +286,7 @@ struct WorldSprite {
     double width,height,degrees;
     std::uint8_t opacity=255;
     bool flip_x=false,flip_y=false;
+    bool smooth=false;
 };
 std::size_t blit_world_sprites(Handle destination,Handle source,std::span<const WorldSprite>);
 

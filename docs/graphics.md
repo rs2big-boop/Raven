@@ -667,6 +667,12 @@ at most 1e9) rotate clockwise around the destination rectangle center.
 The unrotated destination lattice uses the same nearest atlas sampling
 as `gfx_blit_sprites`; exact cardinal angles and zero rotation are
 deterministic, and arbitrary angles use Q24 inverse raster increments.
+Append optional `"nearest"` (default) or `"smooth"` after the angle for
+per-command filtering. Smooth samples use the actual inverse subpixel
+coordinate, Q16 premultiplied bilinear interpolation clamped to the atlas
+rectangle, and straight-alpha source-over. Cardinal equal-size aligned
+sprites keep exact nearest results. Filtering improves texture scaling
+and rotation, not geometric edge antialiasing.
 Source-over preserves intermediate RGBA; validation and the bounded
 candidate pixel budget run before drawing. The original compact
 axis-aligned batch remains unchanged. Partial presentation uploads use
@@ -880,7 +886,8 @@ operations; pass the projected positions to those APIs explicitly.
 `gfx_blit_world_sprites(canvas,atlas,commands)` projects a batch through
 the destination's Camera2 and uses the exact rotated atlas sampler.
 Each command is `[sx,sy,sw,sh,world_cx,world_cy,world_width,world_height,
-angle,opacity]` with optional two flips. Camera zoom scales sprite size
+angle,opacity]` with optional two flips and optional `"nearest"` or
+`"smooth"` filter after opacity or both flips. Camera zoom scales sprite size
 and the camera's clockwise angle adds to sprite angle. Geometry rounds
 to the nearest integer raster dimensions and origin; projected dimensions
 over 4096 pixels are rejected, subpixel dimensions rounding to zero are

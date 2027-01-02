@@ -6802,3 +6802,46 @@ TEST(GraphicsTest, SpriteLayersMixedFilterBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[255, 0, 0, 255] [255, 0, 0, 128] [255, 0, 0, 255]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, RotatedSpriteSmoothCameraAndAxisAlignedParity){
+    const auto atlas=gfx::canvas(4,3),a=gfx::canvas(63,57),b=gfx::canvas(63,57);
+    gfx::clear(atlas,{0,255,0,255});gfx::pixel(atlas,1,1,{255,0,0,255});gfx::pixel(atlas,2,1,{0,0,255,0});
+    const gfx::Color background{12,34,56,0};
+    auto equal=[&]{for(int y=0;y<57;++y)for(int x=0;x<63;++x)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));};
+    gfx::Sprite sprite{1,1,2,1,-4,6,50,17,231,true,false};
+    gfx::clear(a,background);gfx::clear(b,background);
+    gfx::RotatedSprite rotated{sprite,0,true};
+    gfx::blit_sprites_smooth(a,atlas,std::span(&sprite,1));gfx::blit_rotated_sprites(b,atlas,std::span(&rotated,1));equal();
+    gfx::clear(a,background);gfx::clear(b,background);
+    gfx::set_camera2(a,{{10,20},2,15});
+    gfx::WorldSprite w{1,1,2,1,{10,20},10,14,27,200,true,false,true};
+    ASSERT_EQ(gfx::blit_world_sprites(a,atlas,std::span(&w,1)),1u);
+    const auto pos=gfx::project2(a,w.center);
+    rotated={{1,1,2,1,static_cast<int>(std::lround(pos.x-10)),static_cast<int>(std::lround(pos.y-14)),20,28,200,true,false},42,true};
+    gfx::blit_rotated_sprites(b,atlas,std::span(&rotated,1));equal();
+    const auto before=gfx::canvas_revision(a);auto invalid=w;invalid.height=-1;
+    EXPECT_THROW(gfx::blit_world_sprites(a,atlas,std::array{w,invalid}),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(a),before);
+    // Invisible green and blue texels outside the chosen region or with
+    // zero alpha contribute no unwanted color, even under rotation.
+    for(int y=0;y<57;++y)for(int x=0;x<63;++x){
+        const auto c=gfx::get_pixel(a,x,y);if(c.a){EXPECT_EQ(c.r,255);EXPECT_EQ(c.g,0);EXPECT_EQ(c.b,0);}
+    }
+    gfx::close(atlas);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, RotatedSpriteSmoothBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let a=gfx_canvas(2,1);let b=gfx_canvas(3,1);let c=gfx_canvas(3,1);
+        gfx_pixel_rgba(a,0,0,255,0,0,255);gfx_pixel_rgba(a,1,0,0,0,255,0);
+        gfx_clear_rgba(b,12,34,56,0);gfx_clear_rgba(c,12,34,56,0);
+        gfx_blit_rotated_sprites(b,a,[[0,0,2,1,0,0,3,1,255,0,"smooth"]]);
+        gfx_camera2(c,[0,0],1,0);
+        println(gfx_blit_world_sprites(c,a,[[0,0,2,1,0,0,3,1,0,255,false,false,"smooth"]]));
+        println(gfx_get_pixel_rgba(b,1,0),gfx_get_pixel_rgba(c,1,0));gfx_close(a);gfx_close(b);gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"1\n[255, 0, 0, 128] [255, 0, 0, 128]\n");EXPECT_EQ(ast.str(),out.str());
+}
