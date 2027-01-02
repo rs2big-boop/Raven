@@ -243,6 +243,7 @@ Raven's existing filesystem-read policy.
 | Function | Meaning |
 | --- | --- |
 | `gfx_blit(dst,src,x,y,opacity)` | Legacy clipped sprite overlay, opaque destination RGB |
+| `gfx_copy_region(dst,src,sx,sy,width,height,dx,dy)` | Exact clipped RGBA replacement, overlap-safe including same canvas |
 | `gfx_blit_sprites(dst,src,sprites)` | Ordered atlas batch with source-over alpha, nearest scale and optional flips |
 | `gfx_blit_sprites_smooth(dst,src,sprites)` | Same batch with opt-in alpha-safe bilinear scaling |
 | `gfx_clear_rgba(canvas,r,g,b,a)` | Replace all framebuffer pixels including alpha |
@@ -1504,3 +1505,15 @@ per-visible-write revision and presentation damage match scalar rectangle
 drawing. It reuses the existing canvas without allocating intermediate
 regions or a temporary frame. Use the `graphics_rect_batch` wrapper for
 dashboards, tile-like updates and simple particle rectangles.
+
+
+`gfx_copy_region(dst,src,sx,sy,width,height,dx,dy)` copies pixel
+bytes rather than alpha-compositing. Source and destination clip together
+so the original coordinate correspondence is preserved. The operation
+supports overlapping regions of the same live canvas (for scrolling,
+editing, and backing-store moves) without allocating a temporary image.
+Dimensions are nonnegative integers. It returns the number of visible
+copied pixels; empty, fully clipped or identical self-copies return zero
+without advancing the revision. Other visible copies advance one revision
+with clipped upload damage. This is a 2D pixel operation: depth is unchanged.
+Use `graphics_copy_region` for the identical module wrapper.

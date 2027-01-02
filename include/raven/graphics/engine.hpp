@@ -261,6 +261,9 @@ Handle load_png(const std::string& path);
 // P6 RGB images are ordinary headless canvases and share canvas limits.
 Handle load_ppm(const std::string& path);
 void blit(Handle destination, Handle source, int x, int y, std::uint8_t opacity);
+// Exact RGBA copy, clips both source and destination, supports overlap.
+// Returns visible copied pixels; identical self-copy is a no-op.
+std::size_t copy_region(Handle destination,Handle source,int sx,int sy,int width,int height,int dx,int dy);
 // Ordered sprite-atlas drawing. Source rectangles must be inside their
 // canvas; destination rectangles may be clipped. Nearest-neighbor scale,
 // flips and straight-alpha source-over. Distinct source/destination.

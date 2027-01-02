@@ -1557,6 +1557,10 @@ void Interpreter::register_builtins() {
         if (!a[0].is_string()) throw std::runtime_error("gfx_load_ppm expects a path string.");
         return Value(static_cast<double>(graphics::load_ppm(a[0].as_string())));
     });
+    def("gfx_copy_region",8,[gfx_handle,gfx_coord](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(static_cast<double>(graphics::copy_region(gfx_handle(a[0]),gfx_handle(a[1]),
+            gfx_coord(a[2]),gfx_coord(a[3]),gfx_coord(a[4]),gfx_coord(a[5]),gfx_coord(a[6]),gfx_coord(a[7]))));
+    });
     def("gfx_blit", 5, [gfx_handle,gfx_coord,gfx_int](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::blit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_coord(a[2]),gfx_coord(a[3]),
                        static_cast<uint8_t>(gfx_int(a[4],"opacity",0,255))); return Value();

@@ -9,6 +9,7 @@
 #include "font5x7.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <array>
 #include <charconv>
 #include <numbers>
@@ -2465,6 +2466,34 @@ Handle load_ppm(const std::string& path) {
         }
     }catch(...){e.total_pixels-=c.pixels.size();e.canvases.erase(id);throw;}
     return id;
+}
+std::size_t copy_region(Handle dst,Handle src,int sx,int sy,int w,int h,int dx,int dy){
+    if(w<0||h<0)throw std::runtime_error("Copy region dimensions must be nonnegative.");
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& destination=e.get(dst);const auto& source=e.get(src);
+    // Parameter-space clipping keeps source and destination aligned even
+    // at INT_MIN/INT_MAX coordinates and huge offscreen rectangles.
+    const std::int64_t left=std::max({std::int64_t{0},-std::int64_t(sx),-std::int64_t(dx)});
+    const std::int64_t top=std::max({std::int64_t{0},-std::int64_t(sy),-std::int64_t(dy)});
+    const std::int64_t right=std::min({std::int64_t(w),std::int64_t(source.width)-sx,std::int64_t(destination.width)-dx});
+    const std::int64_t bottom=std::min({std::int64_t(h),std::int64_t(source.height)-sy,std::int64_t(destination.height)-dy});
+    if(left>=right||top>=bottom||(dst==src&&sx==dx&&sy==dy))return 0;
+    const int x0=static_cast<int>(std::int64_t(sx)+left),y0=static_cast<int>(std::int64_t(sy)+top);
+    const int x1=static_cast<int>(std::int64_t(dx)+left),y1=static_cast<int>(std::int64_t(dy)+top);
+    const int width=static_cast<int>(right-left),height=static_cast<int>(bottom-top);
+    const auto bytes=static_cast<std::size_t>(width)*sizeof(Color);
+    // A downward overlapping self-copy must process bottom rows first;
+    // memmove handles horizontal overlap within each row. Distinct buffers
+    // have no alias, so use memcpy. No intermediate image allocation.
+    const bool backwards=dst==src&&y1>y0&&y1<y0+height;
+    for(int i=0;i<height;++i){
+        const int row=backwards?height-1-i:i;
+        const auto* from=source.pixels.data()+static_cast<std::size_t>(y0+row)*source.width+x0;
+        auto* into=destination.pixels.data()+static_cast<std::size_t>(y1+row)*destination.width+x1;
+        if(dst==src)std::memmove(into,from,bytes);else std::memcpy(into,from,bytes);
+    }
+    destination.mark_ui(UiDamage{x1,y1,width,height});
+    return static_cast<std::size_t>(width)*height;
 }
 void blit(Handle dst,Handle src,int x,int y,std::uint8_t opacity) {
     auto& e=engine();std::lock_guard lock(e.mutex);

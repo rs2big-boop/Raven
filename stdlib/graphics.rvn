@@ -657,3 +657,5 @@ fn graphics_project4_screen_batch(canvas,points,distance){return gfx_project4_sc
 fn graphics_unproject4_screen_batch(canvas,points,distance){return gfx_unproject4_screen_batch(canvas,points,distance);}
 
 fn graphics_rect_batch(canvas,commands){return gfx_rect_batch(canvas,commands);}
+
+fn graphics_copy_region(dst,src,sx,sy,width,height,dx,dy){return gfx_copy_region(dst,src,sx,sy,width,height,dx,dy);}

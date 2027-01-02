@@ -7170,3 +7170,27 @@ TEST(GraphicsTest, RectangleBatchBuiltinMatchesSerializedVM){
     )RVN";
     Lexer l(source);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"2\n[255, 0, 0, 128] [0, 255, 0, 0] [0, 0, 0, 255]\n0\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, CopyRegionClipsBothCanvasesAndPreservesOverlappingAlpha){
+    auto c=gfx::canvas(8,8),d=gfx::canvas(5,6);
+    std::vector<gfx::Color> original;
+    for(int y=0;y<8;++y)for(int x=0;x<8;++x){gfx::Color p{uint8_t(x),uint8_t(y),uint8_t(x+y),uint8_t((x*31+y*7)%256)};original.push_back(p);gfx::pixel(c,x,y,p);}
+    auto expected=original;
+    for(int y=0;y<6;++y)for(int x=0;x<6;++x)expected[(y+2)*8+x+1]=original[y*8+x];
+    auto rev=gfx::canvas_revision(c);EXPECT_EQ(gfx::copy_region(c,c,0,0,6,6,1,2),36u);EXPECT_EQ(gfx::canvas_revision(c),rev+1);
+    for(int y=0;y<8;++y)for(int x=0;x<8;++x)EXPECT_EQ(gfx::get_pixel(c,x,y),expected[y*8+x]);
+    rev=gfx::canvas_revision(c);EXPECT_EQ(gfx::copy_region(c,c,1,2,6,6,1,2),0u);EXPECT_EQ(gfx::canvas_revision(c),rev);
+    EXPECT_EQ(gfx::copy_region(d,c,-2,-1,8,8,-1,1),16u);
+    for(int y=0;y<4;++y)for(int x=0;x<4;++x)EXPECT_EQ(gfx::get_pixel(d,x+1,y+2),expected[y*8+x]);
+    EXPECT_EQ(gfx::get_pixel(d,0,0),(gfx::Color{0,0,0,255}));
+    auto dr=gfx::canvas_revision(d);EXPECT_EQ(gfx::copy_region(d,c,std::numeric_limits<int>::min(),0,std::numeric_limits<int>::max(),8,0,0),0u);
+    EXPECT_THROW(gfx::copy_region(d,c,0,0,-1,8,0,0),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(d),dr);
+    gfx::close(c);gfx::close(d);
+}
+TEST(GraphicsTest, CopyRegionBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let c=gfx_canvas(4,4);let d=gfx_canvas(4,4);gfx_clear_rgba(c,3,4,5,6);gfx_pixel_rgba(c,1,1,9,8,7,0);
+        println(gfx_copy_region(d,c,0,0,3,3,1,1),gfx_get_pixel_rgba(d,2,2));println(gfx_copy_region(d,d,1,1,3,3,0,0),gfx_get_pixel_rgba(d,1,1));println(gfx_copy_region(d,d,0,0,4,4,0,0));gfx_close(c);gfx_close(d);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"9 [9, 8, 7, 0]\n9 [9, 8, 7, 0]\n0\n");EXPECT_EQ(ast.str(),out.str());
+}
