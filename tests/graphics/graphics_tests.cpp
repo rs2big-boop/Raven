@@ -6632,3 +6632,46 @@ println(matches,gfx_ui_stats(t).nodes);gfx_ui_close(t);
     std::ostringstream out;Interpreter interp(out);interp.interpret(stmts);
     EXPECT_EQ(out.str(),"1024 524800 1\n24 23999700 999976 true\n3 6 true false\ntrue 3\ntrue 1026\n");
 }
+
+TEST(GraphicsTest, SmoothMeshBatchMatchesScalarAndValidatesBeforeMutation){
+    const auto m=gfx::create_sphere3(1,16,8,{180,120,80,255});
+    const auto a=gfx::canvas(112,84),b=gfx::canvas(112,84);
+    const std::vector<gfx::MeshInstance3> rows{
+        {{1,.8,.9},{.2,.1,.3},{-1.1,0,0}},
+        {{-.9,1.1,.7},{.4,-.25,.1},{1.1,.2,.4}},
+        {{.6,.6,.6},{0,0,0},{0,.5,-1}},
+        {{1,1,1},{0,0,0},{40,0,0}}};
+    constexpr gfx::Vec3 light{.2,1,-1};
+    for(double ortho:{0.,5.})for(double ambient:{0.,.28,1.})for(bool cull:{false,true}){
+        const gfx::Camera camera{{0,0,-4},{0,0,0},{0,1,0},70,.1,50,ortho};
+        gfx::set_camera(a,camera);gfx::set_camera(b,camera);
+        gfx::set_backface_culling(a,cull);gfx::set_backface_culling(b,cull);
+        gfx::clear(a,{10,12,14,255});gfx::clear(b,{10,12,14,255});
+        gfx::draw_mesh3_batch_smooth_lit(a,m,rows,light,ambient);
+        for(const auto& row:rows)gfx::draw_mesh3_smooth_lit(b,m,row.scale,row.radians,row.translation,light,ambient);
+        for(int y=0;y<84;++y)for(int x=0;x<112;++x){
+            ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+            ASSERT_EQ(gfx::depth_at(a,x,y),gfx::depth_at(b,x,y));
+        }
+    }
+    const auto rev=gfx::canvas_revision(a);
+    gfx::draw_mesh3_batch_smooth_lit(a,m,{},light,.4);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    auto bad=rows;bad.back().scale.x=std::numeric_limits<double>::infinity();
+    EXPECT_THROW(gfx::draw_mesh3_batch_smooth_lit(a,m,bad,light,.4),std::runtime_error);
+    EXPECT_THROW(gfx::draw_mesh3_batch_smooth_lit(a,m,rows,{0,0,0},.4),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(a),rev);
+    gfx::close_mesh3(m);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, SmoothMeshBatchBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let c=gfx_canvas(80,60);let m=gfx_mesh3_sphere(1,16,8,200,120,80);
+        let rows=[[[1,1,1],[0,0,0],[0,0,0]]];
+        gfx_clear(c,0,0,0);gfx_mesh3_draw_batch_smooth_lit(c,m,rows,[0,1,-1],1);
+        println(gfx_get_pixel(c,40,30),gfx_mesh3_stats(m).faces);gfx_mesh3_close(m);gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[200, 120, 80] 224\n");EXPECT_EQ(ast.str(),out.str());
+}

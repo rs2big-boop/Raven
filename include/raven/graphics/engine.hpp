@@ -405,6 +405,7 @@ inline constexpr std::size_t max_mesh_instance_work=4194304;
 void draw_mesh3_batch(Handle destination,Handle mesh,std::span<const MeshInstance3>);
 void draw_textured_mesh3_batch(Handle destination,Handle texture,Handle mesh,std::span<const MeshInstance3>);
 void draw_mesh3_batch_lit(Handle destination,Handle mesh,std::span<const MeshInstance3>,Vec3 direction,double ambient);
+void draw_mesh3_batch_smooth_lit(Handle destination,Handle mesh,std::span<const MeshInstance3>,Vec3 direction,double ambient);
 // Depth-tested triangle-edge wireframe using a caller-selected color.
 // Both solid and textured retained geometry can use the same debug draw.
 void draw_mesh3_wireframe(Handle destination,Handle mesh,Vec3 scale,Vec3 radians,Vec3 translation,Color);

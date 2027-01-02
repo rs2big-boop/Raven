@@ -3647,6 +3647,29 @@ void draw_mesh3_lit(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 translati
         draw_triangle_view(canvas,{a},{b},{c},shade_face(a,b,c,view_light,ambient,f.color));
     }
 }
+namespace {
+void prepare_smooth_normals(Engine& e,const std::vector<Vec3>& points,
+                            const std::vector<CompactMeshFace>& faces,Vec3 l,double ambient){
+    auto& normals=e.mesh_smooth_scratch;normals.assign(points.size(),Vec3{0,0,0});
+    for(const auto& f:faces){
+        const auto a=points[f.indices[0]],b=points[f.indices[1]],c=points[f.indices[2]];
+        const auto n=cross(minus(b,a),minus(c,a));
+        for(const auto index:f.indices)normals[index]=plus(normals[index],n);
+    }
+    // Reuse x component for scalar intensity after normal accumulation.
+    // View-space face areas correctly follow nonuniform/mirrored scales.
+    for(auto& n:normals){
+        const double magnitude=std::hypot(n.x,n.y,n.z);
+        const double diffuse=magnitude>0&&std::isfinite(magnitude)?std::clamp(dot({n.x/magnitude,n.y/magnitude,n.z/magnitude},l),0.0,1.0):0.;
+        n.x=ambient+(1-ambient)*diffuse;
+    }
+}
+void render_smooth_face(Canvas& canvas,const std::vector<Vec3>& points,
+                        const std::vector<Vec3>& normals,const CompactMeshFace& f){
+    const auto a=f.indices[0],b=f.indices[1],c=f.indices[2];
+    draw_triangle_view<true>(canvas,{points[a],{normals[a].x,0}},{points[b],{normals[b].x,0}},{points[c],{normals[c].x,0}},f.color);
+}
+}
 void draw_mesh3_smooth_lit(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 translation,Vec3 direction,double ambient){
     const auto light=checked_light(direction,ambient);
     if(ambient==1){draw_mesh3(dst,id,scales,radians,translation);return;}
@@ -3659,25 +3682,9 @@ void draw_mesh3_smooth_lit(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 tr
         canvas.mark_external();return;
     }
     const auto& points=prepare_mesh_view(e,canvas,mesh,scales,rotations,translation);
-    auto& normals=e.mesh_smooth_scratch;normals.assign(points.size(),Vec3{0,0,0});
-    for(const auto& f:*faces){
-        const auto a=points[f.indices[0]],b=points[f.indices[1]],c=points[f.indices[2]];
-        const auto n=cross(minus(b,a),minus(c,a));
-        for(const auto index:f.indices)normals[index]=plus(normals[index],n);
-    }
-    const auto l=light_in_view(canvas.view,light);
-    // Reuse x component for scalar intensity after normal accumulation.
-    // View-space face areas correctly follow nonuniform/mirrored scales.
-    for(auto& n:normals){
-        const double magnitude=std::hypot(n.x,n.y,n.z);
-        const double diffuse=magnitude>0&&std::isfinite(magnitude)?std::clamp(dot({n.x/magnitude,n.y/magnitude,n.z/magnitude},l),0.0,1.0):0.;
-        n.x=ambient+(1-ambient)*diffuse;
-    }
+    prepare_smooth_normals(e,points,*faces,light_in_view(canvas.view,light),ambient);
     canvas.mark_external();
-    for(const auto& f:*faces){
-        const auto a=f.indices[0],b=f.indices[1],c=f.indices[2];
-        draw_triangle_view<true>(canvas,{points[a],{normals[a].x,0}},{points[b],{normals[b].x,0}},{points[c],{normals[c].x,0}},f.color);
-    }
+    for(const auto& f:*faces)render_smooth_face(canvas,points,e.mesh_smooth_scratch,f);
 }
 namespace {
 struct MeshPickRay3 {Vec3 origin,direction;};
@@ -3809,9 +3816,9 @@ struct MeshInstancePlan3 {
     std::array<PlaneRotation,3> rotations;
     bool culled;
 };
-template<class Geometry,class Draw>
-void draw_mesh_instances(Engine& e,Canvas& canvas,const RetainedMesh3& mesh,const Geometry& faces,
-                         std::span<const MeshInstance3> instances,Draw draw){
+template<class Geometry,class Draw,class Prepare>
+void draw_mesh_instances_prepared(Engine& e,Canvas& canvas,const RetainedMesh3& mesh,const Geometry& faces,
+                         std::span<const MeshInstance3> instances,Draw draw,Prepare prepare,bool smooth){
     const auto work=std::max(mesh.vertices.size(),faces.size());
     if(instances.size()>max_mesh_instances||(work&&instances.size()>max_mesh_instance_work/work))
         throw std::runtime_error("Retained mesh instance batch exceeds work capacity.");
@@ -3841,13 +3848,20 @@ void draw_mesh_instances(Engine& e,Canvas& canvas,const RetainedMesh3& mesh,cons
     }
     // Any allocation needed by vertex preparation happens before mutation.
     if(visible&&e.mesh_view_scratch.capacity()<mesh.vertices.size())e.mesh_view_scratch.reserve(mesh.vertices.size());
+    if(visible&&smooth&&e.mesh_smooth_scratch.capacity()<mesh.vertices.size())e.mesh_smooth_scratch.reserve(mesh.vertices.size());
     canvas.mark_external();
     for(std::size_t index=0;index<instances.size();++index){
         const auto& p=plan[index];if(p.culled)continue;
         const auto& i=instances[index];
         const auto& points=prepare_mesh_view(e,canvas,mesh,i.scale,p.rotations,i.translation);
+        prepare(points);
         for(const auto& f:faces)draw(points,f);
     }
+}
+template<class Geometry,class Draw>
+void draw_mesh_instances(Engine& e,Canvas& canvas,const RetainedMesh3& mesh,const Geometry& faces,
+                         std::span<const MeshInstance3> instances,Draw draw){
+    draw_mesh_instances_prepared(e,canvas,mesh,faces,instances,draw,[](const auto&){},false);
 }
 }
 void draw_mesh3_batch(Handle dst,Handle id,std::span<const MeshInstance3> instances){
@@ -3894,6 +3908,17 @@ void draw_mesh3_batch_lit(Handle dst,Handle id,std::span<const MeshInstance3> in
         const auto a=points[f.indices[0]],b=points[f.indices[1]],c=points[f.indices[2]];
         draw_triangle_view(canvas,{a},{b},{c},shade_face(a,b,c,view_light,ambient,f.color));
     });
+}
+void draw_mesh3_batch_smooth_lit(Handle dst,Handle id,std::span<const MeshInstance3> instances,Vec3 direction,double ambient){
+    const auto light=checked_light(direction,ambient);
+    if(ambient==1){draw_mesh3_batch(dst,id,instances);return;}
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+    const auto* faces=std::get_if<std::vector<CompactMeshFace>>(&mesh.geometry);
+    if(!faces)throw std::runtime_error("Smooth lighting requires a colored retained mesh.");
+    const auto view_light=light_in_view(canvas.view,light);
+    draw_mesh_instances_prepared(e,canvas,mesh,*faces,instances,
+        [&](const auto& points,const auto& f){render_smooth_face(canvas,points,e.mesh_smooth_scratch,f);},
+        [&](const auto& points){prepare_smooth_normals(e,points,*faces,view_light,ambient);},true);
 }
 void draw_textured_mesh3_batch_lit(Handle dst,Handle texture_id,Handle id,std::span<const MeshInstance3> instances,Vec3 direction,double ambient){
     const auto light=checked_light(direction,ambient);

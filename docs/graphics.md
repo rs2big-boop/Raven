@@ -1216,6 +1216,15 @@ is not per-pixel Phong lighting or material/texture shading.
 Normal scratch is reused by the engine and included in mesh
 scratch statistics; the last closed 3D mesh releases it. Ambient
 1 follows the exact unlit path. Existing flat lighting is unchanged.
+`gfx_mesh3_draw_batch_smooth_lit(canvas,mesh,instances,light,ambient)`
+and its stdlib helper draw ordered instances of the same colored mesh
+with one validated light, one engine lock and reused transformed vertex
+and normal scratch. The batch shares transform validation, work limits,
+bounds culling and ambient-one fast path with the flat batch. Each
+instance accumulates its own transformed area-weighted normals; order,
+winding, clipping and depth match separate smooth draws. Empty valid
+batches do not dirty the target.
+
 
 ### Geometry Lab example
 

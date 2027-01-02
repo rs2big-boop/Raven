@@ -635,3 +635,5 @@ fn graphics_ui_choice_dispatch(choice,event){
     }
     return graphics_ui_choice_set_open(choice,expanded)||changed;
 }
+
+fn graphics_mesh3_draw_batch_smooth_lit(canvas,mesh,instances,light,ambient){gfx_mesh3_draw_batch_smooth_lit(canvas,mesh,instances,light,ambient);}
