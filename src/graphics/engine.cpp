@@ -2411,6 +2411,47 @@ void rounded_rectangle_aa(Handle id,int x,int y,int w,int h,int radius,Color col
         return lo;
     });
 }
+void gradient_rectangle(Handle id,int x,int y,int w,int h,Color start,Color end,bool vertical){
+    if(w<1||h<1||w>4096||h>4096)throw std::runtime_error("Gradient rectangle dimensions must be 1..4096.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    const int x0=std::max(x,0),y0=std::max(y,0);
+    const auto right=std::min<std::int64_t>(c.width,static_cast<std::int64_t>(x)+w),bottom=std::min<std::int64_t>(c.height,static_cast<std::int64_t>(y)+h);
+    if(x0>=right||y0>=bottom||(!start.a&&!end.a))return;
+    const int x1=static_cast<int>(right),y1=static_cast<int>(bottom),den=(vertical?h:w)-1;
+    const auto sample=[&](int t){
+        if(!den)return start;
+        const auto mix=[&](int a,int b){return static_cast<std::uint8_t>((a*(den-t)+b*t+den/2)/den);};
+        return Color{mix(start.r,end.r),mix(start.g,end.g),mix(start.b,end.b),mix(start.a,end.a)};
+    };
+    int min_x=c.width,max_x=0,min_y=c.height,max_y=0;
+    if(vertical){
+        for(int yy=y0;yy<y1;++yy){
+            const auto color=sample(yy-y);if(!color.a)continue;
+            auto* row=c.pixels.data()+static_cast<std::size_t>(yy)*c.width;
+            if(color.a==255)std::fill(row+x0,row+x1,color);
+            else for(int xx=x0;xx<x1;++xx)sprite_over(color,row[xx],255);
+            min_x=x0;max_x=x1;min_y=std::min(min_y,yy);max_y=std::max(max_y,yy+1);
+        }
+    }else{
+        // A single clipped row of gradient colors is reused for all rows;
+        // bounded stack scratch, independent of canvas height.
+        std::array<Color,4096> colors{};bool opaque=true;
+        for(int xx=x0;xx<x1;++xx){
+            const auto color=sample(xx-x);colors[static_cast<std::size_t>(xx-x0)]=color;
+            if(color.a){min_x=std::min(min_x,xx);max_x=std::max(max_x,xx+1);}
+            if(color.a!=255)opaque=false;
+        }
+        if(min_x<max_x){
+            min_y=y0;max_y=y1;
+            for(int yy=y0;yy<y1;++yy){
+                auto* row=c.pixels.data()+static_cast<std::size_t>(yy)*c.width;
+                if(opaque)std::copy_n(colors.data(),x1-x0,row+x0);
+                else for(int xx=min_x;xx<max_x;++xx)sprite_over(colors[static_cast<std::size_t>(xx-x0)],row[xx],255);
+            }
+        }
+    }
+    if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
+}
 void blit_sprites(Handle dst,Handle src,std::span<const Sprite> sprites){
     if(sprites.size()>max_sprite_commands)throw std::runtime_error("Sprite batch capacity exceeded.");
     auto& e=engine();std::lock_guard lock(e.mutex);

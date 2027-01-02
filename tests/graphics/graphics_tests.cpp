@@ -6042,3 +6042,27 @@ TEST(GraphicsTest, RoundedWidgetStyleBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"true true [14, 21, 34] true\ntrue 0\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, GradientRectangleClipsWithoutStretchAndBlendsAlpha){
+    auto c=gfx::canvas(4,4);gfx::clear(c,{0,0,0,0});
+    gfx::gradient_rectangle(c,-1,0,5,4,{0,20,40,255},{200,220,240,255},false);
+    EXPECT_EQ(gfx::get_pixel(c,0,0),(gfx::Color{50,70,90,255}));EXPECT_EQ(gfx::get_pixel(c,3,3),(gfx::Color{200,220,240,255}));
+    gfx::clear(c,{0,0,0,0});gfx::gradient_rectangle(c,0,0,4,3,{50,100,150,0},{50,100,150,255},true);
+    EXPECT_EQ(gfx::get_pixel(c,0,0),(gfx::Color{0,0,0,0}));EXPECT_EQ(gfx::get_pixel(c,0,1),(gfx::Color{50,100,150,128}));EXPECT_EQ(gfx::get_pixel(c,0,2),(gfx::Color{50,100,150,255}));
+    auto rev=gfx::canvas_revision(c);
+    gfx::gradient_rectangle(c,0,0,4,4,{1,2,3,0},{4,5,6,0},false);
+    EXPECT_THROW(gfx::gradient_rectangle(c,0,0,0,1,{1,2,3,255},{4,5,6,255},true),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(c),rev);gfx::close(c);
+}
+TEST(GraphicsTest, GradientBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let c=gfx_canvas(4,3);gfx_clear_rgba(c,0,0,0,0);
+      gfx_gradient_rect(c,0,0,4,3,[0,20,40,255],[180,200,220,255],false);
+      println(gfx_get_pixel_rgba(c,0,0),gfx_get_pixel_rgba(c,1,1),gfx_get_pixel_rgba(c,3,2));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[0, 20, 40, 255] [60, 80, 100, 255] [180, 200, 220, 255]\n");EXPECT_EQ(ast.str(),out.str());
+}

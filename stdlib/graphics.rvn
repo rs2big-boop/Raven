@@ -507,3 +507,7 @@ fn graphics_blend_rounded_rect(canvas,x,y,width,height,radius,rgba) {
 }
 
 fn graphics_ui_corner_radius(tree,node,radius){return gfx_ui_corner_radius(tree,node,radius);}
+
+fn graphics_gradient_rect(canvas,x,y,width,height,start,end,vertical=true){
+    gfx_gradient_rect(canvas,x,y,width,height,start,end,vertical);
+}

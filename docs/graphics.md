@@ -1095,3 +1095,13 @@ fast, only edge pixels need coverage estimation, and zero-alpha or
 clipped draws do not dirty the surface. This makes smooth transparent
 panel or button skins without changing the existing retained UI style
 or non-AA replacement primitives.
+
+`gfx_gradient_rect(canvas,x,y,width,height,[r,g,b,a],[r,g,b,a],vertical)`
+(helper `graphics_gradient_rect`, vertical defaults to true) draws
+a deterministic straight-RGBA linear gradient and source-over blends
+it into the canvas. Dimensions are 1..4096. Endpoints align with
+the first and last pixels of the **unclipped** rectangle, so clipping
+does not stretch the gradient; a one-pixel axis uses its start color.
+Vertical colors are computed once per scanline; horizontal colors
+are reused via bounded stack scratch. Transparent/clipped regions
+do not change revision. This is a CPU primitive, not a hardware shader.
