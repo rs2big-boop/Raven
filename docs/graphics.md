@@ -765,3 +765,7 @@ the individual draw's clipping, projection, color and depth ordering.
 Empty batches are no-ops. The same 4,096 instance / 4,194,304 work
 limits as the 3D batch apply. This is CPU rendering, not a GPU or
 intrinsic 4D display. Try `examples/graphics/mesh4_instances_preview.rvn`.
+
+### Geometry input snapshots
+
+Script mesh, transform and instance inputs validate bounded top-level arrays and copy one level at a time under the container lock. Numeric vectors are read under their own lock without heap allocation. Nested arrays may share objects or lock stripes; locks are released before descending. This prevents invalid iterators and inconsistent numeric rows during ordinary synchronized mutations, but does not make a whole multi-row mesh an atomic transaction. Invalid shapes or limits are rejected before any rendering.

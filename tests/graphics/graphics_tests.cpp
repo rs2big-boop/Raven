@@ -1,4 +1,7 @@
 #include <gtest/gtest.h>
+#include <atomic>
+#include <thread>
+#include "raven/concurrency/container_lock.hpp"
 #include <cstdlib>
 #include <cmath>
 #include <filesystem>
@@ -4934,4 +4937,51 @@ TEST(GraphicsTest, Retained4DMeshBatchScriptMatchesSerializedVM){
         gfx_mesh4_draw_batch(c,m,instances,4);println(gfx_get_pixel(c,40,40));gfx_mesh4_close(m);gfx_close(c);
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[200, 100, 60]\n");EXPECT_EQ(ast.str(),out.str());
+}
+
+
+TEST(GraphicsTest, GeometryInputSnapshotsConcurrentVectorsAndRejectsMalformedBatches){
+    std::ostringstream output;Interpreter interp(output);
+    auto call=[&](const char* name,const std::vector<Value>& args){
+        return interp.globals()->get(Token{TokenType::Identifier,name,1,1}).as_callable()->call(interp,args);
+    };
+    auto vec=[](std::initializer_list<Value> a){return Value(std::make_shared<std::vector<Value>>(a));};
+    auto point=vec({1,1,1}),points=vec({point}),one=vec({1,1,1}),zero=vec({0,0,0});
+    const auto point_data=point.as_array(),point_list=points.as_array();
+    std::atomic<bool> go{false},stop{false};
+    std::jthread writer([&](std::stop_token token){
+        while(!go.load(std::memory_order_acquire)&&!token.stop_requested())std::this_thread::yield();
+        int n=1;while(!stop.load(std::memory_order_acquire)&&!token.stop_requested()){
+            {std::lock_guard lock(concurrency::ContainerLock::get_mutex(point_data.get()));
+             n=n==1?2:1;for(auto& v:*point_data)v=Value(n);}
+            {std::lock_guard lock(concurrency::ContainerLock::get_mutex(point_list.get()));
+             point_list->push_back(point);point_list->pop_back();}
+        }
+    });
+    go.store(true,std::memory_order_release);
+    bool valid=true;
+    for(int i=0;i<3000;++i){
+        auto result=call("gfx_transform3",{points,one,zero,zero}).as_array();
+        if(result->size()!=1){valid=false;break;}
+        auto xyz=(*result)[0].as_array();double x=(*xyz)[0].as_number();
+        if((x!=1&&x!=2)||(*xyz)[1].as_number()!=x||(*xyz)[2].as_number()!=x){valid=false;break;}
+    }
+    stop.store(true,std::memory_order_release);writer.join();EXPECT_TRUE(valid);
+    auto c=gfx::canvas(8,8);
+    auto m=gfx::create_mesh3({{-1,-1,0},{1,-1,0},{0,1,0}},{{{0,1,2},{200,100,60}}});
+    const auto cv=Value(static_cast<double>(c)),mv=Value(static_cast<double>(m));
+    const auto good=vec({one,zero,zero});
+    auto self=vec({});self.as_array()->push_back(self);
+    auto broken=vec({good,self});
+    const auto revision=gfx::canvas_revision(c);
+    EXPECT_THROW(call("gfx_mesh3_draw_batch",{cv,mv,broken}),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(c),revision);
+    self.as_array()->clear();
+    auto huge=Value(std::make_shared<std::vector<Value>>(gfx::max_mesh_instances+1,good));
+    EXPECT_THROW(call("gfx_mesh3_draw_batch",{cv,mv,huge}),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(c),revision);
+    EXPECT_THROW(call("gfx_transform3",{Value(ArrayPtr{}),one,zero,zero}),std::runtime_error);
+    EXPECT_NO_THROW(call("gfx_mesh3_draw_batch",{cv,mv,vec({good})}));
+    EXPECT_EQ(gfx::canvas_revision(c),revision+1);
+    gfx::close_mesh3(m);gfx::close(c);
 }

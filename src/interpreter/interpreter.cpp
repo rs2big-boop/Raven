@@ -36,6 +36,7 @@
 #include "raven/concurrency/mutex.hpp"
 #include "raven/concurrency/spawn_registry.hpp"
 #include "raven/concurrency/container_lock.hpp"
+#include "raven/graphics/geometry_input.hpp"
 #include "raven/platform/crypto.hpp"
 #include "raven/platform/http_client.hpp"
 #include "raven/platform/sockets.hpp"
@@ -686,7 +687,7 @@ void Interpreter::register_builtins() {
         return static_cast<graphics::Handle>(gfx_int(value, "graphics handle", 1,
                                                        std::numeric_limits<int>::max()));
     };
-    const auto gfx_color = [gfx_int](const std::vector<Value>& args, size_t start) {
+    const auto gfx_color = [gfx_int](std::span<const Value> args, size_t start) {
         return graphics::Color{
             static_cast<uint8_t>(gfx_int(args[start], "red", 0, 255)),
             static_cast<uint8_t>(gfx_int(args[start+1], "green", 0, 255)),
@@ -1435,23 +1436,17 @@ void Interpreter::register_builtins() {
             throw std::runtime_error("Graphics geometry expects finite numbers.");
         return value.as_number();
     };
-    const auto gfx_vec2 = [gfx_number](const Value& value) -> graphics::Vec2 {
-        if (!value.is_array() || value.as_array()->size() != 2)
-            throw std::runtime_error("Texture coordinates expect a two-element numeric array.");
-        const auto& a = *value.as_array();
-        return {gfx_number(a[0]),gfx_number(a[1])};
+    const auto gfx_vec2 = [](const Value& value) -> graphics::Vec2 {
+        const auto a=graphics::script_input::components<2>(value,"Texture coordinates expect a two-element numeric array.");
+        return {a[0],a[1]};
     };
-    const auto gfx_vec3 = [gfx_number](const Value& value) -> graphics::Vec3 {
-        if (!value.is_array() || value.as_array()->size() != 3)
-            throw std::runtime_error("3D point expects a three-element numeric array.");
-        const auto& a = *value.as_array();
-        return {gfx_number(a[0]),gfx_number(a[1]),gfx_number(a[2])};
+    const auto gfx_vec3 = [](const Value& value) -> graphics::Vec3 {
+        const auto a=graphics::script_input::components<3>(value,"3D point expects a three-element numeric array.");
+        return {a[0],a[1],a[2]};
     };
-    const auto gfx_vec4 = [gfx_number](const Value& value) -> graphics::Vec4 {
-        if (!value.is_array() || value.as_array()->size() != 4)
-            throw std::runtime_error("4D point expects a four-element numeric array.");
-        const auto& a = *value.as_array();
-        return {gfx_number(a[0]),gfx_number(a[1]),gfx_number(a[2]),gfx_number(a[3])};
+    const auto gfx_vec4 = [](const Value& value) -> graphics::Vec4 {
+        const auto a=graphics::script_input::components<4>(value,"4D point expects a four-element numeric array.");
+        return {a[0],a[1],a[2],a[3]};
     };
     const auto gfx_value3 = [](graphics::Vec3 p) {
         return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
@@ -1509,11 +1504,10 @@ void Interpreter::register_builtins() {
             Value(p.x),Value(p.y),Value(p.z),Value(p.w)}));
     });
     def("gfx_transform3", 4, [gfx_vec3,gfx_value3](Interpreter&,const std::vector<Value>& a) -> Value {
-        if(!a[0].is_array()||a[0].as_array()->size()>graphics::max_mesh_vertices)
-            throw std::runtime_error("3D transform expects at most 65536 vertices.");
+        const auto input=graphics::script_input::bounded(a[0],graphics::max_mesh_vertices,"3D transform expects at most 65536 vertices.");
         std::vector<graphics::Vec3> points;
-        points.reserve(a[0].as_array()->size());
-        for(const auto& point:*a[0].as_array())points.push_back(gfx_vec3(point));
+        points.reserve(input.size());
+        for(const auto& point:input)points.push_back(gfx_vec3(point));
         const auto transformed=graphics::transform3(points,gfx_vec3(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]));
         auto output=std::make_shared<std::vector<Value>>();
         output->reserve(transformed.size());
@@ -1521,15 +1515,11 @@ void Interpreter::register_builtins() {
         return Value(output);
     });
     def("gfx_transform4", 4, [gfx_vec4,gfx_number](Interpreter&,const std::vector<Value>& a) -> Value {
-        if(!a[0].is_array()||a[0].as_array()->size()>graphics::max_mesh_vertices)
-            throw std::runtime_error("4D transform expects at most 65536 vertices.");
-        if(!a[2].is_array()||a[2].as_array()->size()!=6)
-            throw std::runtime_error("4D transform expects six rotation angles.");
-        std::array<double,6> angles{};
-        for(std::size_t i=0;i<angles.size();++i)angles[i]=gfx_number((*a[2].as_array())[i]);
+        const auto input=graphics::script_input::bounded(a[0],graphics::max_mesh_vertices,"4D transform expects at most 65536 vertices.");
+        const auto angles=graphics::script_input::components<6>(a[2],"4D transform expects six rotation angles.");
         std::vector<graphics::Vec4> points;
-        points.reserve(a[0].as_array()->size());
-        for(const auto& point:*a[0].as_array())points.push_back(gfx_vec4(point));
+        points.reserve(input.size());
+        for(const auto& point:input)points.push_back(gfx_vec4(point));
         const auto transformed=graphics::transform4(points,gfx_vec4(a[1]),angles,gfx_vec4(a[3]));
         auto output=std::make_shared<std::vector<Value>>();
         output->reserve(transformed.size());
@@ -1548,20 +1538,16 @@ void Interpreter::register_builtins() {
             Value(point->x),Value(point->y),Value(point->z),Value(point->w)}));
     });
     def("gfx_project4_batch", 2, [gfx_vec4,gfx_number,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[0].is_array()||a[0].as_array()->size()>graphics::max_mesh_vertices)
-            throw std::runtime_error("4D projection batch expects at most 65536 vertices.");
-        std::vector<graphics::Vec4> points;points.reserve(a[0].as_array()->size());
-        for(const auto& point:*a[0].as_array())points.push_back(gfx_vec4(point));
+        const auto input=graphics::script_input::bounded(a[0],graphics::max_mesh_vertices,"4D projection batch expects at most 65536 vertices.");
+        std::vector<graphics::Vec4> points;points.reserve(input.size());
+        for(const auto& point:input)points.push_back(gfx_vec4(point));
         const auto projected=graphics::project4_batch(points,gfx_number(a[1]));
         auto output=std::make_shared<std::vector<Value>>();output->reserve(projected.size());
         for(const auto& point:projected)output->push_back(point?gfx_value3(*point):Value());
         return Value(output);
     });
     def("gfx_tesseract_slice4",4,[gfx_vec4,gfx_number,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[1].is_array()||a[1].as_array()->size()!=6)
-            throw std::runtime_error("Tesseract slice expects six rotation angles.");
-        std::array<double,6> angles{};
-        for(std::size_t i=0;i<angles.size();++i)angles[i]=gfx_number((*a[1].as_array())[i]);
+        const auto angles=graphics::script_input::components<6>(a[1],"Tesseract slice expects six rotation angles.");
         const auto section=graphics::tesseract_slice4(gfx_vec4(a[0]),angles,gfx_vec4(a[2]),gfx_number(a[3]));
         auto points=std::make_shared<std::vector<Value>>();
         auto faces=std::make_shared<std::vector<Value>>();
@@ -1585,14 +1571,11 @@ void Interpreter::register_builtins() {
     // Indexed mesh face rows contain three zero-based vertex indices and
     // three RGB integer components: [i,j,k,r,g,b].
     const auto gfx_faces = [gfx_int,gfx_color](const Value& value) {
-        if(!value.is_array() || value.as_array()->size()>graphics::max_mesh_faces)
-            throw std::runtime_error("Mesh faces require an array of at most 32768 rows.");
+        const auto rows=graphics::script_input::bounded(value,graphics::max_mesh_faces,"Mesh faces require an array of at most 32768 rows.");
         std::vector<graphics::MeshFace> result;
-        result.reserve(value.as_array()->size());
-        for(const auto& face:*value.as_array()){
-            if(!face.is_array()||face.as_array()->size()!=6)
-                throw std::runtime_error("Mesh face expects [i,j,k,r,g,b].");
-            const auto& a=*face.as_array();
+        result.reserve(rows.size());
+        for(const auto& face:rows){
+            const auto a=graphics::script_input::fixed<6>(face,"Mesh face expects [i,j,k,r,g,b].");
             std::array<std::size_t,3> indices{};
             for(std::size_t i=0;i<3;++i)
                 indices[i]=static_cast<std::size_t>(gfx_int(a[i],"mesh index",0,graphics::max_mesh_vertices-1));
@@ -1634,18 +1617,16 @@ void Interpreter::register_builtins() {
         return Value(result);
     });
     def("gfx_mesh3", 3, [gfx_handle,gfx_vec3,gfx_faces](Interpreter&, const std::vector<Value>& a) -> Value {
-        if(!a[1].is_array()||a[1].as_array()->size()>graphics::max_mesh_vertices)
-            throw std::runtime_error("Mesh vertices require an array of at most 65536 points.");
-        std::vector<graphics::Vec3> vertices;vertices.reserve(a[1].as_array()->size());
-        for(const auto& p:*a[1].as_array())vertices.push_back(gfx_vec3(p));
+        const auto input=graphics::script_input::bounded(a[1],graphics::max_mesh_vertices,"Mesh vertices require an array of at most 65536 points.");
+        std::vector<graphics::Vec3> vertices;vertices.reserve(input.size());
+        for(const auto& p:input)vertices.push_back(gfx_vec3(p));
         auto faces=gfx_faces(a[2]);
         graphics::mesh3(gfx_handle(a[0]),vertices,faces);return Value();
     });
     def("gfx_mesh3_create",2,[gfx_vec3,gfx_faces](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[0].is_array()||a[0].as_array()->size()>graphics::max_mesh_vertices)
-            throw std::runtime_error("Mesh vertices require an array of at most 65536 points.");
-        std::vector<graphics::Vec3> vertices;vertices.reserve(a[0].as_array()->size());
-        for(const auto& p:*a[0].as_array())vertices.push_back(gfx_vec3(p));
+        const auto input=graphics::script_input::bounded(a[0],graphics::max_mesh_vertices,"Mesh vertices require an array of at most 65536 points.");
+        std::vector<graphics::Vec3> vertices;vertices.reserve(input.size());
+        for(const auto& p:input)vertices.push_back(gfx_vec3(p));
         auto faces=gfx_faces(a[1]);
         return Value(static_cast<double>(graphics::create_mesh3(std::move(vertices),std::move(faces))));
     });
@@ -1654,13 +1635,11 @@ void Interpreter::register_builtins() {
         return Value();
     });
     const auto gfx_mesh_instances=[gfx_vec3](const Value& v){
-        if(!v.is_array()||v.as_array()->size()>graphics::max_mesh_instances)
-            throw std::runtime_error("Mesh instances require an array of at most 4096 transforms.");
-        std::vector<graphics::MeshInstance3> out;out.reserve(v.as_array()->size());
-        for(const auto& entry:*v.as_array()){
-            if(!entry.is_array()||entry.as_array()->size()!=3)
-                throw std::runtime_error("Mesh instance requires [scale,angles,translation].");
-            const auto& row=*entry.as_array();out.push_back({gfx_vec3(row[0]),gfx_vec3(row[1]),gfx_vec3(row[2])});
+        const auto entries=graphics::script_input::bounded(v,graphics::max_mesh_instances,"Mesh instances require an array of at most 4096 transforms.");
+        std::vector<graphics::MeshInstance3> out;out.reserve(entries.size());
+        for(const auto& entry:entries){
+            const auto row=graphics::script_input::fixed<3>(entry,"Mesh instance requires [scale,angles,translation].");
+            out.push_back({gfx_vec3(row[0]),gfx_vec3(row[1]),gfx_vec3(row[2])});
         }
         return out;
     };
@@ -1706,20 +1685,18 @@ void Interpreter::register_builtins() {
     };
     const auto gfx_textured_input=[gfx_vec3,gfx_vec2,gfx_int,gfx_color](
             const Value& points,const Value& coordinates,const Value& rows){
-        if(!points.is_array()||points.as_array()->size()>graphics::max_mesh_vertices||
-           !coordinates.is_array()||coordinates.as_array()->size()>graphics::max_mesh_vertices||
-           !rows.is_array()||rows.as_array()->size()>graphics::max_mesh_faces)
-            throw std::runtime_error("Textured mesh expects bounded vertex, UV and face arrays.");
+        constexpr const char* shape="Textured mesh expects bounded vertex, UV and face arrays.";
+        const auto vertex_input=graphics::script_input::bounded(points,graphics::max_mesh_vertices,shape);
+        const auto uv_input=graphics::script_input::bounded(coordinates,graphics::max_mesh_vertices,shape);
+        const auto face_input=graphics::script_input::bounded(rows,graphics::max_mesh_faces,shape);
         TexturedInput mesh;
-        mesh.vertices.reserve(points.as_array()->size());
-        for(const auto& p:*points.as_array())mesh.vertices.push_back(gfx_vec3(p));
-        mesh.uvs.reserve(coordinates.as_array()->size());
-        for(const auto& uv:*coordinates.as_array())mesh.uvs.push_back(gfx_vec2(uv));
-        mesh.faces.reserve(rows.as_array()->size());
-        for(const auto& face:*rows.as_array()){
-            if(!face.is_array()||face.as_array()->size()!=9)
-                throw std::runtime_error("Textured face expects [i,j,k,ui,uj,uk,r,g,b].");
-            const auto& row=*face.as_array();
+        mesh.vertices.reserve(vertex_input.size());
+        for(const auto& p:vertex_input)mesh.vertices.push_back(gfx_vec3(p));
+        mesh.uvs.reserve(uv_input.size());
+        for(const auto& uv:uv_input)mesh.uvs.push_back(gfx_vec2(uv));
+        mesh.faces.reserve(face_input.size());
+        for(const auto& face:face_input){
+            const auto row=graphics::script_input::fixed<9>(face,"Textured face expects [i,j,k,ui,uj,uk,r,g,b].");
             std::array<std::size_t,3> indices{},uv_indices{};
             for(std::size_t i=0;i<3;++i){
                 indices[i]=static_cast<std::size_t>(gfx_int(row[i],"mesh index",0,graphics::max_mesh_vertices-1));
@@ -1751,45 +1728,36 @@ void Interpreter::register_builtins() {
                             gfx_number(a[4]),gfx_color(a,5));return Value();
     });
     def("gfx_mesh4", 4, [gfx_handle,gfx_vec4,gfx_faces,gfx_number](Interpreter&, const std::vector<Value>& a) -> Value {
-        if(!a[1].is_array()||a[1].as_array()->size()>graphics::max_mesh_vertices)
-            throw std::runtime_error("Mesh vertices require an array of at most 65536 points.");
-        std::vector<graphics::Vec4> vertices;vertices.reserve(a[1].as_array()->size());
-        for(const auto& p:*a[1].as_array())vertices.push_back(gfx_vec4(p));
+        const auto input=graphics::script_input::bounded(a[1],graphics::max_mesh_vertices,"Mesh vertices require an array of at most 65536 points.");
+        std::vector<graphics::Vec4> vertices;vertices.reserve(input.size());
+        for(const auto& p:input)vertices.push_back(gfx_vec4(p));
         auto faces=gfx_faces(a[2]);
         graphics::mesh4(gfx_handle(a[0]),vertices,faces,gfx_number(a[3]));return Value();
     });
 
     def("gfx_mesh4_create",2,[gfx_vec4,gfx_faces](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[0].is_array()||a[0].as_array()->size()>graphics::max_mesh_vertices)
-            throw std::runtime_error("Mesh vertices require an array of at most 65536 points.");
-        std::vector<graphics::Vec4> vertices;vertices.reserve(a[0].as_array()->size());
-        for(const auto& p:*a[0].as_array())vertices.push_back(gfx_vec4(p));
+        const auto input=graphics::script_input::bounded(a[0],graphics::max_mesh_vertices,"Mesh vertices require an array of at most 65536 points.");
+        std::vector<graphics::Vec4> vertices;vertices.reserve(input.size());
+        for(const auto& p:input)vertices.push_back(gfx_vec4(p));
         return Value(static_cast<double>(graphics::create_mesh4(std::move(vertices),gfx_faces(a[1]))));
     });
     def("gfx_mesh4_draw",6,[gfx_handle,gfx_vec4,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[3].is_array()||a[3].as_array()->size()!=6)
-            throw std::runtime_error("4D transform expects six rotation angles.");
-        std::array<double,6> angles{};
-        for(std::size_t i=0;i<angles.size();++i)angles[i]=gfx_number((*a[3].as_array())[i]);
+        const auto angles=graphics::script_input::components<6>(a[3],"4D transform expects six rotation angles.");
         graphics::draw_mesh4(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec4(a[2]),angles,gfx_vec4(a[4]),gfx_number(a[5]));
         return Value();
     });
     def("gfx_mesh4_draw_batch",4,[gfx_handle,gfx_vec4,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[2].is_array()||a[2].as_array()->size()>graphics::max_mesh_instances)throw std::runtime_error("4D mesh instances require an array of at most 4096 transforms.");
-        std::vector<graphics::MeshInstance4> instances;instances.reserve(a[2].as_array()->size());
-        for(const auto& entry:*a[2].as_array()){
-            if(!entry.is_array()||entry.as_array()->size()!=3)throw std::runtime_error("4D instance requires [scale,angles,translation].");
-            const auto& row=*entry.as_array();
-            if(!row[1].is_array()||row[1].as_array()->size()!=6)throw std::runtime_error("4D transform expects six rotation angles.");
-            std::array<double,6> angles{};for(std::size_t i=0;i<angles.size();++i)angles[i]=gfx_number((*row[1].as_array())[i]);
+        const auto entries=graphics::script_input::bounded(a[2],graphics::max_mesh_instances,"4D mesh instances require an array of at most 4096 transforms.");
+        std::vector<graphics::MeshInstance4> instances;instances.reserve(entries.size());
+        for(const auto& entry:entries){
+            const auto row=graphics::script_input::fixed<3>(entry,"4D instance requires [scale,angles,translation].");
+            const auto angles=graphics::script_input::components<6>(row[1],"4D transform expects six rotation angles.");
             instances.push_back({gfx_vec4(row[0]),angles,gfx_vec4(row[2])});
         }
         graphics::draw_mesh4_batch(gfx_handle(a[0]),gfx_handle(a[1]),instances,gfx_number(a[3]));return Value();
     });
     def("gfx_mesh4_draw_lit",8,[gfx_handle,gfx_vec4,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
-        if(!a[3].is_array()||a[3].as_array()->size()!=6)throw std::runtime_error("4D transform expects six rotation angles.");
-        std::array<double,6> angles{};
-        for(std::size_t i=0;i<angles.size();++i)angles[i]=gfx_number((*a[3].as_array())[i]);
+        const auto angles=graphics::script_input::components<6>(a[3],"4D transform expects six rotation angles.");
         graphics::draw_mesh4_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec4(a[2]),angles,gfx_vec4(a[4]),gfx_number(a[5]),gfx_vec3(a[6]),gfx_number(a[7]));return Value();
     });
     def("gfx_mesh4_close",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value {
