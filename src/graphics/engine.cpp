@@ -309,7 +309,7 @@ struct Canvas {
     SDL_Texture* texture = nullptr;
     bool quit = false, text_enabled=false, ordered_ui=false,resizable=false;
     bool drag_events=false,drag_pressed=false,drag_cancel_pending=false;
-    bool clipboard_events=false,wheel_events=false;
+    bool clipboard_events=false,wheel_events=false,cull_backfaces=false;
     bool full_upload=true,recreate_texture=false;
     detail::DamageRegions upload_damage;
     std::uint64_t revision=0;
@@ -716,6 +716,10 @@ void raster_triangle_impl(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,co
     if(!bounded_screen(c,a)||!bounded_screen(c,b)||!bounded_screen(c,d))return;
     const double area=edge(a,b,d.x,d.y);
     if(!std::isfinite(area)||std::abs(area)<1e-10)return;
+    // Screen Y points down, so a forward-facing (view-space -Z)
+    // winding has positive signed screen area. Clipping preserves it.
+    // Reject before allocating depth or entering the pixel loops.
+    if(c.cull_backfaces&&area<0)return;
     const int x0=std::max(0,static_cast<int>(std::floor(std::min({a.x,b.x,d.x}))));
     const int x1=std::min(c.width-1,static_cast<int>(std::ceil(std::max({a.x,b.x,d.x}))));
     const int y0=std::max(0,static_cast<int>(std::floor(std::min({a.y,b.y,d.y}))));
@@ -3205,6 +3209,14 @@ void set_camera(Handle id,const Camera& camera) {
     View view=make_view(camera);
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get_write(id);
     c.view=view;c.reset_depth();
+}
+bool set_backface_culling(Handle id,bool enabled){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(c.cull_backfaces==enabled)return false;
+    c.cull_backfaces=enabled;return true;
+}
+bool backface_culling(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);return e.get(id).cull_backfaces;
 }
 std::optional<Vec3> project3(Handle id,Vec3 point) {
     validate(point);

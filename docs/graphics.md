@@ -1235,3 +1235,19 @@ and a newly created retained mesh, closed immediately after drawing.
 No window, model download, external texture, GPU or optional font
 library is required. The packaged CLI checks the image and resource
 release across source, serialized VM and standalone executable routes.
+
+### Optional face culling
+
+`gfx_set_backface_culling(canvas,enabled)` changes a per-canvas future
+draw setting and returns whether it changed. `gfx_backface_culling(canvas)`
+reads it; the default is false (two-sided). This opt-in skips negative
+signed screen-area triangles after frustum clipping, before allocating
+depth or entering the raster pixel loops. A forward-facing triangle
+has positive signed area in the engine's downwards-Y screen coordinates.
+It applies to filled 3D and projected 4D triangles, including textured
+and smooth-lit draws. Meshes must have intended winding; mirrored
+transforms reverse winding, and open/two-sided/4D faces may require
+the default mode. Wireframes, 2D drawing and geometric picking are
+unchanged. The setting persists across resize and camera changes and
+does not modify existing pixels, depth or revision. It is a software
+raster optimization, not occlusion culling or GPU acceleration.

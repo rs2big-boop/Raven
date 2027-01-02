@@ -1802,6 +1802,13 @@ void Interpreter::register_builtins() {
                              60.0,gfx_number(a[5]),gfx_number(a[6]),height});
         return Value();
     });
+    def("gfx_set_backface_culling",2,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
+        if(!a[1].is_bool())throw std::runtime_error("Backface culling expects a boolean.");
+        return Value(graphics::set_backface_culling(gfx_handle(a[0]),a[1].as_bool()));
+    });
+    def("gfx_backface_culling",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(graphics::backface_culling(gfx_handle(a[0])));
+    });
     def("gfx_project3", 2, [gfx_handle,gfx_vec3,gfx_value3](Interpreter&, const std::vector<Value>& a) -> Value {
         auto point=graphics::project3(gfx_handle(a[0]),gfx_vec3(a[1]));
         return point ? gfx_value3(*point) : Value();

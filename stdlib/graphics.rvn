@@ -537,3 +537,6 @@ fn graphics_mesh4_duoprism(radius_a,radius_b,sides_a,sides_b,rgb){return gfx_mes
 fn graphics_mesh3_heightfield(columns,rows,spacing,heights,rgb){return gfx_mesh3_heightfield(columns,rows,spacing,heights,rgb[0],rgb[1],rgb[2]);}
 
 fn graphics_mesh3_draw_smooth_lit(canvas,mesh,scale,angles,translation,light,ambient){gfx_mesh3_draw_smooth_lit(canvas,mesh,scale,angles,translation,light,ambient);}
+
+fn graphics_set_backface_culling(canvas,enabled){return gfx_set_backface_culling(canvas,enabled);}
+fn graphics_backface_culling(canvas){return gfx_backface_culling(canvas);}

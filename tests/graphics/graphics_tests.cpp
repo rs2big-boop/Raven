@@ -6342,3 +6342,33 @@ TEST(GraphicsTest, SmoothMeshLightingBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[200, 120, 80] 224\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, BackfaceCullingOptInPreservesPixelsAndDepth){
+    auto c=gfx::canvas(96,80);auto a=gfx::Vec3{-1,-1,0},b=gfx::Vec3{0,1,0},d=gfx::Vec3{1,-1,0};
+    EXPECT_FALSE(gfx::backface_culling(c));auto rev=gfx::canvas_revision(c);
+    EXPECT_TRUE(gfx::set_backface_culling(c,true));EXPECT_FALSE(gfx::set_backface_culling(c,true));
+    EXPECT_TRUE(gfx::backface_culling(c));EXPECT_EQ(gfx::canvas_revision(c),rev);
+    auto memory=gfx::canvas_resources().depth_bytes;
+    gfx::triangle3(c,a,d,b,{240,110,60,255});
+    EXPECT_EQ(gfx::get_pixel(c,48,40),(gfx::Color{0,0,0,255}));EXPECT_FALSE(gfx::depth_at(c,48,40));
+    EXPECT_EQ(gfx::canvas_resources().depth_bytes,memory);
+    gfx::triangle3(c,a,b,d,{80,170,220,255});EXPECT_EQ(gfx::get_pixel(c,48,40),(gfx::Color{80,170,220,255}));
+    EXPECT_TRUE(gfx::depth_at(c,48,40));EXPECT_TRUE(gfx::resize_canvas(c,100,80,false));EXPECT_TRUE(gfx::backface_culling(c));
+    gfx::set_camera(c,{{0,0,-5},{0,0,0},{0,1,0},60,.1,50,4});EXPECT_TRUE(gfx::backface_culling(c));
+    gfx::clear(c,{0,0,0,255});gfx::triangle3(c,a,d,b,{240,110,60,255});EXPECT_FALSE(gfx::depth_at(c,50,40));
+    EXPECT_TRUE(gfx::set_backface_culling(c,false));gfx::triangle3(c,a,d,b,{240,110,60,255});
+    EXPECT_EQ(gfx::get_pixel(c,50,40),(gfx::Color{240,110,60,255}));gfx::close(c);
+}
+TEST(GraphicsTest, BackfaceCullingBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let c=gfx_canvas(96,80);println(gfx_backface_culling(c),gfx_set_backface_culling(c,true),gfx_set_backface_culling(c,true));
+      gfx_triangle3(c,[-1,-1,0],[1,-1,0],[0,1,0],200,100,50);
+      println(gfx_get_pixel(c,48,40),gfx_depth_at(c,48,40)==nil);
+      gfx_triangle3(c,[-1,-1,0],[0,1,0],[1,-1,0],10,20,30);println(gfx_get_pixel(c,48,40));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"false true false\n[0, 0, 0] true\n[10, 20, 30]\n");EXPECT_EQ(ast.str(),out.str());
+}

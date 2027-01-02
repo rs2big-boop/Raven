@@ -345,6 +345,10 @@ void close_animation(Handle);
 // World-space geometry. Screen projection returns (x,y,view-depth), or
 // no value when the point is outside the near/far clipping planes.
 void set_camera(Handle, const Camera&);
+// Optional forward-facing projected triangle rasterization. Default off;
+// setting this does not clear or damage the framebuffer/depth buffer.
+bool set_backface_culling(Handle,bool enabled); // returns whether changed
+bool backface_culling(Handle);
 inline constexpr std::size_t max_camera2_points=65536;
 void set_camera2(Handle,const Camera2&);
 Camera2 camera2(Handle);
