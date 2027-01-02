@@ -522,3 +522,7 @@ fn graphics_outline_rounded_rect(canvas,x,y,width,height,radius,thickness,rgba){
 fn graphics_ui_border(tree,node,width,rgb){return gfx_ui_border(tree,node,width,rgb);}
 
 fn graphics_gradient_radial(canvas,x,y,width,height,center,edge){gfx_gradient_radial(canvas,x,y,width,height,center,edge);}
+
+fn graphics_mesh3_box(half_extents,rgb){return gfx_mesh3_box(half_extents,rgb[0],rgb[1],rgb[2]);}
+fn graphics_mesh3_sphere(radius,segments,stacks,rgb){return gfx_mesh3_sphere(radius,segments,stacks,rgb[0],rgb[1],rgb[2]);}
+fn graphics_mesh4_tesseract(half_extents,rgb){return gfx_mesh4_tesseract(half_extents,rgb[0],rgb[1],rgb[2]);}

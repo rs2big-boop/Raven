@@ -368,6 +368,9 @@ void triangle3(Handle, Vec3, Vec3, Vec3, Color);
 void mesh3(Handle, std::span<const Vec3>, std::span<const MeshFace>);
 // Immutable native mesh assets; handles are distinct from canvas handles.
 Handle create_mesh3(std::vector<Vec3>,std::vector<MeshFace>);
+Handle create_box3(Vec3 half_extents,Color);
+Handle create_sphere3(double radius,unsigned segments,unsigned stacks,Color);
+Handle create_tesseract4(Vec4 half_extents,Color);
 Handle create_textured_mesh3(std::vector<Vec3>,std::vector<Vec2>,std::vector<TexturedMeshFace>);
 void close_mesh3(Handle mesh);
 void draw_mesh3(Handle destination,Handle mesh,Vec3 scale,Vec3 radians,Vec3 translation);

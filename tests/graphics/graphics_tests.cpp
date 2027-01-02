@@ -6216,3 +6216,30 @@ TEST(GraphicsTest, RadialGradientBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[20, 40, 80, 255] [180, 200, 160, 255] [0, 0, 0, 0]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, PrimitiveMeshConstructorsBoundsAndPoolLifecycle){
+    const auto before=gfx::mesh_resources();
+    auto b=gfx::create_box3({1,2,3},{30,90,150,255});auto s=gfx::create_sphere3(1,12,8,{50,100,150,255});
+    auto t=gfx::create_tesseract4({1,1,1,1},{80,180,200,255});
+    EXPECT_EQ(gfx::mesh3_stats(b).vertices,8u);EXPECT_EQ(gfx::mesh3_stats(b).faces,12u);
+    EXPECT_EQ(gfx::mesh3_stats(s).vertices,86u);EXPECT_EQ(gfx::mesh3_stats(s).faces,168u);
+    EXPECT_EQ(gfx::mesh4_stats(t).vertices,16u);EXPECT_EQ(gfx::mesh4_stats(t).faces,48u);
+    EXPECT_THROW(gfx::create_sphere3(1,129,8,{1,2,3,255}),std::runtime_error);
+    EXPECT_THROW(gfx::create_box3({0,1,1},{1,2,3,255}),std::runtime_error);
+    EXPECT_THROW(gfx::create_tesseract4({1,1,1,1e10},{1,2,3,255}),std::runtime_error);
+    gfx::close_mesh3(b);gfx::close_mesh3(s);gfx::close_mesh4(t);
+    EXPECT_EQ(gfx::mesh_resources().count,before.count);EXPECT_EQ(gfx::mesh_resources().storage_bytes,before.storage_bytes);
+}
+TEST(GraphicsTest, PrimitiveMeshBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let b=gfx_mesh3_box([1,2,3],30,90,150);let s=gfx_mesh3_sphere(1,12,8,50,100,150);
+      let t=gfx_mesh4_tesseract([1,1,1,1],80,180,200);
+      println(gfx_mesh3_stats(b).vertices,gfx_mesh3_stats(s).faces,gfx_mesh4_stats(t).faces);
+      gfx_mesh3_close(b);gfx_mesh3_close(s);gfx_mesh4_close(t);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"8 168 48\n");EXPECT_EQ(ast.str(),out.str());
+}

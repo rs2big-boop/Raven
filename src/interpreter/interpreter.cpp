@@ -1960,6 +1960,15 @@ void Interpreter::register_builtins() {
         auto faces=gfx_faces(a[2]);
         graphics::mesh3(gfx_handle(a[0]),vertices,faces);return Value();
     });
+    def("gfx_mesh3_box",4,[gfx_vec3,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(static_cast<double>(graphics::create_box3(gfx_vec3(a[0]),gfx_color(a,1))));
+    });
+    def("gfx_mesh3_sphere",6,[gfx_number,gfx_int,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(static_cast<double>(graphics::create_sphere3(gfx_number(a[0]),static_cast<unsigned>(gfx_int(a[1],"segments",3,128)),static_cast<unsigned>(gfx_int(a[2],"stacks",2,128)),gfx_color(a,3))));
+    });
+    def("gfx_mesh4_tesseract",4,[gfx_vec4,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(static_cast<double>(graphics::create_tesseract4(gfx_vec4(a[0]),gfx_color(a,1))));
+    });
     def("gfx_mesh3_create",2,[gfx_vec3,gfx_faces](Interpreter&,const std::vector<Value>& a)->Value {
         const auto input=graphics::script_input::bounded(a[0],graphics::max_mesh_vertices,"Mesh vertices require an array of at most 65536 points.");
         std::vector<graphics::Vec3> vertices;vertices.reserve(input.size());

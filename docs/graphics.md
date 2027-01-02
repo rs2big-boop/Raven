@@ -1154,3 +1154,18 @@ are interpolated and source-over blended. Outside pixels are untouched;
 a 1×1 ellipse uses the center color. Scratch is bounded to one
 clipped row and 256 color entries. This primitive has a hard
 pixel-center ellipse edge; it is not a GPU shader.
+
+### Retained primitive mesh constructors
+
+`gfx_mesh3_box([hx,hy,hz],r,g,b)`,
+`gfx_mesh3_sphere(radius,segments,stacks,r,g,b)` and
+`gfx_mesh4_tesseract([hx,hy,hz,hw],r,g,b)` create reusable
+immutable assets in the normal mesh pool. Helpers of the same
+`graphics_` names accept RGB arrays. Extents/radius are positive
+finite in 1e-6..1e9. Box: 8 vertices and 12 outward triangles.
+Sphere: 3..128 segments, 2..128 stacks, shared pole/ring vertices,
+2 + segments×(stacks−1) vertices and 2×segments×(stacks−1) outward
+triangles. Tesseract: 16 vertices, its 24 unique square 2-faces
+triangulated into 48 faces; this is the 2D-face representation of
+a 4D shape, not a volumetric cell renderer. Draw, light, instance,
+pick (3D), and close using existing retained mesh API.

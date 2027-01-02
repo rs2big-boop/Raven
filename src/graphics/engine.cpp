@@ -3,6 +3,7 @@
 #include "raven/graphics/utf8.hpp"
 #include "raven/graphics/grapheme.hpp"
 #include "raven/graphics/input_state.hpp"
+#include "raven/graphics/primitive_meshes.hpp"
 #include "raven/graphics/sdl2_events.hpp"
 #include "font5x7.hpp"
 
@@ -3272,6 +3273,15 @@ Handle create_mesh3(std::vector<Vec3> vertices,std::vector<MeshFace> faces){
     solid.reserve(faces.size());
     for(const auto& f:faces)solid.push_back({compact_indices(f.indices),f.color});
     return store_mesh(std::move(mesh));
+}
+Handle create_box3(Vec3 half_extents,Color color){
+    auto g=primitives::box(half_extents,color);return create_mesh3(std::move(g.vertices),std::move(g.faces));
+}
+Handle create_sphere3(double radius,unsigned segments,unsigned stacks,Color color){
+    auto g=primitives::sphere(radius,segments,stacks,color);return create_mesh3(std::move(g.vertices),std::move(g.faces));
+}
+Handle create_tesseract4(Vec4 half_extents,Color color){
+    auto g=primitives::tesseract(half_extents,color);return create_mesh4(std::move(g.vertices),std::move(g.faces));
 }
 Handle create_textured_mesh3(std::vector<Vec3> vertices,std::vector<Vec2> uvs,
                              std::vector<TexturedMeshFace> faces){
