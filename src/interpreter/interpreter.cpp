@@ -1667,6 +1667,20 @@ void Interpreter::register_builtins() {
     def("gfx_unproject2_batch",2,[transform_camera2_batch](Interpreter&,const std::vector<Value>& a)->Value{
         return transform_camera2_batch(a,true);
     });
+    def("gfx_blit_world_sprites",3,[gfx_handle,gfx_int,gfx_number,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto entries=graphics::script_input::bounded(a[2],graphics::max_sprite_commands,"World sprite batch requires a bounded array.");
+        std::vector<graphics::WorldSprite> sprites;sprites.reserve(entries.size());
+        for(const auto& entry:entries){
+            if(!entry.is_array()||!entry.as_array())throw std::runtime_error("World sprite command requires an array.");
+            const auto inner=entry.as_array();std::lock_guard lock(concurrency::ContainerLock::get_mutex(inner.get()));const auto& row=*inner;
+            if(row.size()!=10&&row.size()!=12)throw std::runtime_error("World sprite requires [sx,sy,sw,sh,cx,cy,w,h,angle,opacity] or optional flips.");
+            sprites.push_back({gfx_int(row[0],"source x",0,4096),gfx_int(row[1],"source y",0,4096),
+                gfx_int(row[2],"source width",1,4096),gfx_int(row[3],"source height",1,4096),{gfx_number(row[4]),gfx_number(row[5])},
+                gfx_number(row[6]),gfx_number(row[7]),gfx_number(row[8]),static_cast<std::uint8_t>(gfx_int(row[9],"opacity",0,255)),
+                row.size()==12&&ui_bool(row[10]),row.size()==12&&ui_bool(row[11])});
+        }
+        return Value(static_cast<double>(graphics::blit_world_sprites(gfx_handle(a[0]),gfx_handle(a[1]),sprites)));
+    });
     def("gfx_camera", 7, [gfx_handle,gfx_vec3,gfx_number](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::set_camera(gfx_handle(a[0]),{gfx_vec3(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),
                              gfx_number(a[4]),gfx_number(a[5]),gfx_number(a[6])});

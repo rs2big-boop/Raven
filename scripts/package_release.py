@@ -174,6 +174,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("ui_dashboard_update_preview", "raven-dashboard.ppm", 360, 206, "3 1 820 true true"),
         ("ui_responsive_transaction_preview", "raven-responsive-transaction.ppm", 460, 190, "2 true 750 true"),
         ("tilemap_preview", "raven-tilemap.ppm", 320, 200, "256 4800 true"),
+        ("world_sprite_preview", "raven-world-sprites.ppm", 320, 220, "12 true"),
         ("camera2_preview", "raven-camera2.ppm", 240, 160, "[80, 30] true"),
         ("animation_preview", "raven-animation.ppm", 280, 144, "3 0 true"),
         ("tilemap_query_preview", "raven-tilemap-query.ppm", 208, 144, "8 2 true"),

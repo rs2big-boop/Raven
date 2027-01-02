@@ -234,6 +234,16 @@ void blit_sprite_layers(Handle destination,std::span<const SourcedSprite>);
 // Positive degrees turn clockwise in screen coordinates about the center.
 struct RotatedSprite {Sprite sprite;double degrees=0;};
 void blit_rotated_sprites(Handle destination,Handle source,std::span<const RotatedSprite>);
+// A world-space center/size and clockwise angle, projected by the
+// destination's independent Camera2. Raster dimensions round to pixels.
+struct WorldSprite {
+    int sx,sy,sw,sh;
+    Vec2 center;
+    double width,height,degrees;
+    std::uint8_t opacity=255;
+    bool flip_x=false,flip_y=false;
+};
+std::size_t blit_world_sprites(Handle destination,Handle source,std::span<const WorldSprite>);
 
 // Retained compact rectangular tile map: indices are row-major atlas cells,
 // -1 denotes empty. The caller owns the borrowed atlas canvas.

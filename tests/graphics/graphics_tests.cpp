@@ -5657,3 +5657,42 @@ TEST(GraphicsTest, Camera2ScriptMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[160, 40] [80, 30]\n[[120, 80], [160, 40]] [[100, 50], [80, 30]]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, WorldSpritesMatchProjectedRotatedBatchAndRejectAtomically){
+    auto atlas=gfx::canvas(4,4),a=gfx::canvas(100,80),b=gfx::canvas(100,80);
+    gfx::clear(atlas,{120,70,200,190});gfx::pixel(atlas,0,0,{250,10,30,255});
+    gfx::set_camera2(a,{{10,20},2,90});
+    std::vector<gfx::WorldSprite> world{
+        {0,0,4,4,{10,20},6,9,30,210,true,false},
+        {0,0,4,4,{15,17},13,6,-75,160,false,true},
+        {0,0,4,4,{500,500},8,8,0,255},
+        {0,0,4,4,{0,0},0.01,0.01,0,255}};
+    gfx::clear(a,{20,25,30,120});gfx::clear(b,{20,25,30,120});
+    const auto rev=gfx::canvas_revision(a);
+    EXPECT_EQ(gfx::blit_world_sprites(a,atlas,world),2u);
+    EXPECT_EQ(gfx::canvas_revision(a),rev+1);
+    std::vector<gfx::RotatedSprite> reference;
+    for(size_t i=0;i<2;++i){const auto& w=world[i];const auto p=gfx::project2(a,w.center);
+        const int width=static_cast<int>(std::lround(w.width*2)),height=static_cast<int>(std::lround(w.height*2));
+        reference.push_back({{w.sx,w.sy,w.sw,w.sh,static_cast<int>(std::lround(p.x-width*0.5)),static_cast<int>(std::lround(p.y-height*0.5)),width,height,w.opacity,w.flip_x,w.flip_y},w.degrees+90});
+    }
+    gfx::blit_rotated_sprites(b,atlas,reference);
+    for(int y=0;y<80;++y)for(int x=0;x<100;++x)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    const auto before=gfx::canvas_revision(a);world.push_back({0,0,4,4,{0,0},-1,3,0,255});
+    EXPECT_THROW(gfx::blit_world_sprites(a,atlas,world),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(a),before);
+    for(auto h:{a,b,atlas})gfx::close(h);
+}
+
+TEST(GraphicsTest, WorldSpritesScriptMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let c=gfx_canvas(100,80);gfx_camera2(c,[0,0],2,90);let a=gfx_canvas(1,1);gfx_clear(a,200,100,50);
+        println(gfx_blit_world_sprites(c,a,[[0,0,1,1,0,0,4,3,0,255],[0,0,1,1,1000,1000,4,3,0,255]]),gfx_get_pixel(c,50,40));
+        gfx_close(a);gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"1 [200, 100, 50]\n");EXPECT_EQ(ast.str(),out.str());
+}

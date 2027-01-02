@@ -872,3 +872,16 @@ points under one view lock, useful for picking, editor guides and world
 coordinates. The camera survives canvas resizing and uses the new viewport
 center. It does not alter pixels or implicitly transform existing sprite/UI
 operations; pass the projected positions to those APIs explicitly.
+
+
+`gfx_blit_world_sprites(canvas,atlas,commands)` projects a batch through
+the destination's Camera2 and uses the exact rotated atlas sampler.
+Each command is `[sx,sy,sw,sh,world_cx,world_cy,world_width,world_height,
+angle,opacity]` with optional two flips. Camera zoom scales sprite size
+and the camera's clockwise angle adds to sprite angle. Geometry rounds
+to the nearest integer raster dimensions and origin; projected dimensions
+over 4096 pixels are rejected, subpixel dimensions rounding to zero are
+skipped. Conservative bounds cull offscreen sprites. All input is
+validated before raster mutation and the existing covered-area budget
+applies. The result counts projected candidates submitted to the sampler,
+not actual nontransparent pixels.

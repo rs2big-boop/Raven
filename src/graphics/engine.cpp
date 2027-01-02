@@ -2261,11 +2261,8 @@ RasterRotation sprite_rotation(const Canvas& d,const RotatedSprite& item){
     return {c,si,cx2,cy2,clip};
 }
 }
-void blit_rotated_sprites(Handle dst,Handle src,std::span<const RotatedSprite> sprites){
-    if(sprites.size()>max_sprite_commands)throw std::runtime_error("Rotated sprite batch capacity exceeded.");
-    auto& e=engine();std::lock_guard lock(e.mutex);
-    auto& d=e.get(dst);const auto& source=e.get(src);
-    if(dst==src)throw std::runtime_error("Rotated sprite batch requires distinct canvases.");
+namespace {
+void blit_rotated_sprites_locked(Canvas& d,const Canvas& source,std::span<const RotatedSprite> sprites){
     std::uint64_t pixels=0;
     // All input and candidate area budgets are checked before modifying
     // anything. No allocations or exceptions are needed in the raster loop.
@@ -2332,6 +2329,13 @@ void blit_rotated_sprites(Handle dst,Handle src,std::span<const RotatedSprite> s
     }
     if(damage)d.mark_ui(damage);
 }
+}
+void blit_rotated_sprites(Handle dst,Handle src,std::span<const RotatedSprite> sprites){
+    if(sprites.size()>max_sprite_commands)throw std::runtime_error("Rotated sprite batch capacity exceeded.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& d=e.get(dst);const auto& source=e.get(src);
+    if(dst==src)throw std::runtime_error("Rotated sprite batch requires distinct canvases.");
+    blit_rotated_sprites_locked(d,source,sprites);
+}
 namespace {
 Vec2 transform_camera2(const Canvas& canvas,Vec2 p,bool inverse){
     if(!std::isfinite(p.x)||!std::isfinite(p.y))throw std::runtime_error("2D camera coordinates must be finite.");
@@ -2376,6 +2380,33 @@ std::vector<Vec2> project2_batch(Handle id,std::span<const Vec2> points,bool inv
     std::vector<Vec2> result;result.reserve(points.size());
     for(auto point:points)result.push_back(transform_camera2(c,point,inverse));
     return result;
+}
+std::size_t blit_world_sprites(Handle dst,Handle src,std::span<const WorldSprite> sprites){
+    if(sprites.size()>max_sprite_commands)throw std::runtime_error("World sprite batch capacity exceeded.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& d=e.get(dst);const auto& source=e.get(src);
+    if(dst==src)throw std::runtime_error("World sprite batch requires distinct canvases.");
+    std::vector<RotatedSprite> projected;projected.reserve(std::min<std::size_t>(sprites.size(),1024));
+    const auto camera_angle=std::remainder(d.camera2.angle_degrees,360.0);
+    for(const auto& w:sprites){
+        validate_sprite(source,{w.sx,w.sy,w.sw,w.sh,0,0,1,1,w.opacity});
+        if(!std::isfinite(w.width)||!std::isfinite(w.height)||w.width<=0||w.height<=0||
+           !std::isfinite(w.degrees)||std::abs(w.degrees)>1e9)
+            throw std::runtime_error("World sprite requires positive finite size and finite angle.");
+        const auto center=transform_camera2(d,w.center,false);
+        const auto width=w.width*d.camera2.zoom,height=w.height*d.camera2.zoom;
+        if(!std::isfinite(width)||!std::isfinite(height)||width>4096||height>4096)
+            throw std::runtime_error("Projected sprite size exceeds 4096 pixels.");
+        const int iw=static_cast<int>(std::lround(width)),ih=static_cast<int>(std::lround(height));
+        if(!iw||!ih||!w.opacity)continue;
+        // Conservative circular bound covers rotation and half-pixel rounding.
+        const auto radius=std::hypot(static_cast<double>(iw),static_cast<double>(ih))*0.5+2.0;
+        if(center.x< -radius||center.x>d.width+radius||center.y< -radius||center.y>d.height+radius)continue;
+        const int x=static_cast<int>(std::lround(center.x-iw*0.5)),y=static_cast<int>(std::lround(center.y-ih*0.5));
+        const auto angle=std::remainder(std::remainder(w.degrees,360.0)+camera_angle,360.0);
+        projected.push_back({{w.sx,w.sy,w.sw,w.sh,x,y,iw,ih,w.opacity,w.flip_x,w.flip_y},angle});
+    }
+    blit_rotated_sprites_locked(d,source,projected);
+    return projected.size();
 }
 void set_camera(Handle id,const Camera& camera) {
     View view=make_view(camera);
