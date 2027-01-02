@@ -5987,3 +5987,27 @@ TEST(GraphicsTest, AntialiasedEllipseBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[80, 160, 240, 191] [0, 0, 0, 0]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, AntialiasedRoundedRectMatchesCircleAndRectExtremes){
+    auto a=gfx::canvas(25,25),b=gfx::canvas(25,25);
+    const gfx::Color bg{20,30,40,120},fg{110,160,210,190};gfx::clear(a,bg);gfx::clear(b,bg);
+    gfx::rounded_rectangle_aa(a,2,3,20,20,10,fg);gfx::ellipse_aa(b,2,3,20,20,fg);
+    for(int y=0;y<25;++y)for(int x=0;x<25;++x)EXPECT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    gfx::rounded_rectangle_aa(a,0,0,4,3,0,{10,20,30,255});EXPECT_EQ(gfx::get_pixel(a,0,0),(gfx::Color{10,20,30,255}));
+    auto rev=gfx::canvas_revision(a);gfx::rounded_rectangle_aa(a,0,0,4096,4096,10,{1,2,3,0});
+    gfx::rounded_rectangle_aa(a,std::numeric_limits<int>::min(),0,4096,4,10,fg);
+    EXPECT_THROW(gfx::rounded_rectangle_aa(a,0,0,1,1,-1,fg),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, AntialiasedRoundedRectBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+       let c=gfx_canvas(7,5);gfx_clear_rgba(c,0,0,0,0);
+       gfx_rounded_rect_aa_rgba(c,0,0,7,5,2,20,50,90,255);
+       println(gfx_get_pixel_rgba(c,0,0),gfx_get_pixel_rgba(c,3,2),gfx_get_pixel_rgba(c,6,4));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[20, 50, 90, 96] [20, 50, 90, 255] [20, 50, 90, 96]\n");EXPECT_EQ(ast.str(),out.str());
+}

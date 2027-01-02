@@ -1085,3 +1085,13 @@ ellipse/circle, not GPU multisampling. Coverage scales the source
 alpha, preserving destination alpha when compositing. Zero-alpha and
 fully clipped draws do not advance the revision. Dimensions are
 1..4096. The non-AA replacement primitive remains unchanged.
+
+`gfx_rounded_rect_aa_rgba(canvas,x,y,width,height,radius,r,g,b,a)`
+(helper `graphics_blend_rounded_rect`) uses the same 4x4 sampled
+source-over raster path as the antialiased ellipse, with circular
+corners. Dimensions are 1..4096 and radius clamps to half the shorter
+side. Radius zero blends a regular rectangle. Full interior spans are
+fast, only edge pixels need coverage estimation, and zero-alpha or
+clipped draws do not dirty the surface. This makes smooth transparent
+panel or button skins without changing the existing retained UI style
+or non-AA replacement primitives.
