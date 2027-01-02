@@ -1,0 +1,35 @@
+// Self-contained disclosure sections for AST, VM and standalone.
+
+// Collapsible section retains body state without taking layout space when hidden.
+fn graphics_ui_disclosure_create(tree,parent,label,expanded) {
+    if type(label)!="string"||len(label)<1||len(label)>256||type(expanded)!="bool" {panic("Disclosure needs a label of 1..256 bytes and boolean expanded state");}
+    let group=gfx_ui_add(tree,parent,["column",0,0,0,0,4]);
+    let header=gfx_ui_add(tree,group,["leaf",0,32,0,0,0]);
+    gfx_ui_widget(tree,header,["disclosure",label,true,expanded]);
+    let body=gfx_ui_add(tree,group,["column",0,0,0,8,6]);gfx_ui_widget(tree,body,["panel","",true,false]);
+    gfx_ui_set_shown(tree,body,expanded);
+    return {"tree":tree,"group":group,"header":header,"body":body,"expanded":expanded};
+}
+fn graphics_ui_disclosure_set(section,expanded) {
+    if type(expanded)!="bool" {panic("Disclosure expanded state must be boolean");}
+    let changed=section.expanded!=expanded;
+    gfx_ui_set_checked(section.tree,section.header,expanded);gfx_ui_set_shown(section.tree,section.body,expanded);
+    section.expanded=expanded;return changed;
+}
+fn graphics_ui_disclosure_dispatch(section,event) {
+    let activated=false;
+    if map_has_key(event,"activations") {
+        for activation in event.activations {if activation[0]==section.header {activated=true;}}
+    }else if map_has_key(event,"activated") {activated=event.activated==section.header;}
+    if !activated {return false;}
+    return graphics_ui_disclosure_set(section,gfx_ui_checked(section.tree,section.header));
+}
+
+let t=gfx_ui_create(["column",0,0,0,12,8]);let title=gfx_ui_add(t,0,["leaf",0,40,0,0,0]);gfx_ui_widget(t,title,["label","Raven Studio / Preferences",true,false]);
+let display=graphics_ui_disclosure_create(t,0,"Display settings",true);let audio=graphics_ui_disclosure_create(t,0,"Audio settings",false);
+let label=gfx_ui_add(t,display.body,["leaf",0,24,0,0,0]);gfx_ui_widget(t,label,["label","Display name",true,false]);let field=gfx_ui_add(t,display.body,["leaf",0,36,0,0,0]);gfx_ui_widget(t,field,["text","Studio",true,false]);let slider=gfx_ui_add(t,display.body,["leaf",0,44,0,0,0]);gfx_ui_widget(t,slider,["slider","Brightness",true,false]);gfx_ui_set_number(t,slider,650);
+let volume=gfx_ui_add(t,audio.body,["leaf",0,40,0,0,0]);gfx_ui_widget(t,volume,["slider","Volume",true,false]);gfx_ui_set_number(t,volume,500);
+gfx_ui_layout(t,560,360);let before=gfx_ui_rect(t,display.body);println(gfx_ui_shown(t,display.body),gfx_ui_shown(t,audio.body),before[3]>0);
+gfx_ui_set_value(t,field,"Raven Studio");gfx_ui_set_focus(t,display.header,false);let event=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[10,0,0,""]]});println(graphics_ui_disclosure_dispatch(display,event),display.expanded);gfx_ui_layout(t,560,360);
+println(gfx_ui_rect(t,display.body)[3],gfx_ui_value(t,field));println(graphics_ui_disclosure_set(display,true));gfx_ui_layout(t,560,360);
+println(gfx_ui_value(t,field),gfx_ui_number(t,slider));let c=gfx_canvas(560,360);gfx_ui_render(t,c,true);println(gfx_save_ppm(c,"raven-disclosures.ppm"));gfx_ui_close(t);gfx_close(c);

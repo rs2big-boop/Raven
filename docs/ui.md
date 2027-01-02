@@ -916,3 +916,22 @@ widgets and values; hidden page geometry takes no layout space.
 tab in an ordered event result or a legacy summary and returns whether the
 active page changed. As with other visibility changes, call layout again
 after selection and before geometry queries or render. The caller owns the tree; close it when finished with `gfx_ui_close(tabs.tree)`. No per-node paint storage increase.
+
+### Collapsible sections and disclosure controls
+
+The native widget kind `"disclosure"` is an independent checkable header
+that paints a right-pointing triangle when closed and a downward triangle
+when open. Pointer, Space and Enter toggle its checked state. It is
+focusable, supports disabling and does not join radio or tab groups.
+The indicator is clipped with the rest of the retained widget, and
+does not enlarge ordinary paint records.
+
+`graphics_ui_disclosure_create(tree,parent,label,expanded)` adds a header
+and body column in a caller-owned layout. Populate `section.body`.
+`graphics_ui_disclosure_set(section,expanded)` updates the header and
+body visibility, retaining the child widgets and their values.
+`graphics_ui_disclosure_dispatch(section,event)` synchronizes body
+visibility after an ordered or legacy activation; multiple activations
+use final native checked state. Layout again before querying geometry or
+rendering after visibility changes. A hidden body does not occupy layout
+space or keyboard focus; the caller still owns the tree.

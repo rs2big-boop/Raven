@@ -1523,9 +1523,10 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
            p.text_align>UiTextAlign::Right||
            (p.text_align!=UiTextAlign::Left&&(p.caret>=0||p.selection_begin!=p.selection_end||p.text_scroll))||
            p.range_kind>UiRangeKind::Progress||p.range_value>ui_range_max||
-           (p.radio&&(p.checkbox||p.tab||p.caret>=0||p.selection_begin!=p.selection_end))||
-           (p.tab&&(p.checkbox||p.caret>=0||p.selection_begin!=p.selection_end))||
-           (p.range_kind!=UiRangeKind::None&&(p.checkbox||p.radio||p.tab||p.caret>=0||p.selection_begin!=p.selection_end))||
+           (p.radio&&(p.checkbox||p.tab||p.disclosure||p.caret>=0||p.selection_begin!=p.selection_end))||
+           (p.tab&&(p.checkbox||p.disclosure||p.caret>=0||p.selection_begin!=p.selection_end))||
+           (p.disclosure&&(p.checkbox||p.caret>=0||p.selection_begin!=p.selection_end))||
+           (p.range_kind!=UiRangeKind::None&&(p.checkbox||p.radio||p.tab||p.disclosure||p.caret>=0||p.selection_begin!=p.selection_end))||
            p.text_scroll<0||p.text_scroll>1048576||(p.font&&!detail::single_line_utf8(p.text)))
             throw std::runtime_error("Invalid UI paint command.");
         if(p.font&&p.selection_begin<p.selection_end&&
@@ -1641,6 +1642,19 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
                 if(!p.checked&&side>2)clipped_rect(bx+1,by+1,side-2,side-2,p.background);
             }
             text_x=bx+side+4;
+        }
+        if(p.disclosure&&p.width>=14&&p.height>=14){
+            // Compact 9x9 directional triangle, clipped like all UI paint.
+            // No geometry allocations; the same indicator works with any font.
+            const int bx=p.x+5,by=p.y+(p.height-9)/2;
+            const auto mix=[](int a,int b){return static_cast<std::uint8_t>((a+b)/2);};
+            const Color color=p.range_enabled?p.accent:Color{mix(p.accent.r,p.background.r),mix(p.accent.g,p.background.g),mix(p.accent.b,p.background.b)};
+            for(int i=0;i<5;++i){
+                const int width=9-2*i;
+                if(p.checked)clipped_rect(bx+i,by+2+i,width,1,color);
+                else clipped_rect(bx+2+i,by+i,1,width,color);
+            }
+            text_x=bx+13;
         }
         // Keep the default path identical and avoid measuring left-aligned
         // text. Align relative to the raw widget (not its scissor), so a

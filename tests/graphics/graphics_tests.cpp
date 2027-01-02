@@ -4889,3 +4889,26 @@ TEST(GraphicsTest, RetainedMeshInstanceBatchScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[200, 100, 60]\n[90, 150, 220]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, DisclosureWidgetIndependentToggleAndRetainedContent){
+    namespace u=gfx::ui;auto t=u::create({u::Direction::Column,0,0,0,0,4}),c=gfx::canvas(160,128);
+    auto header=u::add(t,0,{u::Direction::Leaf,0,34,0,0,0}),body=u::add(t,0,{u::Direction::Column,0,0,0,8,4}),field=u::add(t,body,{u::Direction::Leaf,0,28,0,0,0}),other=u::add(t,0,{u::Direction::Leaf,0,34,0,0,0});
+    u::widget(t,header,{u::WidgetKind::Disclosure,"Details",true,false});u::widget(t,body,{u::WidgetKind::Panel,"",true,false});u::widget(t,field,{u::WidgetKind::TextField,"Saved value",true,false});u::widget(t,other,{u::WidgetKind::Disclosure,"Other",true,true});
+    u::set_shown(t,body,false);u::layout(t,160,128);EXPECT_FALSE(u::checked(t,header));EXPECT_TRUE(u::checked(t,other));EXPECT_EQ(u::rect(t,body).height,0);
+    ASSERT_TRUE(u::set_focus(t,header,false));u::render(t,c,true);gfx::Color accent{82,201,211};EXPECT_EQ(gfx::get_pixel(c,7,12),accent);EXPECT_NE(gfx::get_pixel(c,13,14),accent);
+    gfx::UiInputEvent activate{gfx::UiAction::Activate};auto event=u::dispatch_events(t,0,0,std::span<const gfx::UiInputEvent>(&activate,1));ASSERT_EQ(event.activations.size(),1u);EXPECT_EQ(event.activations[0].id,header);EXPECT_TRUE(event.activations[0].checked);EXPECT_TRUE(u::checked(t,other));
+    ASSERT_TRUE(u::set_shown(t,body,true));u::layout(t,160,128);u::render(t,c,false);EXPECT_EQ(gfx::get_pixel(c,5,14),accent);EXPECT_NE(gfx::get_pixel(c,5,12),accent);
+    ASSERT_TRUE(u::set_focus(t,field,false));ASSERT_TRUE(u::set_value(t,field,"Edited"));ASSERT_TRUE(u::set_checked(t,header,false));ASSERT_TRUE(u::set_shown(t,body,false));u::layout(t,160,128);EXPECT_NE(u::focused(t),field);EXPECT_EQ(u::value(t,field),"Edited");
+    u::set_enabled(t,header,false);EXPECT_FALSE(u::set_focus(t,header,false));u::set_enabled(t,header,true);ASSERT_TRUE(u::set_focus(t,header,false));
+    gfx::UiInputEvent twice[]{activate,activate};event=u::dispatch_events(t,0,0,twice);ASSERT_EQ(event.activations.size(),2u);EXPECT_TRUE(event.activations[0].checked);EXPECT_FALSE(event.activations[1].checked);EXPECT_FALSE(u::checked(t,header));EXPECT_TRUE(u::checked(t,other));EXPECT_EQ(u::stats(t).radio_groups,0u);
+    u::close(t);gfx::close(c);
+}
+TEST(GraphicsTest, DisclosureWidgetScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,4]);let a=gfx_ui_add(t,0,["leaf",0,34,0,0,0]);let b=gfx_ui_add(t,0,["leaf",0,34,0,0,0]);
+        gfx_ui_widget(t,a,["disclosure","Details",true,false]);gfx_ui_widget(t,b,["disclosure","Other",true,true]);gfx_ui_layout(t,120,80);
+        gfx_ui_set_focus(t,a,false);let e=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[10,0,0,""],[10,0,0,""]]});
+        println(len(e.activations),e.activations[0][1],e.activations[1][1],gfx_ui_checked(t,a),gfx_ui_checked(t,b));gfx_ui_close(t);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(statements));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"2 true false false true\n");EXPECT_EQ(ast.str(),out.str());
+}

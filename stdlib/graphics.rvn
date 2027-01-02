@@ -338,3 +338,28 @@ fn graphics_mesh4_draw_lit(canvas,mesh,scale,angles,translation,distance,light,a
 
 fn graphics_mesh3_draw_batch(canvas,mesh,instances) { gfx_mesh3_draw_batch(canvas,mesh,instances); }
 fn graphics_mesh_tex3_draw_batch(canvas,texture,mesh,instances) { gfx_mesh_tex3_draw_batch(canvas,texture,mesh,instances); }
+
+// Collapsible section retains body state without taking layout space when hidden.
+fn graphics_ui_disclosure_create(tree,parent,label,expanded) {
+    if type(label)!="string"||len(label)<1||len(label)>256||type(expanded)!="bool" {panic("Disclosure needs a label of 1..256 bytes and boolean expanded state");}
+    let group=gfx_ui_add(tree,parent,["column",0,0,0,0,4]);
+    let header=gfx_ui_add(tree,group,["leaf",0,32,0,0,0]);
+    gfx_ui_widget(tree,header,["disclosure",label,true,expanded]);
+    let body=gfx_ui_add(tree,group,["column",0,0,0,8,6]);gfx_ui_widget(tree,body,["panel","",true,false]);
+    gfx_ui_set_shown(tree,body,expanded);
+    return {"tree":tree,"group":group,"header":header,"body":body,"expanded":expanded};
+}
+fn graphics_ui_disclosure_set(section,expanded) {
+    if type(expanded)!="bool" {panic("Disclosure expanded state must be boolean");}
+    let changed=section.expanded!=expanded;
+    gfx_ui_set_checked(section.tree,section.header,expanded);gfx_ui_set_shown(section.tree,section.body,expanded);
+    section.expanded=expanded;return changed;
+}
+fn graphics_ui_disclosure_dispatch(section,event) {
+    let activated=false;
+    if map_has_key(event,"activations") {
+        for activation in event.activations {if activation[0]==section.header {activated=true;}}
+    }else if map_has_key(event,"activated") {activated=event.activated==section.header;}
+    if !activated {return false;}
+    return graphics_ui_disclosure_set(section,gfx_ui_checked(section.tree,section.header));
+}

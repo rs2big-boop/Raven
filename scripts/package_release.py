@@ -139,6 +139,8 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
     shutil.copytree(examples, project / "examples" / "graphics")
     source.write_text('import "stdlib/graphics";\nlet t=gfx_ui_create(["column",0,0,0,0,0]);let tabs=graphics_ui_tabs_create(t,["A","B"],0);println(graphics_ui_tabs_select(tabs,1),tabs.active,gfx_ui_shown(t,tabs.pages[0]),gfx_ui_shown(t,tabs.pages[1]));gfx_ui_close(t);\n',encoding="utf-8")
     run([raven,"run",source],cwd=work,env=no_font,expected="true 1 false true")
+    source.write_text('import "stdlib/graphics";\nlet t=gfx_ui_create(["column",0,0,0,0,0]);let section=graphics_ui_disclosure_create(t,0,"Details",false);println(graphics_ui_disclosure_set(section,true),section.expanded,gfx_ui_shown(t,section.body));gfx_ui_close(t);\n',encoding="utf-8")
+    run([raven,"run",source],cwd=work,env=no_font,expected="true true true")
     cases = (
         ("rotated_atlas_preview", "raven-rotated-atlas.ppm", 620, 300, "[0, 0, 0, 0]\ntrue"),
         ("sprite_atlas_preview", "raven-sprite-atlas.ppm", 520, 240, "[0, 0, 0, 0] [76, 101, 236, 185]\ntrue"),
@@ -160,6 +162,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("physics_broadphase_preview", "raven-broadphase.ppm", 460, 260, "[[0, 1], [4, 5], [7, 8]]\n[[0, 1]] []\ntrue"),
         ("physics_bounce", "raven-physics-bounce.ppm", 720, 440, "2\n0.5\n[0, 0, 0, -1]\ntrue"),
         ("sphere_collision_preview", "raven-sphere-collision.ppm", 480, 320, "376 208\n[-340, 0]\n0.5 [0, 0, 0, -1]\ntrue"),
+        ("ui_disclosure_preview", "raven-disclosures.ppm", 560, 360, "true false true\ntrue false\n0 Raven Studio\ntrue\nRaven Studio 650\ntrue"),
         ("ui_tabs_preview", "raven-tabs.ppm", 640, 340, "true 1\nfalse true false\ntrue\ntrue\nRaven Studio true 680\ntrue"),
         ("ui_numeric_batch_preview", "raven-numeric-batch.ppm", 580, 300, "8\ntrue\n0\nfalse\n2\n100 870\ntrue\ntrue"),
         ("ui_child_alignment_preview", "raven-child-alignment.ppm", 620, 310, "[20, 68, 188, 30] [216, 80, 188, 38] [412, 101, 188, 30]\ntrue\n[412, 84, 188, 30]\ntrue"),
