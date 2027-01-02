@@ -267,6 +267,8 @@ struct Sprite {
 inline constexpr std::size_t max_sprite_commands=65536;
 inline constexpr std::uint64_t max_sprite_batch_pixels=64ull*1024*1024;
 void blit_sprites(Handle destination,Handle source,std::span<const Sprite>);
+// Opt-in pixel-center bilinear scaling with premultiplied filtering.
+void blit_sprites_smooth(Handle destination,Handle source,std::span<const Sprite>);
 // Ordered sprite commands from different source atlases. Validation and
 // pixel budget cover the whole batch, including invisible commands.
 struct SourcedSprite {Handle source;Sprite sprite;};

@@ -1549,12 +1549,12 @@ void Interpreter::register_builtins() {
         return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
             Value(static_cast<double>(c.r)),Value(static_cast<double>(c.g)),Value(static_cast<double>(c.b)),Value(static_cast<double>(c.a))}));
     });
-    def("gfx_blit_sprites",3,[gfx_handle,gfx_coord,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
-        if(!a[2].is_array()||!a[2].as_array())
+    const auto gfx_sprite_commands=[gfx_coord,gfx_int,ui_bool](const Value& commands){
+        if(!commands.is_array()||!commands.as_array())
             throw std::runtime_error("Sprite batch expects a bounded array of sprite commands.");
         std::vector<Value> entries;
         {
-            const auto outer=a[2].as_array();
+            const auto outer=commands.as_array();
             std::lock_guard lock(concurrency::ContainerLock::get_mutex(outer.get()));
             if(outer->size()>graphics::max_sprite_commands)
                 throw std::runtime_error("Sprite batch capacity exceeded.");
@@ -1575,7 +1575,13 @@ void Interpreter::register_builtins() {
                 static_cast<std::uint8_t>(gfx_int(row[8],"opacity",0,255)),
                 row.size()==11&&ui_bool(row[9]),row.size()==11&&ui_bool(row[10])});
         }
-        graphics::blit_sprites(gfx_handle(a[0]),gfx_handle(a[1]),sprites);return Value();
+        return sprites;
+    };
+    def("gfx_blit_sprites",3,[gfx_handle,gfx_sprite_commands](Interpreter&,const std::vector<Value>& a)->Value{
+        graphics::blit_sprites(gfx_handle(a[0]),gfx_handle(a[1]),gfx_sprite_commands(a[2]));return Value();
+    });
+    def("gfx_blit_sprites_smooth",3,[gfx_handle,gfx_sprite_commands](Interpreter&,const std::vector<Value>& a)->Value{
+        graphics::blit_sprites_smooth(gfx_handle(a[0]),gfx_handle(a[1]),gfx_sprite_commands(a[2]));return Value();
     });
     def("gfx_blit_sprite_layers",2,[gfx_handle,gfx_coord,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
         const auto entries=graphics::script_input::bounded(a[1],graphics::max_sprite_commands,"Sprite layers expect a bounded array.");

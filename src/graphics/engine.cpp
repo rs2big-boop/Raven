@@ -1709,8 +1709,9 @@ UiFilterAxis ui_filter_axis(int offset,int dst_size,int src_size){
     const auto fraction=static_cast<std::uint64_t>(((numerator%den)*std::int64_t(ui_filter_one)+den/2)/den);
     return {first,first+1,fraction};
 }
-void blend_filtered_ui_image(const Canvas& source,UiImageRegion region,UiFilterAxis x,UiFilterAxis y,
-                             std::uint8_t opacity,Color& dst){
+struct FilteredSample {std::uint64_t a,r,g,b;};
+constexpr auto filter_den=ui_filter_one*ui_filter_one*255*255;
+FilteredSample sample_filtered_image(const Canvas& source,UiImageRegion region,UiFilterAxis x,UiFilterAxis y){
     const auto* row0=source.pixels.data()+static_cast<std::size_t>(region.y+y.first)*source.width+region.x;
     const auto* row1=source.pixels.data()+static_cast<std::size_t>(region.y+y.second)*source.width+region.x;
     const std::array<Color,4> sample{row0[x.first],row0[x.second],row1[x.first],row1[x.second]};
@@ -1722,15 +1723,20 @@ void blend_filtered_ui_image(const Canvas& source,UiImageRegion region,UiFilterA
         const auto alpha=weights[i]*sample[i].a;a+=alpha;
         r+=alpha*sample[i].r;g+=alpha*sample[i].g;b+=alpha*sample[i].b;
     }
-    // Filter premultiplied channels then composite over the opaque UI
-    // surface. Invisible colored texels do not contribute RGB (no halo).
-    // Q16×Q16 weights bound every intermediate below 2^57.
-    constexpr auto den=ui_filter_one*ui_filter_one*255*255;
-    const auto remain=den-a*opacity;
+    return {a,r,g,b};
+}
+void blend_filtered_opaque(FilteredSample sample,std::uint8_t opacity,Color& dst){
+    // Filter premultiplied channels before compositing. Invisible colored
+    // texels do not contribute RGB, and UI paint remains opaque.
+    const auto remain=filter_den-sample.a*opacity;
     const auto mix=[&](std::uint64_t premul,std::uint8_t old){
-        return static_cast<std::uint8_t>((premul*opacity+remain*old+den/2)/den);
+        return static_cast<std::uint8_t>((premul*opacity+remain*old+filter_den/2)/filter_den);
     };
-    dst={mix(r,dst.r),mix(g,dst.g),mix(b,dst.b),255};
+    dst={mix(sample.r,dst.r),mix(sample.g,dst.g),mix(sample.b,dst.b),255};
+}
+void blend_filtered_ui_image(const Canvas& source,UiImageRegion region,UiFilterAxis x,UiFilterAxis y,
+                             std::uint8_t opacity,Color& dst){
+    blend_filtered_opaque(sample_filtered_image(source,region,x,y),opacity,dst);
 }
 UiImageRegion checked_image_region(const Canvas& source,UiImageRegion region){
     if(region==UiImageRegion{})return {0,0,source.width,source.height};
@@ -2480,6 +2486,39 @@ void raster_sprite(Canvas& d,const Canvas& source,const Sprite& s,SpriteClip cli
             }
         }
 }
+void blend_filtered_sprite(FilteredSample sample,std::uint8_t opacity,Color& dst){
+    const auto alpha=sample.a*opacity;
+    if(!alpha)return;
+    if(dst.a==255){blend_filtered_opaque(sample,opacity,dst);return;}
+    const auto remain=filter_den-alpha;
+    // Straight-alpha result from filtered premultiplied source-over.
+    // Even the maximum channel numerator plus rounding fits uint64.
+    static_assert(filter_den<=std::numeric_limits<std::uint64_t>::max()/(255*255+128));
+    const auto dest_alpha=static_cast<std::uint64_t>(dst.a)*remain;
+    const auto out_alpha=alpha*255+dest_alpha;
+    const auto rounded_alpha=static_cast<std::uint8_t>((out_alpha+filter_den/2)/filter_den);
+    if(!rounded_alpha)return; // no representable coverage; preserve destination
+    const auto mix=[&](std::uint64_t premul,std::uint8_t old){
+        return static_cast<std::uint8_t>((premul*opacity*255+dest_alpha*old+out_alpha/2)/out_alpha);
+    };
+    dst={mix(sample.r,dst.r),mix(sample.g,dst.g),mix(sample.b,dst.b),rounded_alpha};
+}
+void raster_sprite_smooth(Canvas& d,const Canvas& source,const Sprite& s,SpriteClip clip){
+    if(!s.opacity||clip.x0>=clip.x1||clip.y0>=clip.y1)return;
+    // Exact one-to-one sprites use the existing sampler and alpha rules.
+    if(s.sw==s.width&&s.sh==s.height){raster_sprite(d,source,s,clip);return;}
+    const UiImageRegion region{s.sx,s.sy,s.sw,s.sh};
+    for(int y=clip.y0;y<clip.y1;++y){
+        const int dy=y-s.y;
+        const auto sy=ui_filter_axis(s.flip_y?s.height-1-dy:dy,s.height,s.sh);
+        auto* out=d.pixels.data()+static_cast<std::size_t>(y)*d.width+clip.x0;
+        for(int x=clip.x0;x<clip.x1;++x){
+            const int dx=x-s.x;
+            const auto sx=ui_filter_axis(s.flip_x?s.width-1-dx:dx,s.width,s.sw);
+            blend_filtered_sprite(sample_filtered_image(source,region,sx,sy),s.opacity,*out++);
+        }
+    }
+}
 }
 namespace {
 template<class Inset>
@@ -2836,7 +2875,9 @@ void fill_polygon_aa(Handle id,std::span<const PolygonPoint> points,Color color)
     }
     if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
 }
-void blit_sprites(Handle dst,Handle src,std::span<const Sprite> sprites){
+namespace {
+template<bool Smooth>
+void blit_sprites_checked(Handle dst,Handle src,std::span<const Sprite> sprites){
     if(sprites.size()>max_sprite_commands)throw std::runtime_error("Sprite batch capacity exceeded.");
     auto& e=engine();std::lock_guard lock(e.mutex);
     auto& d=e.get(dst);const auto& source=e.get(src);
@@ -2847,8 +2888,14 @@ void blit_sprites(Handle dst,Handle src,std::span<const Sprite> sprites){
     }
     if(!damage)return;
     d.mark_ui(damage);
-    for(const auto& s:sprites)raster_sprite(d,source,s,sprite_clip(d,s));
+    for(const auto& s:sprites){
+        if constexpr(Smooth)raster_sprite_smooth(d,source,s,sprite_clip(d,s));
+        else raster_sprite(d,source,s,sprite_clip(d,s));
+    }
 }
+}
+void blit_sprites(Handle dst,Handle src,std::span<const Sprite> sprites){blit_sprites_checked<false>(dst,src,sprites);}
+void blit_sprites_smooth(Handle dst,Handle src,std::span<const Sprite> sprites){blit_sprites_checked<true>(dst,src,sprites);}
 void blit_sprite_layers(Handle dst,std::span<const SourcedSprite> sprites){
     if(sprites.size()>max_sprite_commands)throw std::runtime_error("Sprite layer batch capacity exceeded.");
     auto& e=engine();std::lock_guard lock(e.mutex);

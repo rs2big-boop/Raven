@@ -239,6 +239,7 @@ Raven's existing filesystem-read policy.
 | --- | --- |
 | `gfx_blit(dst,src,x,y,opacity)` | Legacy clipped sprite overlay, opaque destination RGB |
 | `gfx_blit_sprites(dst,src,sprites)` | Ordered atlas batch with source-over alpha, nearest scale and optional flips |
+| `gfx_blit_sprites_smooth(dst,src,sprites)` | Same batch with opt-in alpha-safe bilinear scaling |
 | `gfx_clear_rgba(canvas,r,g,b,a)` | Replace all framebuffer pixels including alpha |
 | `gfx_pixel_rgba(canvas,x,y,r,g,b,a)` | Replace one clipped RGBA pixel |
 | `gfx_get_pixel_rgba(canvas,x,y)` | Read all four channels |
@@ -1358,3 +1359,13 @@ camera, light, transforms and depth behavior. Set
 arrows rotate, Space changes ambient light, R resets, and Escape exits.
 The headless package test checks identical images through source, VM
 and standalone execution, plus resource cleanup.
+
+`gfx_blit_sprites_smooth(dst,src,sprites)` and
+`graphics_draw_sprites_smooth` use the same bounded ordered atlas batch
+as the nearest sprite API, but sample fixed-point pixel centers and
+interpolate premultiplied color and alpha before source-over compositing.
+The destination retains straight RGBA, including on transparent surfaces.
+Sampling is clamped to each source rectangle (no neighboring atlas bleed);
+flips, clipping, opacity, transaction validation and the shared covered
+pixel budget still apply. Exact one-to-one sprites retain the nearest
+path. No intermediate texture or per-pixel allocation is needed.

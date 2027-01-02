@@ -637,3 +637,5 @@ fn graphics_ui_choice_dispatch(choice,event){
 }
 
 fn graphics_mesh3_draw_batch_smooth_lit(canvas,mesh,instances,light,ambient){gfx_mesh3_draw_batch_smooth_lit(canvas,mesh,instances,light,ambient);}
+
+fn graphics_draw_sprites_smooth(canvas,atlas,commands){gfx_blit_sprites_smooth(canvas,atlas,commands);}
