@@ -454,3 +454,38 @@ fn graphics_save_png(canvas,path){return gfx_save_png(canvas,path);}
 
 fn graphics_png_available(){return gfx_png_available();}
 fn graphics_load_png(path){return gfx_load_png(path);}
+
+// Nine-slice image scaling for resizable panels/buttons. Corners retain
+// pixel dimensions unless the destination is too small; then compress the
+// two borders proportionally and collapse the center, without overlap.
+fn _graphics_nine_axis(total,before,after) {
+    let border=before+after;
+    if total>=border { return [before,total-border,after]; }
+    let a=floor(total*before/border);return [a,0,total-a];
+}
+fn graphics_draw_nine_slice(canvas,atlas,source,destination,borders,opacity=255) {
+    if type(source)!="array" || len(source)!=4 || type(destination)!="array" || len(destination)!=4 || type(borders)!="array" || len(borders)!=4 { panic("Nine-slice requires source, destination and border arrays of length four"); }
+    let sx=source[0];let sy=source[1];let sw=source[2];let sh=source[3];
+    let x=destination[0];let y=destination[1];let w=destination[2];let h=destination[3];
+    let l=borders[0];let t=borders[1];let r=borders[2];let b=borders[3];
+    if !_graphics_step_integer(sx,0,4095)||!_graphics_step_integer(sy,0,4095)||!_graphics_step_integer(sw,1,4096)||!_graphics_step_integer(sh,1,4096) { panic("Invalid nine-slice source"); }
+    if !_graphics_step_integer(w,1,4096)||!_graphics_step_integer(h,1,4096)||!_graphics_step_integer(x,-2147483648,2147483647-w+1)||!_graphics_step_integer(y,-2147483648,2147483647-h+1)||!_graphics_step_integer(opacity,0,255) { panic("Invalid nine-slice destination or opacity"); }
+    for let v in borders { if !_graphics_step_integer(v,0,4095) {panic("Invalid nine-slice border");} }
+    if l+r>=sw || t+b>=sh { panic("Nine-slice source must have a nonempty center"); }
+    let size=gfx_canvas_size(atlas);
+    if sx+sw>size[0] || sy+sh>size[1] { panic("Nine-slice source exceeds atlas"); }
+    let src_x=[l,sw-l-r,r];let src_y=[t,sh-t-b,b];
+    let dst_x=_graphics_nine_axis(w,l,r);let dst_y=_graphics_nine_axis(h,t,b);
+    let commands=[];let yy=0;let src_top=sy;let dst_top=y;
+    while yy<3 {
+        let xx=0;let src_left=sx;let dst_left=x;
+        while xx<3 {
+            if src_x[xx]>0 && src_y[yy]>0 && dst_x[xx]>0 && dst_y[yy]>0 {
+                push(commands,[src_left,src_top,src_x[xx],src_y[yy],dst_left,dst_top,dst_x[xx],dst_y[yy],opacity]);
+            }
+            src_left+=src_x[xx];dst_left+=dst_x[xx];xx+=1;
+        }
+        src_top+=src_y[yy];dst_top+=dst_y[yy];yy+=1;
+    }
+    gfx_blit_sprites(canvas,atlas,commands);
+}

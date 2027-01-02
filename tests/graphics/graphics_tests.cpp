@@ -5866,3 +5866,21 @@ TEST(GraphicsTest, OptionalPngLoadRoundTripsRgbaAndRejectsMalformedWithoutCanvas
     {std::ofstream f(bad,std::ios::binary);f.write(data.data(),12);}
     EXPECT_THROW(gfx::load_png(bad.string()),std::runtime_error);EXPECT_EQ(gfx::canvas_resources().count,before);gfx::close(c);
 }
+
+TEST(GraphicsTest, NineSliceResizesCornersAndRejectsInvalidSourceAtomically){
+    const std::string source=R"RVN(
+        import "stdlib/graphics";let a=gfx_canvas(3,3);let y=0;
+        while y<3{let x=0;while x<3{gfx_pixel(a,x,y,20+x*50,30+y*60,10);x+=1;}y+=1;}
+        let c=gfx_canvas(7,5);gfx_clear_rgba(c,0,0,0,0);
+        graphics_draw_nine_slice(c,a,[0,0,3,3],[0,0,7,5],[1,1,1,1],128);
+        println(gfx_get_pixel_rgba(c,0,0),gfx_get_pixel_rgba(c,3,2),gfx_get_pixel_rgba(c,6,4));
+        let errors=0;try{graphics_draw_nine_slice(c,a,[0,0,4,3],[0,0,7,5],[1,1,1,1]);}catch(e){errors+=1;}
+        try{graphics_draw_nine_slice(c,a,[0,0,3,3],[0,0,7,5],[2,1,1,1]);}catch(e){errors+=1;}
+        println(errors,gfx_get_pixel_rgba(c,3,2));
+        graphics_draw_nine_slice(c,a,[0,0,3,3],[0,0,1,1],[1,1,1,1]);
+        println(gfx_get_pixel_rgba(c,0,0));gfx_close(c);gfx_close(a);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream output;Interpreter i(output);i.interpret(stmts);
+    EXPECT_EQ(output.str(),"[20, 30, 10, 128] [70, 90, 10, 128] [120, 150, 10, 128]\n2 [70, 90, 10, 128]\n[120, 150, 10, 255]\n");
+}

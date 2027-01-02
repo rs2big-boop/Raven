@@ -996,3 +996,17 @@ Set `RAVEN_GARDEN_SMOKE=1` for the deterministic headless playthrough,
 or `=2` for a scripted native-window check; both produce a PNG and
 complete after 122 ticks with 3 flowers. The smoke test verifies identical
 output and image across the interpreter, serialized VM and standalone.
+
+### Nine-slice panels and button images
+
+Import `stdlib/graphics` and call
+`graphics_draw_nine_slice(canvas,atlas,[sx,sy,sw,sh],[x,y,w,h],[left,top,right,bottom],opacity=255)`.
+It scales a rectangular skin while preserving its corner sizes and stretching
+the edges/center. The source must have at least a one-pixel center in each
+axis; zero individual borders are allowed. If a destination is smaller than
+the two borders, the center collapses and borders shrink proportionally
+(the leading border rounds down). Every command is validated before the
+single sprite batch mutates the destination. The existing straight-alpha
+sprite composition, clipping and nearest-neighbor sampling apply. Source
+and destination must be different live canvases. This also supports transparent
+skins and is useful for custom resizable UI controls.
