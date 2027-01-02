@@ -646,3 +646,4 @@ fn graphics_set_texture_filter(canvas,filter){return gfx_set_texture_filter(canv
 fn graphics_texture_filter(canvas){return gfx_texture_filter(canvas);}
 
 fn graphics_camera_ray3(canvas,screen){return gfx_camera_ray3(canvas,screen);}
+fn graphics_surface_point3(canvas,x,y){return gfx_surface_point3(canvas,x,y);}

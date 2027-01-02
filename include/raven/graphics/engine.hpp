@@ -389,6 +389,8 @@ std::optional<CameraRay3> camera_ray3(Handle,Vec2 screen);
 // Read the nearest rasterized 3D/4D view depth; no value for a clear or
 // out-of-bounds pixel. 2D overlays do not modify the depth buffer.
 std::optional<double> depth_at(Handle,int x,int y);
+// Reconstruct the approximate visible position at the pixel center in one snapshot.
+std::optional<Vec3> surface_point3(Handle,int x,int y);
 void line3(Handle, Vec3, Vec3, Color);
 void triangle3(Handle, Vec3, Vec3, Vec3, Color);
 // Indexed triangles; all vertices/indices are validated before drawing.

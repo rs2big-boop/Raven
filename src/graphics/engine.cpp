@@ -3498,10 +3498,8 @@ std::optional<Vec3> project3(Handle id,Vec3 point) {
     if(p.z<c.view.near_plane||p.z>c.view.far_plane)return std::nullopt;
     return screen_space(c,p);
 }
-std::optional<Vec3> unproject3(Handle id,Vec3 screen) {
-    if(!std::isfinite(screen.x)||!std::isfinite(screen.y)||!std::isfinite(screen.z))
-        throw std::runtime_error("Screen coordinates and depth must be finite.");
-    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+namespace {
+std::optional<Vec3> unproject3_locked(const Canvas& c,Vec3 screen) {
     const auto& v=c.view;
     if(screen.z<v.near_plane||screen.z>v.far_plane)return std::nullopt;
     const double half_y=v.ortho_half_height>0?v.ortho_half_height:screen.z*v.tan_y;
@@ -3512,13 +3510,26 @@ std::optional<Vec3> unproject3(Handle id,Vec3 screen) {
     if(!valid_component(world.x)||!valid_component(world.y)||!valid_component(world.z))return std::nullopt;
     return world;
 }
-std::optional<double> depth_at(Handle id,int x,int y){
-    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+std::optional<double> depth_at_locked(const Canvas& c,int x,int y){
     if(x<0||y<0||x>=c.width||y>=c.height||c.depth.empty())return std::nullopt;
     const auto reciprocal=c.depth[static_cast<std::size_t>(y)*c.width+x];
     if(!(reciprocal>0)||!std::isfinite(reciprocal))return std::nullopt;
     // Float storage can round a sample just beyond a clipping plane.
     return std::clamp(1.0/static_cast<double>(reciprocal),c.view.near_plane,c.view.far_plane);
+}
+}
+std::optional<Vec3> unproject3(Handle id,Vec3 screen) {
+    if(!std::isfinite(screen.x)||!std::isfinite(screen.y)||!std::isfinite(screen.z))
+        throw std::runtime_error("Screen coordinates and depth must be finite.");
+    auto& e=engine();std::lock_guard lock(e.mutex);return unproject3_locked(e.get(id),screen);
+}
+std::optional<double> depth_at(Handle id,int x,int y){
+    auto& e=engine();std::lock_guard lock(e.mutex);return depth_at_locked(e.get(id),x,y);
+}
+std::optional<Vec3> surface_point3(Handle id,int x,int y){
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+    const auto depth=depth_at_locked(c,x,y);
+    return depth?unproject3_locked(c,{x+0.5,y+0.5,*depth}):std::nullopt;
 }
 void line3(Handle id,Vec3 a,Vec3 b,Color color) {
     validate(a);validate(b);

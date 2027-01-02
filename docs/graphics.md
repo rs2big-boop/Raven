@@ -127,6 +127,7 @@ raven --vm examples/graphics/cube3d_window.rvn
 | `gfx_project3(handle,[x,y,z])` | Screen `[x,y,view_z]`, or nil outside depth planes |
 | `gfx_unproject3(handle,[screen_x,screen_y,view_z])` | Inverse camera transform to world coordinates, or nil outside depth/world limits |
 | `gfx_depth_at(handle,x,y)` | Approximate view-space depth of nearest rasterized 3D/4D surface, or nil for empty/out-of-bounds pixels |
+| `gfx_surface_point3(handle,x,y)` | Approximate visible 3D world position at the pixel center, or nil |
 | `gfx_triangle3(handle,a,b,c,r,g,b)` | Depth-tested solid triangle |
 | `gfx_line3(handle,a,b,r,g,b)` | Clipped, depth-tested line |
 | `gfx_rotate3(point,axis,radians)` | Right-handed rotation about X=0, Y=1, Z=2 |
@@ -1430,3 +1431,18 @@ projected target unprojects to the same world intersection. Set
 `RAVEN_RAY_STUDIO_WINDOW=1` to move the cursor with the mouse inside
 either SDL viewport; R resets the cursor and Esc exits. The example
 does geometric ray/plane picking, not physical collision or GPU rendering.
+
+
+### Visible surface coordinates
+
+`gfx_surface_point3(canvas,x,y)` reads depth and camera state together, then
+reconstructs the world point at continuous screen position `[x+0.5,y+0.5]`.
+It returns `nil` for empty/out-of-bounds pixels or unrepresentable world
+coordinates; it does not change the canvas. This is useful for editor cursor
+placement on already-rendered geometry. The depth buffer stores approximate
+float reciprocal depth; lines are discrete samples and 4D geometry is returned
+in its projected 3D space, not original 4D coordinates. As with
+`gfx_depth_at`, 2D overlays leave the stored depth unchanged; clear, camera
+changes and resize reset it. For exact mesh-face intersection use the mesh
+picking API. The helper `graphics_surface_point3` is available from the
+graphics module.
