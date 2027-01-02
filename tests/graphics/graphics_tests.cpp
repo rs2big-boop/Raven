@@ -5292,6 +5292,38 @@ TEST(GraphicsTest, SpriteLayersMixedSourcesExactOrderAndAtomicValidation){
     EXPECT_THROW(gfx::blit_sprite_layers(big,many),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(big),0u);
     for(auto id:{a,b,atlas1,atlas2,big})gfx::close(id);
 }
+TEST(GraphicsTest, SpriteLayersMixedFiltersExactOrderAndAtomicValidation){
+    auto atlas1=gfx::canvas(17,13),atlas2=gfx::canvas(19,11),a=gfx::canvas(83,61),b=gfx::canvas(83,61);
+    std::mt19937 gen(129);
+    for(auto [id,w,h]:std::array<std::tuple<gfx::Handle,int,int>,2>{{{atlas1,17,13},{atlas2,19,11}}})
+        for(int y=0;y<h;++y)for(int x=0;x<w;++x)gfx::pixel(id,x,y,{(uint8_t)gen(),(uint8_t)gen(),(uint8_t)gen(),(uint8_t)gen()});
+    for(int frame=0;frame<24;++frame){
+        gfx::Color background{(uint8_t)gen(),(uint8_t)gen(),(uint8_t)gen(),(uint8_t)gen()};
+        gfx::clear(a,background);gfx::clear(b,background);
+        std::vector<gfx::SourcedSprite> items;for(int i=0;i<48;++i){
+            const bool first=gen()%2;const int w=first?17:19,h=first?13:11,sx=gen()%w,sy=gen()%h;
+            gfx::Sprite s{sx,sy,1+int(gen()%(w-sx)),1+int(gen()%(h-sy)),int(gen()%110)-25,int(gen()%90)-25,1+int(gen()%50),1+int(gen()%45),(uint8_t)gen(),bool(gen()%2),bool(gen()%2)};
+            const bool smooth=gen()%2;
+            items.push_back({first?atlas1:atlas2,s,smooth});
+            if(smooth)gfx::blit_sprites_smooth(b,items.back().source,std::span(&s,1));
+            else gfx::blit_sprites(b,items.back().source,std::span(&s,1));
+        }
+        const auto revision=gfx::canvas_revision(a);gfx::blit_sprite_layers(a,items);EXPECT_EQ(gfx::canvas_revision(a),revision+1);
+        for(int y=0;y<61;++y)for(int x=0;x<83;++x)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    }
+    const auto rev=gfx::canvas_revision(a);const auto sample=gfx::get_pixel(a,0,0);
+    const gfx::Sprite good{0,0,1,1,0,0,1,1},invisible{0,0,1,1,-100,0,1,1,0};
+    EXPECT_THROW(gfx::blit_sprite_layers(a,std::array{gfx::SourcedSprite{atlas1,good},gfx::SourcedSprite{a,invisible}}),std::runtime_error);
+    EXPECT_THROW(gfx::blit_sprite_layers(a,std::array{gfx::SourcedSprite{atlas1,good},gfx::SourcedSprite{999999,invisible}}),std::runtime_error);
+    gfx::Sprite bad=invisible;bad.sw=100;
+    EXPECT_THROW(gfx::blit_sprite_layers(a,std::array{gfx::SourcedSprite{atlas1,good},gfx::SourcedSprite{atlas2,bad,true}}),std::runtime_error);
+    gfx::blit_sprite_layers(a,std::array{gfx::SourcedSprite{atlas1,invisible},gfx::SourcedSprite{atlas2,invisible,true}});
+    EXPECT_EQ(gfx::canvas_revision(a),rev);EXPECT_EQ(gfx::get_pixel(a,0,0),sample);
+    auto big=gfx::canvas(2048,2048);std::vector<gfx::SourcedSprite> many(17,{atlas1,{0,0,1,1,0,0,2048,2048}});
+    for(size_t i=0;i<many.size();i+=2)many[i].source=atlas2;
+    EXPECT_THROW(gfx::blit_sprite_layers(big,many),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(big),0u);
+    for(auto id:{a,b,atlas1,atlas2,big})gfx::close(id);
+}
 TEST(GraphicsTest, SpriteLayersScriptMatchesSerializedVM){
     const std::string src=R"RVN(
         let a=gfx_canvas(1,1);let b=gfx_canvas(1,1);let c=gfx_canvas(2,1);
@@ -6754,4 +6786,19 @@ TEST(GraphicsTest, SmoothSpriteBatchBuiltinMatchesSerializedVM){
     Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[255, 0, 0, 255] [255, 0, 0, 128] [12, 34, 56, 0]\n");EXPECT_EQ(ast.str(),out.str());
+}
+
+TEST(GraphicsTest, SpriteLayersMixedFilterBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let a=gfx_canvas(2,1);let b=gfx_canvas(3,1);
+        gfx_pixel_rgba(a,0,0,255,0,0,255);gfx_pixel_rgba(a,1,0,0,0,255,0);
+        gfx_clear_rgba(b,12,34,56,0);gfx_blit_sprite_layers(b,[[a,0,0,2,1,0,0,3,1,255,"smooth"],[a,0,0,1,1,2,0,1,1,255,true,false,"nearest"]]);
+        println(gfx_get_pixel_rgba(b,0,0),gfx_get_pixel_rgba(b,1,0),gfx_get_pixel_rgba(b,2,0));
+        gfx_close(a);gfx_close(b);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[255, 0, 0, 255] [255, 0, 0, 128] [255, 0, 0, 255]\n");EXPECT_EQ(ast.str(),out.str());
 }

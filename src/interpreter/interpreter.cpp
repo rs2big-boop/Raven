@@ -1590,12 +1590,21 @@ void Interpreter::register_builtins() {
             if(!entry.is_array()||!entry.as_array())throw std::runtime_error("Sprite layer requires an array.");
             const auto inner=entry.as_array();std::lock_guard lock(concurrency::ContainerLock::get_mutex(inner.get()));
             const auto& row=*inner;
-            if(row.size()!=10&&row.size()!=12)
-                throw std::runtime_error("Sprite layer expects [source,sx,sy,sw,sh,x,y,w,h,opacity] or two flip flags.");
+            const bool flip=row.size()==12||row.size()==13;
+            const bool filter=row.size()==11||row.size()==13;
+            if(row.size()!=10&&!flip&&!filter)
+                throw std::runtime_error("Sprite layer expects [source,sx,sy,sw,sh,x,y,w,h,opacity] with optional two flip flags and optional filter.");
+            bool smooth=false;
+            if(filter){
+                const auto& name=row.back();
+                if(!name.is_string()||(name.as_string()!="nearest"&&name.as_string()!="smooth"))
+                    throw std::runtime_error("Sprite layer filter must be nearest or smooth.");
+                smooth=name.as_string()=="smooth";
+            }
             sprites.push_back({gfx_handle(row[0]),{gfx_int(row[1],"source x",0,4096),gfx_int(row[2],"source y",0,4096),
                 gfx_int(row[3],"source width",1,4096),gfx_int(row[4],"source height",1,4096),
                 gfx_coord(row[5]),gfx_coord(row[6]),gfx_int(row[7],"sprite width",1,4096),gfx_int(row[8],"sprite height",1,4096),
-                static_cast<std::uint8_t>(gfx_int(row[9],"opacity",0,255)),row.size()==12&&ui_bool(row[10]),row.size()==12&&ui_bool(row[11])}});
+                static_cast<std::uint8_t>(gfx_int(row[9],"opacity",0,255)),flip&&ui_bool(row[10]),flip&&ui_bool(row[11])},smooth});
         }
         graphics::blit_sprite_layers(gfx_handle(a[0]),sprites);return Value();
     });

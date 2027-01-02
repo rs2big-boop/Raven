@@ -2917,8 +2917,12 @@ void blit_sprite_layers(Handle dst,std::span<const SourcedSprite> sprites){
     if(!damage)return;
     d.mark_ui(damage);
     source=nullptr;
-    for(const auto& item:sprites)
-        raster_sprite(d,lookup(item.source),item.sprite,sprite_clip(d,item.sprite));
+    for(const auto& item:sprites){
+        const auto& atlas=lookup(item.source);
+        const auto clip=sprite_clip(d,item.sprite);
+        if(item.smooth)raster_sprite_smooth(d,atlas,item.sprite,clip);
+        else raster_sprite(d,atlas,item.sprite,clip);
+    }
 }
 Handle create_tilemap(Handle atlas,int tw,int th,int columns,int rows,std::span<const std::int32_t> tiles){
     if(tw<1||th<1||tw>4096||th>4096||columns<1||rows<1||columns>4096||rows>4096||

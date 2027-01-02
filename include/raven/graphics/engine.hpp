@@ -271,7 +271,8 @@ void blit_sprites(Handle destination,Handle source,std::span<const Sprite>);
 void blit_sprites_smooth(Handle destination,Handle source,std::span<const Sprite>);
 // Ordered sprite commands from different source atlases. Validation and
 // pixel budget cover the whole batch, including invisible commands.
-struct SourcedSprite {Handle source;Sprite sprite;};
+// Per-command filter keeps pixel art and smooth images in one ordered batch.
+struct SourcedSprite {Handle source;Sprite sprite;bool smooth=false;};
 void blit_sprite_layers(Handle destination,std::span<const SourcedSprite>);
 // Separate rotated batch leaves the compact axis-aligned Sprite unchanged.
 // Positive degrees turn clockwise in screen coordinates about the center.
