@@ -505,3 +505,5 @@ fn graphics_blend_ellipse(canvas,x,y,width,height,rgba) {
 fn graphics_blend_rounded_rect(canvas,x,y,width,height,radius,rgba) {
     gfx_rounded_rect_aa_rgba(canvas,x,y,width,height,radius,rgba[0],rgba[1],rgba[2],rgba[3]);
 }
+
+fn graphics_ui_corner_radius(tree,node,radius){return gfx_ui_corner_radius(tree,node,radius);}

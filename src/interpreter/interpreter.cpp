@@ -826,7 +826,8 @@ void Interpreter::register_builtins() {
         (*m)["radio_group_capacity_bytes"]=Value(static_cast<double>(s.radio_group_capacity_bytes));
         (*m)["tab_order_capacity_bytes"]=Value(static_cast<double>(s.tab_order_capacity_bytes));
         (*m)["styled_widgets"]=Value(static_cast<double>(s.styled_widgets));
-        (*m)["style_capacity_bytes"]=Value(static_cast<double>(s.style_capacity_bytes));return Value(m);
+        (*m)["style_capacity_bytes"]=Value(static_cast<double>(s.style_capacity_bytes));
+        (*m)["rounded_paint_capacity_bytes"]=Value(static_cast<double>(s.rounded_paint_capacity_bytes));return Value(m);
     });
     const auto ui_bool=[](const Value& v) {
         if(!v.is_bool())throw std::runtime_error("UI flag expects a boolean.");
@@ -1093,6 +1094,9 @@ void Interpreter::register_builtins() {
         const auto font=static_cast<graphics::font::Handle>(gfx_int(a[1],"font handle",0,std::numeric_limits<int>::max()));
         if(font)require_font_permission(interp,"gfx_ui_font");
         graphics::ui::set_font(ui_handle(a[0]),font);return Value();
+    });
+    def("gfx_ui_corner_radius",3,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(graphics::ui::corner_radius(ui_handle(a[0]),ui_node(a[1]),static_cast<std::uint8_t>(gfx_int(a[2],"corner radius",0,64))));
     });
     def("gfx_ui_style",3,[ui_handle,ui_node,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
         graphics::ui::WidgetStyle value;

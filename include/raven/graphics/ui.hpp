@@ -51,7 +51,7 @@ struct Stats {
     std::size_t placeholder_capacity_bytes,placeholder_bytes;
     std::size_t images,image_capacity_bytes,image_paint_capacity_bytes;
     std::size_t radio_groups,radio_group_capacity_bytes,tab_order_capacity_bytes;
-    std::size_t styled_widgets,style_capacity_bytes;
+    std::size_t styled_widgets,style_capacity_bytes,rounded_paint_capacity_bytes;
 };
 
 // Retained layout tree. Node IDs are stable until the tree is closed; root is 0.
@@ -144,10 +144,11 @@ void widget(TreeHandle,NodeId,WidgetSpec);
 // disabled, foreground, accent. Unset mask bits inherit tree theme.
 struct WidgetStyle {
     std::array<Color,6> colors{};
-    std::uint8_t mask=0;
+    std::uint8_t mask=0,corner_radius=0;
     bool operator==(const WidgetStyle&)const=default;
 };
 bool style(TreeHandle,NodeId,WidgetStyle);
+bool corner_radius(TreeHandle,NodeId,std::uint8_t);
 // Optional empty-field hint; not part of the editable value. Empty clears it.
 bool placeholder(TreeHandle,NodeId,std::string);
 // Borrow a live source canvas (0 unbinds). The caller owns the source.

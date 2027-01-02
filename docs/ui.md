@@ -983,3 +983,20 @@ viewport before geometry or rendering. Widget values, styles, IDs and
 topology are retained. Hidden focus is cleared by layout as usual. Use
 this to switch an editor between narrow column and wide row layouts or
 filter panels while preserving their state.
+
+### Optional rounded widget backgrounds
+
+`gfx_ui_corner_radius(tree,node,radius)` (helper
+`graphics_ui_corner_radius`) applies a 0..64 pixel corner radius
+to a filled panel/control's background and focus border. Radius
+clamps to half the rendered shorter side, uses the same 4x4
+antialias coverage as graphics rounded rectangles, and does not
+change layout, hit testing, text or image clipping. Labels and
+images are not rounded. Setting radius zero clears it; setting
+a new full six-color style also resets the radius, so apply corner
+radius after palette updates. This is a sparse style and paint
+record; ordinary `UiPaint` records are unchanged and default
+styles allocate no rounded paint buffer. `rounded_paint_capacity_bytes`
+in UI stats reports its reserved paint storage. Damage repaint
+respects ancestor scroll scissors and clips without drawing outside
+the dirty region.

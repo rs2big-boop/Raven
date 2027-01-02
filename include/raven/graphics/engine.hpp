@@ -212,6 +212,8 @@ struct UiImagePaint {
     std::uint64_t revision=0;
     UiImageRegion region{};
 };
+// Optional sparse background shapes, ordered by UiPaint index.
+struct UiRoundedPaint {std::size_t command;std::uint8_t radius;};
 // Bulk source-revision query under one engine lock; paint fields are ignored.
 void query_ui_image_revisions(std::span<UiImagePaint>);
 // Upper bound for raw off-screen geometry in explicitly clipped paint batches.
@@ -220,10 +222,10 @@ inline constexpr int max_ui_geometry=1<<28;
 // before a partial repaint (no pixels are modified).
 std::optional<std::uint64_t> paint_ui(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>,
               std::optional<UiDamage> damage=std::nullopt,std::optional<std::uint64_t> expected=std::nullopt,
-              std::span<const UiDamage> clips={},std::span<UiImagePaint> images={});
+              std::span<const UiDamage> clips={},std::span<UiImagePaint> images={},std::span<const UiRoundedPaint> rounded={});
 // Multi-region partial UI paint under one canvas lock and one revision.
 std::optional<std::uint64_t> paint_ui_regions(Handle,int width,int height,Color background,int scale,std::span<const UiPaint>,
-              std::span<const UiDamage> regions,std::uint64_t expected,std::span<const UiDamage> clips={},std::span<UiImagePaint> images={});
+              std::span<const UiDamage> regions,std::uint64_t expected,std::span<const UiDamage> clips={},std::span<UiImagePaint> images={},std::span<const UiRoundedPaint> rounded={});
 
 
 bool save_ppm(Handle, const std::string& path);

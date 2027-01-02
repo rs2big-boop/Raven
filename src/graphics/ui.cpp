@@ -174,6 +174,7 @@ struct Tree {
     std::vector<Placeholder> placeholders;
     std::vector<ImageState> images;
     std::vector<UiImagePaint> image_paint;
+    std::vector<UiRoundedPaint> rounded_paint;
     std::vector<UiPaint> paint;
     Theme colors;
     font::Handle font_id=0;
@@ -1801,7 +1802,7 @@ struct Tree {
     }
     bool set_style(NodeId id,WidgetStyle value){
         require_widget(id);
-        if(value.mask>63)throw std::runtime_error("Invalid UI style mask.");
+        if(value.mask>63||value.corner_radius>64)throw std::runtime_error("Invalid UI style mask or radius.");
         for(std::size_t i=0;i<value.colors.size();++i){
             if(!(value.mask&(1u<<i)))value.colors[i]={0,0,0,255};
             else value.colors[i].a=255;
@@ -1809,7 +1810,7 @@ struct Tree {
         auto it=std::lower_bound(styles.begin(),styles.end(),id,
             [](const StyledWidget& item,NodeId n){return item.id<n;});
         if(it!=styles.end()&&it->id==id){
-            if(!value.mask){
+            if(!value.mask&&!value.corner_radius){
                 styles.erase(it);
                 if(styles.empty())std::vector<StyledWidget>().swap(styles);
             }else{
@@ -1817,10 +1818,18 @@ struct Tree {
                 it->value=value;
             }
         }else{
-            if(!value.mask)return false;
+            if(!value.mask&&!value.corner_radius)return false;
             styles.insert(it,{id,value});
         }
+        if(rounded_paint.capacity()&&std::none_of(styles.begin(),styles.end(),[](const StyledWidget& item){return item.value.corner_radius!=0;}))
+            std::vector<UiRoundedPaint>().swap(rounded_paint);
         invalidate(id);return true;
+    }
+    bool set_corner_radius(NodeId id,std::uint8_t radius){
+        require_widget(id);
+        auto it=std::lower_bound(styles.begin(),styles.end(),id,[](const StyledWidget& item,NodeId n){return item.id<n;});
+        auto value=it!=styles.end()&&it->id==id?it->value:WidgetStyle{};
+        value.corner_radius=radius;return set_style(id,value);
     }
     bool render(Handle canvas,bool force){
         require_layout();
@@ -1841,7 +1850,7 @@ struct Tree {
             for(auto r:regions)if(intersection(clip,{r.x,r.y,r.width,r.height}).width>0)return true;
             return false;
         };
-        paint.clear();paint_clips.clear();image_paint.clear();
+        paint.clear();paint_clips.clear();image_paint.clear();rounded_paint.clear();
         // A large scrolling list may have only a few visible widgets.
         // Keep paint storage proportional to what is actually emitted.
         if(!partial&&visible.empty())paint.reserve(widgets.size());
@@ -1910,6 +1919,8 @@ struct Tree {
                 s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret,selected,scroll,
                 static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
                 static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,s.text_align,s.kind==WidgetKind::Radio,s.kind==WidgetKind::Tab,s.kind==WidgetKind::Disclosure,s.kind==WidgetKind::Switch});
+            if(custom&&custom->corner_radius&&s.kind!=WidgetKind::Label&&s.kind!=WidgetKind::Image)
+                rounded_paint.push_back({paint.size()-1,custom->corner_radius});
             if(!scroll_states.empty())paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
             if(s.kind==WidgetKind::Image&&clip.width&&clip.height){
                 const auto image=image_at(w.id);
@@ -1940,10 +1951,10 @@ struct Tree {
         // UI registry -> graphics registry is the only lock order. The
         // renderer never calls back into the UI registry. No text copies.
         const auto painted=partial&&multi_damage_enabled?
-            graphics::paint_ui_regions(canvas,width,height,colors.background,colors.scale,paint,regions,last_revision,paint_clips,image_paint):
+            graphics::paint_ui_regions(canvas,width,height,colors.background,colors.scale,paint,regions,last_revision,paint_clips,image_paint,rounded_paint):
             graphics::paint_ui(canvas,width,height,colors.background,colors.scale,paint,
                 partial?std::optional<UiDamage>{{damage.x,damage.y,damage.width,damage.height}}:std::nullopt,
-                partial?std::optional<std::uint64_t>{last_revision}:std::nullopt,paint_clips,image_paint);
+                partial?std::optional<std::uint64_t>{last_revision}:std::nullopt,paint_clips,image_paint,rounded_paint);
         // Another headless canvas writer may race the preflight. Retry
         // full, never leave an incomplete partial frame.
         if(!painted)return render(canvas,true);
@@ -2117,7 +2128,10 @@ Stats stats(TreeHandle h){
         t.placeholders.capacity()*sizeof(Placeholder),placeholder_bytes,
         t.images.size(),t.images.capacity()*sizeof(ImageState),t.image_paint.capacity()*sizeof(UiImagePaint),
         t.radio_selections.size(),t.radio_selections.capacity()*sizeof(RadioSelection),
-        t.tab_order_ids.capacity()*sizeof(NodeId),t.styles.size(),t.styles.capacity()*sizeof(Tree::StyledWidget)};
+        t.tab_order_ids.capacity()*sizeof(NodeId),t.styles.size(),t.styles.capacity()*sizeof(Tree::StyledWidget),t.rounded_paint.capacity()*sizeof(UiRoundedPaint)};
+}
+bool corner_radius(TreeHandle h,NodeId id,std::uint8_t radius){
+    auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_corner_radius(id,radius);
 }
 bool style(TreeHandle h,NodeId id,WidgetStyle value){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_style(id,value);

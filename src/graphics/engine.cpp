@@ -1651,7 +1651,8 @@ std::uint64_t validate_ui_canvas(Handle id,int width,int height){
     return c.revision;
 }
 namespace {
-std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage,std::optional<std::uint64_t> expected,std::span<const UiDamage> clips,std::span<UiImagePaint> images,std::span<const UiDamage> multiple){
+void raster_rounded_ui(Canvas&,int,int,int,int,int,Color,int,int,int,int);
+std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage,std::optional<std::uint64_t> expected,std::span<const UiDamage> clips,std::span<UiImagePaint> images,std::span<const UiDamage> multiple,std::span<const UiRoundedPaint> rounded){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     if(width!=c.width||height!=c.height)throw std::runtime_error("UI viewport must match canvas dimensions.");
     if(scale<1||scale>4)throw std::runtime_error("UI text scale must be 1..4.");
@@ -1712,6 +1713,14 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
         checked_image_region(source,image.region);
         image.revision=source.revision;previous=image.command;first=false;
     }
+    std::size_t previous_rounded=0;bool first_rounded=true;
+    for(const auto shape:rounded){
+        if(shape.command>=widgets.size()||(!first_rounded&&shape.command<=previous_rounded)||!shape.radius||shape.radius>64||!widgets[shape.command].fill)
+            throw std::runtime_error("Invalid rounded UI paint command.");
+        const auto same=std::lower_bound(images.begin(),images.end(),shape.command,[](const UiImagePaint& image,std::size_t i){return image.command<i;});
+        if(same!=images.end()&&same->command==shape.command)throw std::runtime_error("Rounded image paint is unsupported.");
+        previous_rounded=shape.command;first_rounded=false;
+    }
     bool marked=false;
     for(const auto region:regions){
     if(!region.width||!region.height)continue;
@@ -1725,11 +1734,12 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
         if(!c.depth.empty())std::fill_n(c.depth.begin()+offset,region.width,0.f);
     }
     font::Handle measured_font=0;int measured_line_height=0;
-    std::size_t image_index=0;
+    std::size_t image_index=0,rounded_index=0;
     for(std::size_t i=0;i<widgets.size();++i){
         const auto& p=widgets[i];
         const UiImagePaint* image=nullptr;
         if(image_index<images.size()&&images[image_index].command==i)image=&images[image_index++];
+        const int radius=rounded_index<rounded.size()&&rounded[rounded_index].command==i?rounded[rounded_index++].radius:0;
         int cx0=std::max(p.x,region.x),cy0=std::max(p.y,region.y);
         int cx1=std::min(p.x+p.width,rx),cy1=std::min(p.y+p.height,ry);
         if(!clips.empty()){
@@ -1743,7 +1753,14 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
             const int x1=std::min(x+w,cx1),y1=std::min(y+h,cy1);
             if(x0<x1&&y0<y1)fill_rect(c,x0,y0,x1-x0,y1-y0,color);
         };
-        if(p.fill)clipped_rect(p.x,p.y,p.width,p.height,p.background);
+        if(radius){
+            const int r=std::min({radius,p.width/2,p.height/2});
+            if(p.focus&&r){
+                raster_rounded_ui(c,p.x,p.y,p.width,p.height,r,p.accent,cx0,cy0,cx1,cy1);
+                if(p.width>2&&p.height>2)raster_rounded_ui(c,p.x+1,p.y+1,p.width-2,p.height-2,r-1,p.background,cx0,cy0,cx1,cy1);
+            }else if(r)raster_rounded_ui(c,p.x,p.y,p.width,p.height,r,p.background,cx0,cy0,cx1,cy1);
+            else clipped_rect(p.x,p.y,p.width,p.height,p.background);
+        }else if(p.fill)clipped_rect(p.x,p.y,p.width,p.height,p.background);
         if(image){
             // Nearest-neighbor sample in raw widget coordinates, then clip
             // to the dirty region/scroll scissors. No intermediate surface.
@@ -1773,7 +1790,7 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
             }
             continue;
         }
-        if(p.focus){
+        if(p.focus&&(!radius||p.width<2||p.height<2)){
             clipped_rect(p.x,p.y,p.width,1,p.accent);
             clipped_rect(p.x,p.y+p.height-1,p.width,1,p.accent);
             clipped_rect(p.x,p.y,1,p.height,p.accent);
@@ -1963,12 +1980,12 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
     return c.revision;
 }
 }
-std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage,std::optional<std::uint64_t> expected,std::span<const UiDamage> clips,std::span<UiImagePaint> images){
-    return paint_ui_impl(id,width,height,background,scale,widgets,damage,expected,clips,images,{});
+std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::optional<UiDamage> damage,std::optional<std::uint64_t> expected,std::span<const UiDamage> clips,std::span<UiImagePaint> images,std::span<const UiRoundedPaint> rounded){
+    return paint_ui_impl(id,width,height,background,scale,widgets,damage,expected,clips,images,{},rounded);
 }
-std::optional<std::uint64_t> paint_ui_regions(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::span<const UiDamage> regions,std::uint64_t expected,std::span<const UiDamage> clips,std::span<UiImagePaint> images){
+std::optional<std::uint64_t> paint_ui_regions(Handle id,int width,int height,Color background,int scale,std::span<const UiPaint> widgets,std::span<const UiDamage> regions,std::uint64_t expected,std::span<const UiDamage> clips,std::span<UiImagePaint> images,std::span<const UiRoundedPaint> rounded){
     if(regions.empty())throw std::runtime_error("UI region batch must not be empty.");
-    return paint_ui_impl(id,width,height,background,scale,widgets,std::nullopt,expected,clips,images,regions);
+    return paint_ui_impl(id,width,height,background,scale,widgets,std::nullopt,expected,clips,images,regions,rounded);
 }
 bool save_ppm(Handle id,const std::string& path) {
     auto& e=engine(); std::lock_guard lock(e.mutex); auto& c=e.get(id);
@@ -2304,10 +2321,11 @@ void raster_sprite(Canvas& d,const Canvas& source,const Sprite& s,SpriteClip cli
 }
 namespace {
 template<class Inset>
-void raster_aa_shape(Canvas& c,int x,int y,int w,int h,Color color,Inset inset){
+void raster_aa_shape(Canvas& c,int x,int y,int w,int h,Color color,Inset inset,std::optional<UiDamage> clip={},bool mark_damage=true){
     const auto right=static_cast<std::int64_t>(x)+w,bottom=static_cast<std::int64_t>(y)+h;
-    const int top=std::max(y,0),end_y=static_cast<int>(std::min<std::int64_t>(c.height,bottom));
-    if(!color.a||top>=end_y||right<=0||x>=c.width)return;
+    const auto bounds=clip.value_or(UiDamage{0,0,c.width,c.height});
+    const int top=std::max(y,bounds.y),end_y=static_cast<int>(std::min<std::int64_t>(bounds.y+bounds.height,bottom));
+    if(!color.a||top>=end_y||right<=bounds.x||x>=bounds.x+bounds.width)return;
     const int sw=4*w;
     int min_x=c.width,max_x=0,min_y=c.height,max_y=0;
     for(int yy=top;yy<end_y;++yy){
@@ -2320,8 +2338,8 @@ void raster_aa_shape(Canvas& c,int x,int y,int w,int h,Color color,Inset inset){
             lefts[static_cast<std::size_t>(sub)]=lo;outer=std::min(outer,lo);inner=std::max(inner,lo);
         }
         if(2*outer>=sw)continue;
-        const int first=static_cast<int>(std::max<std::int64_t>(outer/4,-static_cast<std::int64_t>(x)));
-        const int last=static_cast<int>(std::min<std::int64_t>((sw-outer+3)/4,static_cast<std::int64_t>(c.width)-x));
+        const int first=static_cast<int>(std::max<std::int64_t>(outer/4,static_cast<std::int64_t>(bounds.x)-x));
+        const int last=static_cast<int>(std::min<std::int64_t>((sw-outer+3)/4,static_cast<std::int64_t>(bounds.x)+bounds.width-x));
         if(first>=last)continue;
         const int middle_first=std::clamp((inner+3)/4,first,last);
         const int middle_last=std::max(middle_first,std::clamp((sw-inner)/4,first,last));
@@ -2345,7 +2363,18 @@ void raster_aa_shape(Canvas& c,int x,int y,int w,int h,Color color,Inset inset){
         edge(middle_last,last);
         if(row_first<row_last){min_x=std::min(min_x,row_first);max_x=std::max(max_x,row_last);min_y=std::min(min_y,yy);max_y=std::max(max_y,yy+1);}
     }
-    if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
+    if(mark_damage&&min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
+}
+void raster_rounded_ui(Canvas& c,int x,int y,int w,int h,int radius,Color color,int cx0,int cy0,int cx1,int cy1){
+    const int sh=4*h,sr=4*radius;
+    const auto limit=static_cast<std::int64_t>(2*sr)*(2*sr);
+    raster_aa_shape(c,x,y,w,h,color,[=](int q){
+        const int mirror=std::min(q,sh-1-q);if(mirror>=sr)return 0;
+        const auto dy=static_cast<std::int64_t>(2*sr-(2*mirror+1));
+        const auto remaining=limit-dy*dy;int lo=0,hi=sr;
+        while(lo<hi){const int mid=lo+(hi-lo)/2;const auto dx=static_cast<std::int64_t>(2*sr-(2*mid+1));if(dx*dx<=remaining)hi=mid;else lo=mid+1;}
+        return lo;
+    },UiDamage{cx0,cy0,cx1-cx0,cy1-cy0},false);
 }
 }
 void ellipse_aa(Handle id,int x,int y,int w,int h,Color color){
