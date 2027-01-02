@@ -1187,19 +1187,27 @@ struct Tree {
         if(w.spec.checked==value)return false;
         w.spec.checked=value;invalidate(id);return true;
     }
-    bool set_value(NodeId id,std::string_view value){
-        auto& w=require_widget(id);
+    static void validate_value(const Widget& w,std::string_view value){
         if(w.spec.kind!=WidgetKind::TextField)
             throw std::runtime_error("UI value requires a text field.");
         if(value.size()>256||!detail::single_line_utf8(value))
             throw std::runtime_error("UI text field requires single-line UTF-8 up to 256 bytes.");
-        if(w.spec.label==value)return false;
-        w.spec.label.assign(value);
+    }
+    bool finish_value(Widget& w){
         w.cursor=static_cast<std::uint16_t>(w.spec.label.size());
         w.ascii=ascii_only(w.spec.label);w.trailing=false;
         w.anchor=no_anchor;w.anchor_trailing=false;
-        if(drag==id)drag=no_node;
-        invalidate(id);return true;
+        if(drag==w.id)drag=no_node;
+        invalidate(w.id);return true;
+    }
+    bool set_value(NodeId id,std::string_view value){
+        auto& w=require_widget(id);validate_value(w,value);
+        if(w.spec.label==value)return false;
+        w.spec.label.assign(value);return finish_value(w);
+    }
+    bool set_value(Widget& w,std::string&& value){
+        if(w.spec.label==value)return false;
+        w.spec.label=std::move(value);return finish_value(w);
     }
     NodeId focused(){
         require_layout();
@@ -2239,6 +2247,15 @@ std::size_t set_labels(TreeHandle h,std::vector<LabelUpdate> updates){
 }
 bool set_value(TreeHandle h,NodeId id,std::string_view value){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_value(id,value);
+}
+std::size_t set_values(TreeHandle h,std::vector<ValueUpdate> updates){
+    if(updates.size()>max_nodes)throw std::runtime_error("UI value batch exceeds 8192 updates.");
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+    std::array<std::uint16_t,max_nodes> indexes;
+    t.batch_widgets(updates,indexes,[&](const Widget& w,const ValueUpdate& u){t.validate_value(w,u.text);});
+    std::size_t changed=0;
+    for(std::size_t i=0;i<updates.size();++i)changed+=t.set_value(t.widgets[indexes[i]],std::move(updates[i].text));
+    return changed;
 }
 std::string value(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);

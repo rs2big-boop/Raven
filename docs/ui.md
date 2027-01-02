@@ -240,7 +240,14 @@ through widget configuration resets the caret to the end. Use
 the enabled state, hint and other widget settings. A changed value resets
 selection and moves the caret to the logical end; assigning the same value
 preserves selection and avoids a redraw. The setter rejects invalid text
-without modifying the field.
+without modifying the field. For form loading, `gfx_ui_set_values(tree,
+[[node,text],...])` updates up to 8192 text fields/ordered assignments
+in one operation. Every target and UTF-8 value is validated before any
+assignment. Returns the number of changed assignments; duplicate fields
+have sequential semantics. Changed values reset caret and selection,
+identical values preserve them; hints, enabled state, focus and other
+widgets remain unchanged. This issues retained damage, not a layout or
+user edit event.
 
 For a window, call `gfx_text_input(window,enabled)` on the main thread
 when text focus changes. It starts/stops SDL2 text input; headless canvases

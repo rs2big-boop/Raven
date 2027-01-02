@@ -1040,6 +1040,16 @@ void Interpreter::register_builtins() {
         if(!a[2].is_string())throw std::runtime_error("UI value expects a string.");
         return Value(graphics::ui::set_value(ui_handle(a[0]),ui_node(a[1]),a[2].as_string()));
     });
+    def("gfx_ui_set_values",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto rows=graphics::script_input::bounded(a[1],graphics::ui::max_nodes,"UI value updates require a bounded array.");
+        std::vector<graphics::ui::ValueUpdate> updates;updates.reserve(rows.size());
+        for(const auto& entry:rows){
+            const auto fields=graphics::script_input::fixed<2>(entry,"UI value update requires [node,text].");
+            if(!fields[1].is_string()||fields[1].as_string().size()>256)throw std::runtime_error("UI value expects a string of up to 256 bytes.");
+            updates.push_back({ui_node(fields[0]),fields[1].as_string()});
+        }
+        return Value(static_cast<double>(graphics::ui::set_values(ui_handle(a[0]),std::move(updates))));
+    });
     def("gfx_ui_number",2,[ui_handle,ui_node](Interpreter&,const std::vector<Value>& a)->Value {
         return Value(static_cast<double>(graphics::ui::number(ui_handle(a[0]),ui_node(a[1]))));
     });

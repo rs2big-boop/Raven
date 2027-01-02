@@ -177,6 +177,9 @@ std::size_t set_labels(TreeHandle,std::vector<LabelUpdate>);
 std::string value(TreeHandle,NodeId);
 // Replace the value only, retaining widget options and the placeholder.
 bool set_value(TreeHandle,NodeId,std::string_view);
+// Ordered form updates: validate all values first, then move owned text.
+struct ValueUpdate {NodeId node;std::string text;};
+std::size_t set_values(TreeHandle,std::vector<ValueUpdate>);
 int number(TreeHandle,NodeId);
 bool set_number(TreeHandle,NodeId,int value);
 // Ordered, validated batch. Returns the number of changed assignments;

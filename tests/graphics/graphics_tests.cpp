@@ -6909,3 +6909,43 @@ TEST(GraphicsTest, WorldSpritesInlineProjectionAndSpillKeepExactOrder){
     }
     gfx::close(atlas);gfx::close(a);gfx::close(b);
 }
+
+TEST(GraphicsTest, RetainedTextValueBatchPreservesSelectionFocusAndDamage){
+    namespace u=gfx::ui;using D=u::Direction;using W=u::WidgetKind;
+    auto t=u::create({D::Column,0,0,0,0,3}),ref=u::create({D::Column,0,0,0,0,3});
+    std::array<u::NodeId,4> ids{};
+    for(auto tree:{t,ref}){
+        for(std::size_t i=0;i<ids.size();++i)ids[i]=u::add(tree,0,{D::Leaf,0,32,0,0,0});
+        u::widget(tree,ids[0],{W::TextField,"Before",true,false});
+        u::widget(tree,ids[1],{W::TextField,"Input",true,false});
+        u::widget(tree,ids[2],{W::TextField,"Old",false,false});
+        u::widget(tree,ids[3],{W::Label,"Not a field",true,false});
+        u::layout(tree,240,144);u::set_focus(tree,ids[0],false);u::damage_repaint(tree,true);
+        u::edit(tree,std::array{gfx::TextEdit{gfx::EditAction::SelectAll,{}}});
+    }
+    auto a=gfx::canvas(240,144),b=gfx::canvas(240,144);
+    ASSERT_TRUE(u::render(t,a,true));ASSERT_TRUE(u::render(ref,b,true));const auto before=u::stats(t);
+    const std::vector<u::ValueUpdate> rows{{ids[0],"Before"},{ids[1],"Raven"},{ids[2],"חדש"},{ids[1],"Raven"},{ids[1],"こんにちは"}};
+    EXPECT_EQ(u::set_values(t,rows),3u);for(const auto& row:rows)u::set_value(ref,row.node,row.text);
+    EXPECT_EQ(u::selection(t,ids[0]).begin,0u);EXPECT_EQ(u::selection(t,ids[0]).end,6u);
+    EXPECT_EQ(u::selection(t,ids[1]).begin,std::string("こんにちは").size());
+    EXPECT_EQ(u::focused(t),ids[0]);EXPECT_FALSE(u::enabled(t,ids[2]));EXPECT_EQ(u::stats(t).layout_passes,before.layout_passes);
+    EXPECT_THROW(u::set_values(t,{{ids[0],"Never"},{ids[3],"Wrong"}}),std::runtime_error);
+    EXPECT_THROW(u::set_values(t,{{ids[0],"Never"},{ids[1],std::string("\xc0\xaf",2)}}),std::runtime_error);
+    EXPECT_THROW(u::set_values(t,{{ids[0],"Never"},{ids[1],"line\nbreak"}}),std::runtime_error);
+    EXPECT_EQ(u::value(t,ids[0]),"Before");EXPECT_EQ(u::selection(t,ids[0]).end,6u);EXPECT_EQ(u::value(t,ids[1]),"こんにちは");
+    ASSERT_TRUE(u::render(t,a));ASSERT_TRUE(u::render(ref,b,true));
+    for(int y=0;y<144;++y)for(int x=0;x<240;++x)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));
+    EXPECT_EQ(u::set_values(t,{{ids[0],"Before"},{ids[1],"こんにちは"}}),0u);EXPECT_FALSE(u::render(t,a));
+    u::close(t);u::close(ref);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, RetainedTextValueBatchBuiltinsMatchSerializedVM){
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);let a=gfx_ui_add(t,0,["leaf",0,30,0,0,0]);let b=gfx_ui_add(t,0,["leaf",0,30,0,0,0]);
+        gfx_ui_widget(t,a,["text","Before",true,false]);gfx_ui_widget(t,b,["text","Old",false,false]);
+        gfx_ui_layout(t,200,60);gfx_ui_set_focus(t,a,false);
+        println(gfx_ui_set_values(t,[[a,"Before"],[b,"חדש"],[b,"חדש"],[a,"New"]]),gfx_ui_value(t,a),gfx_ui_value(t,b),gfx_ui_focused(t)==a,gfx_ui_enabled(t,b));
+        println(gfx_ui_set_values(t,[[a,"New"],[b,"חדש"]]));gfx_ui_close(t);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"2 New חדש true false\n0\n");EXPECT_EQ(ast.str(),out.str());
+}
