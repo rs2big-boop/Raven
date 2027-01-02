@@ -2493,11 +2493,8 @@ Mesh4Stats mesh4_stats(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);const auto& mesh=e.get_mesh4(id);
     return {mesh.vertices.size(),mesh.faces.size(),mesh.bytes()};
 }
-void draw_mesh4(Handle destination,Handle id,Vec4 scales,const std::array<double,6>& radians,Vec4 translation,double distance){
-    const double max_w=distance-near4(distance);
-    const auto rotations=model4_rotations(scales,radians,translation);
-    auto& e=engine();std::lock_guard lock(e.mutex);
-    auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
+namespace {
+bool prepare_mesh4(Engine& e,const RetainedMesh4& mesh,Vec4 scales,const std::array<PlaneRotation,6>& rotations,Vec4 translation,double max_w){
     auto& scratch=e.mesh4_scratch;scratch.resize(mesh.vertices.size());
     // Sparse meshes may have very many unused vertices. Only do the cached
     // projection pass if there are enough faces to amortize it.
@@ -2506,7 +2503,9 @@ void draw_mesh4(Handle destination,Handle id,Vec4 scales,const std::array<double
         scratch[i]=model4_point(mesh.vertices[i],scales,rotations,translation);
         if(cache_view && scratch[i].w>max_w)cache_view=false;
     }
-    canvas.mark_external();
+    return cache_view;
+}
+void render_mesh4(Canvas& canvas,const RetainedMesh4& mesh,std::vector<Vec4>& scratch,double distance,double max_w,bool cache_view){
     if(cache_view){
         // Every vertex lies inside the 4D near plane. Overwrite the same
         // scratch xyz with the exact 4D projection and 3D view transform.
@@ -2524,6 +2523,37 @@ void draw_mesh4(Handle destination,Handle id,Vec4 scales,const std::array<double
     }else{
         for(const auto& f:mesh.faces)
             draw_triangle4(canvas,scratch[f.indices[0]],scratch[f.indices[1]],scratch[f.indices[2]],distance,max_w,f.color);
+    }
+}
+}
+void draw_mesh4(Handle destination,Handle id,Vec4 scales,const std::array<double,6>& radians,Vec4 translation,double distance){
+    const double max_w=distance-near4(distance);const auto rotations=model4_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
+    const bool cached=prepare_mesh4(e,mesh,scales,rotations,translation,max_w);canvas.mark_external();
+    render_mesh4(canvas,mesh,e.mesh4_scratch,distance,max_w,cached);
+}
+void draw_mesh4_batch(Handle destination,Handle id,std::span<const MeshInstance4> instances,double distance){
+    const double max_w=distance-near4(distance);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
+    const auto work=std::max(mesh.vertices.size(),mesh.faces.size());
+    if(instances.size()>max_mesh_instances||(work&&instances.size()>max_mesh_instance_work/work))
+        throw std::runtime_error("Retained 4D mesh instance batch exceeds work capacity.");
+    if(instances.empty())return;
+    Vec4 magnitude{};
+    for(auto p:mesh.vertices)magnitude={std::max(magnitude.x,std::abs(p.x)),std::max(magnitude.y,std::abs(p.y)),std::max(magnitude.z,std::abs(p.z)),std::max(magnitude.w,std::abs(p.w))};
+    std::vector<std::array<PlaneRotation,6>> plan;plan.reserve(instances.size());
+    for(const auto& i:instances){
+        auto rotations=model4_rotations(i.scale,i.radians,i.translation);
+        const double bound=magnitude.x*std::abs(i.scale.x)+magnitude.y*std::abs(i.scale.y)+magnitude.z*std::abs(i.scale.z)+magnitude.w*std::abs(i.scale.w)+
+            std::max({std::abs(i.translation.x),std::abs(i.translation.y),std::abs(i.translation.z),std::abs(i.translation.w)});
+        if(bound>1e9-1)for(auto p:mesh.vertices)(void)model4_point(p,i.scale,rotations,i.translation);
+        plan.push_back(rotations);
+    }
+    if(e.mesh4_scratch.capacity()<mesh.vertices.size())e.mesh4_scratch.reserve(mesh.vertices.size());
+    canvas.mark_external();
+    for(std::size_t n=0;n<instances.size();++n){
+        const auto& i=instances[n];const bool cached=prepare_mesh4(e,mesh,i.scale,plan[n],i.translation,max_w);
+        render_mesh4(canvas,mesh,e.mesh4_scratch,distance,max_w,cached);
     }
 }
 void draw_mesh4_lit(Handle destination,Handle id,Vec4 scales,const std::array<double,6>& radians,

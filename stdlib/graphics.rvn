@@ -363,3 +363,5 @@ fn graphics_ui_disclosure_dispatch(section,event) {
     if !activated {return false;}
     return graphics_ui_disclosure_set(section,gfx_ui_checked(section.tree,section.header));
 }
+
+fn graphics_mesh4_draw_batch(canvas,mesh,instances,distance) { gfx_mesh4_draw_batch(canvas,mesh,instances,distance); }

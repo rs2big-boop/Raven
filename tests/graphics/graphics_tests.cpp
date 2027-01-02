@@ -4912,3 +4912,26 @@ TEST(GraphicsTest, DisclosureWidgetScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(statements));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"2 true false false true\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, Retained4DMeshBatchPreservesOrderedProjectionAndDepth){
+    auto a=gfx::canvas(96,72),b=gfx::canvas(96,72);
+    auto m=gfx::create_mesh4({{-1,-1,0,0},{1,-1,0,1},{0,1,0,0}},{{{0,1,2},{190,100,60}}});
+    std::vector<gfx::MeshInstance4> instances{{{1,1,1,1},{.2,0,.3,0,0,0},{-.4,0,0,0}},{{-.7,.7,1,1},{.1,0,0,0,.3,0},{.3,0,0,1.35}}};
+    for(double span:{0.,5.}){
+        gfx::Camera cam{{0,0,-5},{0,0,0},{0,1,0},60,.1,50,span};gfx::set_camera(a,cam);gfx::set_camera(b,cam);gfx::clear(a,{10,20,30});gfx::clear(b,{10,20,30});auto rev=gfx::canvas_revision(a);
+        gfx::draw_mesh4_batch(a,m,instances,2);EXPECT_EQ(gfx::canvas_revision(a),rev+1);
+        for(const auto& i:instances)gfx::draw_mesh4(b,m,i.scale,i.radians,i.translation,2);
+        for(int y=0;y<72;y++)for(int x=0;x<96;x++){ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));ASSERT_EQ(gfx::depth_at(a,x,y),gfx::depth_at(b,x,y));}
+    }
+    auto rev=gfx::canvas_revision(a);gfx::draw_mesh4_batch(a,m,{},2);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    instances.push_back({{1e9,1,1,1},{},{1e9,0,0,0}});EXPECT_THROW(gfx::draw_mesh4_batch(a,m,instances,2),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),rev);
+    EXPECT_THROW(gfx::draw_mesh4_batch(a,m,{},0),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(a),rev);gfx::close_mesh4(m);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, Retained4DMeshBatchScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let c=gfx_canvas(80,80);let m=gfx_mesh4_create([[-1,-1,0,0],[1,-1,0,0],[0,1,0,0]],[[0,1,2,200,100,60]]);
+        let instances=[[[1,1,1,1],[0,0,0,0,0,0],[100,0,0,0]],[[1,1,1,1],[0,0,0,0,0,0],[0,0,0,0]]];
+        gfx_mesh4_draw_batch(c,m,instances,4);println(gfx_get_pixel(c,40,40));gfx_mesh4_close(m);gfx_close(c);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[200, 100, 60]\n");EXPECT_EQ(ast.str(),out.str());
+}

@@ -752,3 +752,16 @@ Try `raven --vm examples/graphics/mesh_instances_preview.rvn`.
 The output-checked `tests/benchmark/mesh_instances.rvn` alternates
 single and batch command submission on the same geometry. Compare
 `single.ppm` and `batch.ppm` before interpreting timing results.
+
+### Ordered retained 4D instances
+
+`gfx_mesh4_draw_batch(canvas,mesh,instances,distance)` shares a retained
+4D mesh and W-projection distance across ordered instance transforms.
+Each row is `[scale,angles,translation]`: scale and translation are
+four-component vectors, angles are six plane rotations in the usual
+order. The batch validates all model transforms before modifying the
+canvas, uses one lock and one reusable scratch buffer, and preserves
+the individual draw's clipping, projection, color and depth ordering.
+Empty batches are no-ops. The same 4,096 instance / 4,194,304 work
+limits as the 3D batch apply. This is CPU rendering, not a GPU or
+intrinsic 4D display. Try `examples/graphics/mesh4_instances_preview.rvn`.

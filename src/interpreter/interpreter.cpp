@@ -1774,6 +1774,18 @@ void Interpreter::register_builtins() {
         graphics::draw_mesh4(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec4(a[2]),angles,gfx_vec4(a[4]),gfx_number(a[5]));
         return Value();
     });
+    def("gfx_mesh4_draw_batch",4,[gfx_handle,gfx_vec4,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
+        if(!a[2].is_array()||a[2].as_array()->size()>graphics::max_mesh_instances)throw std::runtime_error("4D mesh instances require an array of at most 4096 transforms.");
+        std::vector<graphics::MeshInstance4> instances;instances.reserve(a[2].as_array()->size());
+        for(const auto& entry:*a[2].as_array()){
+            if(!entry.is_array()||entry.as_array()->size()!=3)throw std::runtime_error("4D instance requires [scale,angles,translation].");
+            const auto& row=*entry.as_array();
+            if(!row[1].is_array()||row[1].as_array()->size()!=6)throw std::runtime_error("4D transform expects six rotation angles.");
+            std::array<double,6> angles{};for(std::size_t i=0;i<angles.size();++i)angles[i]=gfx_number((*row[1].as_array())[i]);
+            instances.push_back({gfx_vec4(row[0]),angles,gfx_vec4(row[2])});
+        }
+        graphics::draw_mesh4_batch(gfx_handle(a[0]),gfx_handle(a[1]),instances,gfx_number(a[3]));return Value();
+    });
     def("gfx_mesh4_draw_lit",8,[gfx_handle,gfx_vec4,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
         if(!a[3].is_array()||a[3].as_array()->size()!=6)throw std::runtime_error("4D transform expects six rotation angles.");
         std::array<double,6> angles{};

@@ -155,6 +155,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
         ("mesh_pick_preview", "raven-mesh-pick.ppm", 640, 400, "1 5\n[0, 0, 0]\ntrue\ntrue\ntrue\ntrue"),
         ("mesh_instances_preview", "raven-mesh-instances.ppm", 640, 420, "8 12\ntrue\n0"),
         ("retained_mesh_preview", "raven-retained-mesh.ppm", 640, 420, "8 12\ntrue\n0"),
+        ("mesh4_instances_preview", "raven-mesh4-instances.ppm", 720, 400, "16 48 3\ntrue"),
         ("retained_mesh4_preview", "raven-retained-mesh4.ppm", 640, 420, "16 48\ntrue\n0"),
         ("retained_texture_preview", "raven-retained-texture.ppm", 640, 420, "8 12 4 true\ntrue\n0"),
         ("tesseract4d_faces", "raven-tesseract-faces.ppm", 900, 470, "48\ntrue"),
