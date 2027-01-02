@@ -6577,3 +6577,33 @@ println(caught,gfx_ui_stats(t).nodes,graphics_ui_virtual_focused_index(l),calls)
     std::ostringstream out;Interpreter interp(out);interp.interpret(statements);
     EXPECT_EQ(out.str(),"true 5 -1 19\n");
 }
+
+TEST(GraphicsTest, FrustumClipPreservesTexturedFanOrderPixelsAndDepth){
+    const auto original=gfx::canvas(64,64),reference=gfx::canvas(64,64),tex=gfx::canvas(4,4);
+    for(int y=0;y<4;++y)for(int x=0;x<4;++x)
+        gfx::pixel(tex,x,y,{static_cast<std::uint8_t>(x*70),static_cast<std::uint8_t>(y*70),100,255});
+    constexpr gfx::Vec3 a{-.75,-.75,2},b{.75,-.75,2},c{0,.75,0};
+    constexpr gfx::Vec3 first{-.375,0,1},last{.375,0,1};
+    constexpr gfx::Vec2 ua{0,0},ub{1,0},uc{.5,1},uf{.25,.5},ul{.75,.5};
+    constexpr gfx::Color white{255,255,255,255},black{0,0,0,255};
+    gfx::set_triangle_profiling(original,true);
+    for(double ortho:{0.,2.}){
+        const gfx::Camera camera{{0,0,0},{0,0,1},{0,1,0},90,1,10,ortho};
+        gfx::set_camera(original,camera);gfx::set_camera(reference,camera);
+        gfx::clear(original,black);gfx::clear(reference,black);gfx::reset_triangle_profile(original);
+        gfx::textured_triangle3(original,tex,a,b,c,ua,ub,uc,white);
+        gfx::textured_triangle3(reference,tex,first,a,b,uf,ua,ub,white);
+        gfx::textured_triangle3(reference,tex,first,b,last,uf,ub,ul,white);
+        std::size_t covered=0;
+        for(int y=0;y<64;++y)for(int x=0;x<64;++x){
+            EXPECT_EQ(gfx::get_pixel(original,x,y),gfx::get_pixel(reference,x,y));
+            EXPECT_EQ(gfx::depth_at(original,x,y),gfx::depth_at(reference,x,y));
+            if(gfx::depth_at(original,x,y))++covered;
+        }
+        EXPECT_GT(covered,100u);
+        const auto stats=gfx::triangle_profile(original);
+        EXPECT_EQ(stats.submitted,1u);EXPECT_EQ(stats.frustum_crossing,1u);
+        EXPECT_EQ(stats.fully_clipped,0u);EXPECT_EQ(stats.projected,2u);
+    }
+    gfx::close(tex);gfx::close(reference);gfx::close(original);
+}

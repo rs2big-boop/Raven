@@ -1329,3 +1329,11 @@ rectangles, and updates the frame only on state changes. The geometry is
 including a wrong choice, all three correct picks and resource cleanup.
 The package checks identical output through source, VM and standalone
 routes.
+
+Frustum-crossing triangles clip through two small stack-resident polygons
+before emitting the same ordered triangle fan. In exact arithmetic a
+triangle clipped against six planes has at most nine vertices; a vector
+spill preserves the ordinary clipping behavior if numerical degeneracy
+exceeds the inline capacity. Texture coordinates and smooth-lighting
+interpolation remain unchanged. Ordinary fully visible triangles keep
+their existing fast path.

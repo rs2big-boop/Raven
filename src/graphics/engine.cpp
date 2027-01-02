@@ -277,26 +277,56 @@ bool clip3(const View& v,double aspect,Vec3& a,Vec3& b) {
     return true;
 }
 struct Vertex { Vec3 p; Vec2 uv{}; };
-std::vector<Vertex> clip_triangle(const View& v,double aspect,Vertex a,Vertex b,Vertex c) {
-    std::vector<Vertex> polygon{a,b,c};
-    for(int p=0;p<6&&!polygon.empty();++p){
-        std::vector<Vertex> next;
-        next.reserve(polygon.size()+1);
-        Vertex prev=polygon.back();
+// Clipping a convex triangle by six half-spaces needs at most nine
+// vertices in exact arithmetic. Keep both working polygons on the stack,
+// with a vector spill only if floating-point degeneracy exceeds that bound.
+// Preserve previous order, duplicates, interpolation and inclusive planes.
+class ClipPolygon {
+    std::array<Vertex,12> inline_vertices{};
+    std::vector<Vertex> overflow;
+    std::size_t count=0;
+public:
+    std::size_t size()const noexcept{return count;}
+    bool empty()const noexcept{return !count;}
+    const Vertex& operator[](std::size_t i)const noexcept{
+        return count<=inline_vertices.size()?inline_vertices[i]:overflow[i];
+    }
+    void clear()noexcept{count=0;overflow.clear();}
+    void push_back(Vertex v){
+        if(count<inline_vertices.size())inline_vertices[count]=v;
+        else{
+            if(count==inline_vertices.size())
+                overflow.assign(inline_vertices.begin(),inline_vertices.end());
+            overflow.push_back(v);
+        }
+        ++count;
+    }
+};
+template<class Emit>
+std::size_t clip_triangle(const View& v,double aspect,Vertex a,Vertex b,Vertex c,Emit&& emit) {
+    ClipPolygon first,next;
+    first.push_back(a);first.push_back(b);first.push_back(c);
+    auto* polygon=&first;auto* dest=&next;
+    for(int p=0;p<6&&!polygon->empty();++p){
+        dest->clear();
+        Vertex prev=(*polygon)[polygon->size()-1];
         double dp=plane_distance(v,aspect,prev.p,p);
-        for(const auto cur:polygon){
+        for(std::size_t i=0;i<polygon->size();++i){
+            const auto cur=(*polygon)[i];
             const double dc=plane_distance(v,aspect,cur.p,p);
             if((dp<0)!=(dc<0)){
                 const double t=dp/(dp-dc);
-                next.push_back({intersect(prev.p,cur.p,dp,dc),
+                dest->push_back({intersect(prev.p,cur.p,dp,dc),
                     {prev.uv.x+(cur.uv.x-prev.uv.x)*t,prev.uv.y+(cur.uv.y-prev.uv.y)*t}});
             }
-            if(dc>=0)next.push_back(cur);
+            if(dc>=0)dest->push_back(cur);
             prev=cur;dp=dc;
         }
-        polygon=std::move(next);
+        std::swap(polygon,dest);
     }
-    return polygon;
+    for(std::size_t i=2;i<polygon->size();++i)
+        emit((*polygon)[0],(*polygon)[i-1],(*polygon)[i]);
+    return polygon->size();
 }
 
 struct Canvas {
@@ -813,10 +843,10 @@ void draw_triangle_view(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const C
         return;
     }
     if(profile)triangle_increment(profile->frustum_crossing);
-    const auto polygon=clip_triangle(c.view,ratio,a,b,d);
-    if(profile&&polygon.size()<3)triangle_increment(profile->fully_clipped);
-    for(size_t i=2;i<polygon.size();++i)
-        raster_triangle<Smooth>(c,polygon[0],polygon[i-1],polygon[i],color,tex);
+    const auto count=clip_triangle(c.view,ratio,a,b,d,[&](Vertex first,Vertex prev,Vertex cur){
+        raster_triangle<Smooth>(c,first,prev,cur,color,tex);
+    });
+    if(profile&&count<3)triangle_increment(profile->fully_clipped);
 }
 
 void draw_triangle(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const Canvas* tex=nullptr){
