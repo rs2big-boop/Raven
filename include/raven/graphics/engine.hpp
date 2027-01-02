@@ -358,6 +358,9 @@ void set_camera(Handle, const Camera&);
 // setting this does not clear or damage the framebuffer/depth buffer.
 bool set_backface_culling(Handle,bool enabled); // returns whether changed
 bool backface_culling(Handle);
+// Surface texture sampling only. Opaque RGB/depth semantics are unchanged.
+bool set_texture_smoothing(Handle,bool enabled);
+bool texture_smoothing(Handle);
 // Opt-in software triangle-stage counters (no per-pixel instrumentation).
 struct TriangleProfileStats {
     bool enabled=false;

@@ -266,8 +266,15 @@ Run `raven --vm examples/graphics/sprite_atlas_preview.rvn` for
 scaled, flipped, and overlapping translucent atlas sprites.
 
 Texture UVs are two-number arrays, normalized to [0,1] with (0,0) at the
-top-left. Sampling uses clamped nearest-neighbor filtering; UVs interpolate
-through frustum clipping and are perspective-correct in the rasterizer.
+top-left. Sampling defaults to clamped nearest-neighbor filtering; UVs
+interpolate through frustum clipping and are perspective-correct in the
+rasterizer. Set `gfx_set_texture_filter(canvas,"smooth")` for Q16 bilinear
+RGB sampling at texel centers, or `"nearest"` to restore the default.
+`gfx_texture_filter(canvas)` reads the current setting. The destination
+setting affects subsequent immediate, indexed, retained and lit textured
+draws, without clearing or damaging the canvas or touching its depth
+buffer. Both modes treat texture RGB as opaque and ignore texture alpha;
+smooth filtering does not provide geometric antialiasing or transparency.
 Textured triangles share the depth buffer with solid primitives.
 Light direction points from the surface toward the light. The normal is
 `cross(b-a,c-a)`, so winding affects illumination; ambient is 0–1.

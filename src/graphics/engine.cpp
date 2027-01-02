@@ -341,7 +341,7 @@ struct Canvas {
     SDL_Texture* texture = nullptr;
     bool quit = false, text_enabled=false, ordered_ui=false,resizable=false;
     bool drag_events=false,drag_pressed=false,drag_cancel_pending=false;
-    bool clipboard_events=false,wheel_events=false,cull_backfaces=false;
+    bool clipboard_events=false,wheel_events=false,cull_backfaces=false,smooth_textures=false;
     bool full_upload=true,recreate_texture=false;
     detail::DamageRegions upload_damage;
     std::uint64_t revision=0;
@@ -749,7 +749,28 @@ Color multiply(Color a,Color b) {
 void triangle_increment(std::uint64_t& value){
     if(value<9007199254740991ULL)++value;
 }
-template<bool Orthographic,bool Smooth=false>
+// UVs are normalized edge coordinates. Bilinear sampling treats the
+// source as opaque RGB, exactly like the existing nearest sampler.
+Color sample_texture_bilinear(const Canvas& texture,double u,double v){
+    constexpr std::uint64_t one=65536,den=one*one;
+    struct Axis{int a,b;std::uint64_t f;};
+    const auto axis=[&](double p,int n)->Axis{
+        const auto x=std::clamp(std::clamp(p,0.,1.)*n-.5,0.,static_cast<double>(n-1));
+        const int a=static_cast<int>(x);
+        return {a,std::min(a+1,n-1),static_cast<std::uint64_t>(std::lround((x-a)*one))};
+    };
+    const auto x=axis(u,texture.width),y=axis(v,texture.height);
+    const auto* a=texture.pixels.data()+static_cast<std::size_t>(y.a)*texture.width;
+    const auto* b=texture.pixels.data()+static_cast<std::size_t>(y.b)*texture.width;
+    const std::array<Color,4> samples{a[x.a],a[x.b],b[x.a],b[x.b]};
+    const std::array<std::uint64_t,4> weights{(one-x.f)*(one-y.f),x.f*(one-y.f),(one-x.f)*y.f,x.f*y.f};
+    const auto channel=[&](std::uint8_t Color::* field){
+        std::uint64_t sum=0;for(std::size_t i=0;i<4;++i)sum+=weights[i]*(samples[i].*field);
+        return static_cast<std::uint8_t>((sum+den/2)/den);
+    };
+    return {channel(&Color::r),channel(&Color::g),channel(&Color::b),255};
+}
+template<bool Orthographic,bool Smooth=false,bool Bilinear=false>
 void raster_triangle_impl(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,const Canvas* tex) {
     auto* profile=c.triangle_stats.get();
     if(profile)triangle_increment(profile->projected);
@@ -809,16 +830,26 @@ void raster_triangle_impl(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,co
             const double u=(qa*va.uv.x+qb*vb.uv.x+qd*vd.uv.x)/uv_divisor;
             const double v=(qa*va.uv.y+qb*vb.uv.y+qd*vd.uv.y)/uv_divisor;
             if(!std::isfinite(u)||!std::isfinite(v))continue;
-            const int tx=std::min(tex->width-1,static_cast<int>(std::clamp(u,0.,1.)*tex->width));
-            const int ty=std::min(tex->height-1,static_cast<int>(std::clamp(v,0.,1.)*tex->height));
-            result=multiply(tex->pixels[static_cast<std::size_t>(ty)*tex->width+tx],color);
+            if constexpr(Bilinear)result=multiply(sample_texture_bilinear(*tex,u,v),color);
+            else{
+                const int tx=std::min(tex->width-1,static_cast<int>(std::clamp(u,0.,1.)*tex->width));
+                const int ty=std::min(tex->height-1,static_cast<int>(std::clamp(v,0.,1.)*tex->height));
+                result=multiply(tex->pixels[static_cast<std::size_t>(ty)*tex->width+tx],color);
+            }
         }
         c.depth_pixel(x,y,z,result);
     }
 }
 template<bool Smooth=false>
 void raster_triangle(Canvas& c,Vertex a,Vertex b,Vertex d,Color color,const Canvas* tex=nullptr){
-    // Select the projection once per triangle, not per pixel.
+    // Select projection and sampler once per triangle, not per pixel.
+    if constexpr(!Smooth){
+        if(tex&&c.smooth_textures){
+            if(c.view.ortho_half_height>0)raster_triangle_impl<true,false,true>(c,a,b,d,color,tex);
+            else raster_triangle_impl<false,false,true>(c,a,b,d,color,tex);
+            return;
+        }
+    }
     if(c.view.ortho_half_height>0)raster_triangle_impl<true,Smooth>(c,a,b,d,color,tex);
     else raster_triangle_impl<false,Smooth>(c,a,b,d,color,tex);
 }
@@ -3420,6 +3451,14 @@ bool set_backface_culling(Handle id,bool enabled){
 }
 bool backface_culling(Handle id){
     auto& e=engine();std::lock_guard lock(e.mutex);return e.get(id).cull_backfaces;
+}
+bool set_texture_smoothing(Handle id,bool enabled){
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    if(c.smooth_textures==enabled)return false;
+    c.smooth_textures=enabled;return true;
+}
+bool texture_smoothing(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);return e.get(id).smooth_textures;
 }
 bool set_triangle_profiling(Handle id,bool enabled){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);

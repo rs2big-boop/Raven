@@ -6845,3 +6845,43 @@ TEST(GraphicsTest, RotatedSpriteSmoothBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"1\n[255, 0, 0, 128] [255, 0, 0, 128]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, TextureFilteringIsOptInOpaqueAndDepthPreserving){
+    auto atlas=gfx::canvas(2,2),c=gfx::canvas(80,60),reference=gfx::canvas(80,60);
+    gfx::pixel(atlas,0,0,{255,0,0,0});gfx::pixel(atlas,1,0,{0,255,0,255});
+    gfx::pixel(atlas,0,1,{0,0,255,0});gfx::pixel(atlas,1,1,{255,255,255,255});
+    const gfx::Color tint{128,255,200},bg{9,11,13};
+    for(auto id:{c,reference})gfx::set_camera(id,{{0,0,0},{0,0,1},{0,1,0},90,1,20,2});
+    const auto rev=gfx::canvas_revision(c);EXPECT_FALSE(gfx::texture_smoothing(c));EXPECT_TRUE(gfx::set_texture_smoothing(c,true));EXPECT_FALSE(gfx::set_texture_smoothing(c,true));EXPECT_EQ(gfx::canvas_revision(c),rev);EXPECT_FALSE(gfx::texture_smoothing(reference));
+    std::vector<gfx::Vec3> v{{-1,-1,3},{1,-1,3},{0,1,3}};
+    std::vector<gfx::Vec2> uv{{.5,.5}};
+    std::vector<gfx::TexturedMeshFace> faces{{{0,1,2},{0,0,0},tint}};
+    auto mesh=gfx::create_textured_mesh3(v,uv,faces);
+    gfx::clear(c,bg);gfx::clear(reference,bg);
+    gfx::textured_triangle3(c,atlas,v[0],v[1],v[2],uv[0],uv[0],uv[0],tint);
+    gfx::draw_textured_mesh3(reference,atlas,mesh,{1,1,1},{0,0,0},{0,0,0});
+    EXPECT_EQ(gfx::get_pixel(c,40,30),(gfx::Color{64,128,100,255}));
+    EXPECT_EQ(gfx::get_pixel(reference,40,30),tint);
+    for(int y=0;y<60;++y)for(int x=0;x<80;++x)EXPECT_EQ(gfx::depth_at(c,x,y),gfx::depth_at(reference,x,y));
+    ASSERT_TRUE(gfx::set_texture_smoothing(reference,true));gfx::clear(reference,bg);
+    gfx::draw_textured_mesh3(reference,atlas,mesh,{1,1,1},{0,0,0},{0,0,0});
+    for(int y=0;y<60;++y)for(int x=0;x<80;++x)ASSERT_EQ(gfx::get_pixel(c,x,y),gfx::get_pixel(reference,x,y));
+    ASSERT_TRUE(gfx::set_texture_smoothing(c,false));gfx::clear(c,bg);
+    gfx::textured_triangle3(c,atlas,v[0],v[1],v[2],uv[0],uv[0],uv[0],tint);EXPECT_EQ(gfx::get_pixel(c,40,30),tint);
+    gfx::close_mesh3(mesh);for(auto id:{atlas,c,reference})gfx::close(id);
+}
+TEST(GraphicsTest, TextureFilteringBuiltinsMatchSerializedVM){
+    const std::string source=R"RVN(
+        let a=gfx_canvas(2,1);let c=gfx_canvas(64,64);
+        gfx_pixel_rgba(a,0,0,255,0,0,0);gfx_pixel_rgba(a,1,0,0,0,255,255);
+        gfx_camera_ortho(c,[0,0,0],[0,0,1],[0,1,0],4,1,20);
+        println(gfx_texture_filter(c),gfx_set_texture_filter(c,"smooth"),gfx_set_texture_filter(c,"smooth"),gfx_texture_filter(c));
+        gfx_triangle_tex(c,a,[-1,-1,3],[1,-1,3],[0,1,3],[0.5,0],[0.5,0],[0.5,0],255,255,255);
+        println(gfx_get_pixel_rgba(c,32,32),gfx_set_texture_filter(c,"nearest"));gfx_close(a);gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"nearest true false smooth\n[128, 0, 128, 255] true\n");EXPECT_EQ(ast.str(),out.str());
+}

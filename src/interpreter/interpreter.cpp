@@ -1841,6 +1841,14 @@ void Interpreter::register_builtins() {
     def("gfx_backface_culling",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
         return Value(graphics::backface_culling(gfx_handle(a[0])));
     });
+    def("gfx_set_texture_filter",2,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
+        if(!a[1].is_string()||(a[1].as_string()!="nearest"&&a[1].as_string()!="smooth"))
+            throw std::runtime_error("Texture filter must be nearest or smooth.");
+        return Value(graphics::set_texture_smoothing(gfx_handle(a[0]),a[1].as_string()=="smooth"));
+    });
+    def("gfx_texture_filter",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(std::string(graphics::texture_smoothing(gfx_handle(a[0]))?"smooth":"nearest"));
+    });
     def("gfx_triangle_profile_enable",2,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value{
         if(!a[1].is_bool())throw std::runtime_error("Triangle profiling expects a boolean.");
         return Value(graphics::set_triangle_profiling(gfx_handle(a[0]),a[1].as_bool()));
