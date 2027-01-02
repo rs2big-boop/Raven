@@ -143,6 +143,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
     run([raven,"run",source],cwd=work,env=no_font,expected="true true true")
     cases = (
         ("rotated_atlas_preview", "raven-rotated-atlas.ppm", 620, 300, "[0, 0, 0, 0]\ntrue"),
+        ("sprite_layers_preview", "raven-sprite-layers.ppm", 420, 220, "true\ntrue"),
         ("sprite_atlas_preview", "raven-sprite-atlas.ppm", 520, 240, "[0, 0, 0, 0] [76, 101, 236, 185]\ntrue"),
         ("render_demo", "raven-scene.ppm", 320, 180, "true"),
         ("orthographic_scene", "raven-orthographic.ppm", 640, 420, "true"),

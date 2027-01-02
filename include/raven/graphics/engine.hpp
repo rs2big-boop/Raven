@@ -224,6 +224,10 @@ struct Sprite {
 inline constexpr std::size_t max_sprite_commands=65536;
 inline constexpr std::uint64_t max_sprite_batch_pixels=64ull*1024*1024;
 void blit_sprites(Handle destination,Handle source,std::span<const Sprite>);
+// Ordered sprite commands from different source atlases. Validation and
+// pixel budget cover the whole batch, including invisible commands.
+struct SourcedSprite {Handle source;Sprite sprite;};
+void blit_sprite_layers(Handle destination,std::span<const SourcedSprite>);
 // Separate rotated batch leaves the compact axis-aligned Sprite unchanged.
 // Positive degrees turn clockwise in screen coordinates about the center.
 struct RotatedSprite {Sprite sprite;double degrees=0;};

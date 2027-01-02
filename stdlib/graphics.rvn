@@ -382,3 +382,5 @@ fn graphics_mesh3_pick_batch(canvas,mesh,screen,instances) { return gfx_mesh3_pi
 fn graphics_ui_switch(tree,node,label,enabled,checked) { gfx_ui_widget(tree,node,["switch",label,enabled,checked]); }
 
 fn graphics_ui_set_checks(tree,updates) { return gfx_ui_set_checks(tree,updates); }
+
+fn graphics_draw_sprite_layers(canvas,commands){gfx_blit_sprite_layers(canvas,commands); }

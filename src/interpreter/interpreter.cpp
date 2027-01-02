@@ -1419,6 +1419,22 @@ void Interpreter::register_builtins() {
         }
         graphics::blit_sprites(gfx_handle(a[0]),gfx_handle(a[1]),sprites);return Value();
     });
+    def("gfx_blit_sprite_layers",2,[gfx_handle,gfx_coord,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto entries=graphics::script_input::bounded(a[1],graphics::max_sprite_commands,"Sprite layers expect a bounded array.");
+        std::vector<graphics::SourcedSprite> sprites;sprites.reserve(entries.size());
+        for(const auto& entry:entries){
+            if(!entry.is_array()||!entry.as_array())throw std::runtime_error("Sprite layer requires an array.");
+            const auto inner=entry.as_array();std::lock_guard lock(concurrency::ContainerLock::get_mutex(inner.get()));
+            const auto& row=*inner;
+            if(row.size()!=10&&row.size()!=12)
+                throw std::runtime_error("Sprite layer expects [source,sx,sy,sw,sh,x,y,w,h,opacity] or two flip flags.");
+            sprites.push_back({gfx_handle(row[0]),{gfx_int(row[1],"source x",0,4096),gfx_int(row[2],"source y",0,4096),
+                gfx_int(row[3],"source width",1,4096),gfx_int(row[4],"source height",1,4096),
+                gfx_coord(row[5]),gfx_coord(row[6]),gfx_int(row[7],"sprite width",1,4096),gfx_int(row[8],"sprite height",1,4096),
+                static_cast<std::uint8_t>(gfx_int(row[9],"opacity",0,255)),row.size()==12&&ui_bool(row[10]),row.size()==12&&ui_bool(row[11])}});
+        }
+        graphics::blit_sprite_layers(gfx_handle(a[0]),sprites);return Value();
+    });
     def("gfx_blit_rotated_sprites",3,[gfx_handle,gfx_coord,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
         if(!a[2].is_array()||!a[2].as_array())throw std::runtime_error("Rotated sprite batch expects a bounded array.");
         std::vector<Value> entries;

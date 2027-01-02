@@ -1923,36 +1923,26 @@ inline void sprite_over(const Color& source,Color& dest,int opacity){
     dest={mix(source.r,dest.r),mix(source.g,dest.g),mix(source.b,dest.b),static_cast<std::uint8_t>((a+127)/255)};
 }
 }
-void blit_sprites(Handle dst,Handle src,std::span<const Sprite> sprites){
-    if(sprites.size()>max_sprite_commands)throw std::runtime_error("Sprite batch capacity exceeded.");
-    auto& e=engine();std::lock_guard lock(e.mutex);
-    auto& d=e.get(dst);const auto& source=e.get(src);
-    if(dst==src)throw std::runtime_error("Sprite batch requires distinct canvases.");
-    // Complete validation before drawing, including invisible commands.
-    std::uint64_t pixels=0;
-    std::optional<UiDamage> damage;
-    for(const auto& s:sprites){
-        if(s.sx<0||s.sy<0||s.sw<1||s.sh<1||s.sx>source.width||s.sy>source.height||
-           s.sw>source.width-s.sx||s.sh>source.height-s.sy||
-           s.width<1||s.height<1||s.width>4096||s.height>4096)
-            throw std::runtime_error("Invalid sprite source or destination rectangle.");
-        const auto clip=sprite_clip(d,s);
-        if(!s.opacity||clip.x0>=clip.x1||clip.y0>=clip.y1)continue;
-        pixels+=static_cast<std::uint64_t>(clip.x1-clip.x0)*(clip.y1-clip.y0);
-        if(pixels>max_sprite_batch_pixels)throw std::runtime_error("Sprite batch pixel budget exceeded.");
-        if(!damage)damage=UiDamage{clip.x0,clip.y0,clip.x1-clip.x0,clip.y1-clip.y0};
-        else{
-            const int x=std::min(damage->x,clip.x0),y=std::min(damage->y,clip.y0);
-            const int right=std::max(damage->x+damage->width,clip.x1),bottom=std::max(damage->y+damage->height,clip.y1);
-            damage=UiDamage{x,y,right-x,bottom-y};
-        }
+namespace {
+void validate_sprite(const Canvas& source,const Sprite& s){
+    if(s.sx<0||s.sy<0||s.sw<1||s.sh<1||s.sx>source.width||s.sy>source.height||
+       s.sw>source.width-s.sx||s.sh>source.height-s.sy||
+       s.width<1||s.height<1||s.width>4096||s.height>4096)
+        throw std::runtime_error("Invalid sprite source or destination rectangle.");
+}
+void include_sprite_damage(const Sprite& s,SpriteClip clip,std::uint64_t& pixels,std::optional<UiDamage>& damage){
+    if(!s.opacity||clip.x0>=clip.x1||clip.y0>=clip.y1)return;
+    pixels+=static_cast<std::uint64_t>(clip.x1-clip.x0)*(clip.y1-clip.y0);
+    if(pixels>max_sprite_batch_pixels)throw std::runtime_error("Sprite batch pixel budget exceeded.");
+    if(!damage)damage=UiDamage{clip.x0,clip.y0,clip.x1-clip.x0,clip.y1-clip.y0};
+    else{
+        const int x=std::min(damage->x,clip.x0),y=std::min(damage->y,clip.y0);
+        const int right=std::max(damage->x+damage->width,clip.x1),bottom=std::max(damage->y+damage->height,clip.y1);
+        damage=UiDamage{x,y,right-x,bottom-y};
     }
-    if(!damage)return;
-    // One revision and bounding upload damage per validated batch.
-    d.mark_ui(damage);
-    for(const auto& s:sprites){
-        const auto clip=sprite_clip(d,s);
-        if(!s.opacity||clip.x0>=clip.x1||clip.y0>=clip.y1)continue;
+}
+void raster_sprite(Canvas& d,const Canvas& source,const Sprite& s,SpriteClip clip){
+    if(!s.opacity||clip.x0>=clip.x1||clip.y0>=clip.y1)return;
         const int xstep=s.sw/s.width,xremainder=s.sw%s.width;
         const auto xoffset=(static_cast<std::int64_t>(clip.x0)-s.x)*s.sw;
         const int initial_x=static_cast<int>(xoffset/s.width),initial_error=static_cast<int>(xoffset%s.width);
@@ -1969,7 +1959,44 @@ void blit_sprites(Handle dst,Handle src,std::span<const Sprite> sprites){
                 if(error>=s.width){++ix;error-=s.width;}
             }
         }
+}
+}
+void blit_sprites(Handle dst,Handle src,std::span<const Sprite> sprites){
+    if(sprites.size()>max_sprite_commands)throw std::runtime_error("Sprite batch capacity exceeded.");
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& d=e.get(dst);const auto& source=e.get(src);
+    if(dst==src)throw std::runtime_error("Sprite batch requires distinct canvases.");
+    std::uint64_t pixels=0;std::optional<UiDamage> damage;
+    for(const auto& s:sprites){
+        validate_sprite(source,s);include_sprite_damage(s,sprite_clip(d,s),pixels,damage);
     }
+    if(!damage)return;
+    d.mark_ui(damage);
+    for(const auto& s:sprites)raster_sprite(d,source,s,sprite_clip(d,s));
+}
+void blit_sprite_layers(Handle dst,std::span<const SourcedSprite> sprites){
+    if(sprites.size()>max_sprite_commands)throw std::runtime_error("Sprite layer batch capacity exceeded.");
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& d=e.get(dst);const Canvas* source=nullptr;Handle last=0;
+    // Canvas references stay stable under the engine lock. Cache consecutive
+    // sources without sorting: opacity requires exact command order.
+    auto lookup=[&](Handle id)->const Canvas&{
+        if(!source||id!=last){
+            if(id==dst)throw std::runtime_error("Sprite layer batch requires distinct canvases.");
+            source=&e.get(id);last=id;
+        }
+        return *source;
+    };
+    std::uint64_t pixels=0;std::optional<UiDamage> damage;
+    for(const auto& item:sprites){
+        validate_sprite(lookup(item.source),item.sprite);
+        include_sprite_damage(item.sprite,sprite_clip(d,item.sprite),pixels,damage);
+    }
+    if(!damage)return;
+    d.mark_ui(damage);
+    source=nullptr;
+    for(const auto& item:sprites)
+        raster_sprite(d,lookup(item.source),item.sprite,sprite_clip(d,item.sprite));
 }
 namespace {
 constexpr std::int64_t rotation_one=1ll<<24,rotation_two=2*rotation_one;
