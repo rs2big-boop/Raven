@@ -6460,3 +6460,32 @@ TEST(GraphicsTest, Mesh4PickBatchBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"1 0 [0, 0, -1, 0] 4 true\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, ParagraphBitmapLineAlignmentAndValidation){
+    namespace u=gfx::ui;
+    auto t=u::create({u::Direction::Leaf});u::widget(t,0,{u::WidgetKind::Paragraph,"AB\r\nC\n\nDE",true,false,gfx::UiTextAlign::Center});u::layout(t,120,80);
+    auto a=gfx::canvas(120,80),b=gfx::canvas(120,80);u::render(t,a);
+    const u::Theme theme{};
+    gfx::clear(b,theme.background);
+    for(const auto& [line,y]:std::array<std::pair<std::string,int>,3>{{{"AB",4},{"C",20},{"DE",52}}}){
+        const int x=8+(104-gfx::text_size(line,2).width)/2;gfx::text(b,x,y,line,2,theme.foreground);
+    }
+    for(int y=0;y<80;++y)for(int x=0;x<120;++x)ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y))<<x<<","<<y;
+    const auto access=u::accessibility_snapshot(t);ASSERT_EQ(access.size(),1u);EXPECT_EQ(access[0].kind,u::WidgetKind::Paragraph);EXPECT_FALSE(access[0].focusable);
+    EXPECT_THROW(u::set_label(t,0,"bad\rline"),std::runtime_error);
+    EXPECT_THROW(u::set_label(t,0,std::string(64,'\n')),std::runtime_error);
+    EXPECT_FALSE(u::set_label(t,0,"AB\r\nC\n\nDE"));u::close(t);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, ParagraphBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let c=gfx_canvas(120,80);let t=gfx_ui_create(["leaf",0,0,0,0,0]);
+      gfx_ui_widget(t,0,["paragraph","AB"+char(10)+"C",true,false,"center"]);
+      gfx_ui_layout(t,120,80);gfx_ui_render(t,c,false);let info=gfx_ui_accessibility(t,false);
+      println(info[0].role,info[0].focusable,gfx_ui_set_label(t,0,"AB"+char(10)+"C"));
+      gfx_ui_close(t);gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"paragraph false false\n");EXPECT_EQ(ast.str(),out.str());
+}

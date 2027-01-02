@@ -1014,3 +1014,20 @@ hit testing or widget dimensions; reserve padding where needed.
 Labels and images are not bordered. Default `UiPaint` remains
 unchanged; sparse shape storage is released when the last radius
 and border are removed.
+
+### Explicit multiline paragraphs
+
+Use `gfx_ui_widget(tree,node,["paragraph",text,true,false,"left"])`
+or `graphics_ui_paragraph(tree,node,text,alignment)` on a leaf for a
+read-only multiline description, report or help text. Lines are split
+on LF or CRLF, including empty lines, and painted top-aligned with
+independent left/center/right alignment per line. The optional selected
+font shapes each line independently, including bidirectional text;
+without a font the bitmap fallback is used. The text must be valid
+UTF-8 with at most 256 bytes and 64 explicit lines. Text outside the
+fixed widget bounds is clipped; there is no automatic line wrapping
+or intrinsic height calculation. Updates through existing label APIs
+are supported and validate before mutation. Paragraphs are not focusable,
+do not fill their background, and have a `paragraph` accessibility
+role. The existing label's single-line/legacy multiline behavior
+is unchanged. Paint commands retain their original compact layout.

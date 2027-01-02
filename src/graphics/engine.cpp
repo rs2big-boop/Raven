@@ -724,17 +724,20 @@ void raster_triangle_impl(Canvas& c,Vertex va,Vertex vb,Vertex vd,Color color,co
     if(profile)triangle_increment(profile->projected);
     Vec3 a=va.p,b=vb.p,d=vd.p;
     if(!bounded_screen(c,a)||!bounded_screen(c,b)||!bounded_screen(c,d)){
-        if(profile)triangle_increment(profile->invalid);return;
+        if(profile)triangle_increment(profile->invalid);
+        return;
     }
     const double area=edge(a,b,d.x,d.y);
     if(!std::isfinite(area)||std::abs(area)<1e-10){
-        if(profile)triangle_increment(profile->invalid);return;
+        if(profile)triangle_increment(profile->invalid);
+        return;
     }
     // Screen Y points down, so a forward-facing (view-space -Z)
     // winding has positive signed screen area. Clipping preserves it.
     // Reject before allocating depth or entering the pixel loops.
     if(c.cull_backfaces&&area<0){
-        if(profile)triangle_increment(profile->backfaces);return;
+        if(profile)triangle_increment(profile->backfaces);
+        return;
     }
     if(profile)triangle_increment(profile->rasterized);
     const int x0=std::max(0,static_cast<int>(std::floor(std::min({a.x,b.x,d.x}))));
@@ -1719,9 +1722,12 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
              p.width>width-p.x||p.height>height-p.y):
             (p.x < -max_ui_geometry||p.y < -max_ui_geometry||p.x>max_ui_geometry||p.y>max_ui_geometry||
              p.width<0||p.height<0||p.width>max_ui_geometry||p.height>max_ui_geometry);
+        const bool paragraph=p.text_align>=UiTextAlign::ParagraphLeft;
         if(invalid_geometry||p.text.size()>256||
            p.selection_begin>p.selection_end||p.selection_end>p.text.size()||
-           p.text_align>UiTextAlign::Right||
+           p.text_align>UiTextAlign::ParagraphRight||
+           (paragraph&&(!detail::paragraph_utf8(p.text)||p.fill||p.focus||p.checkbox||p.radio||p.tab||
+                        p.disclosure||p.switch_control||p.range_kind!=UiRangeKind::None))||
            (p.text_align!=UiTextAlign::Left&&(p.caret>=0||p.selection_begin!=p.selection_end||p.text_scroll))||
            p.range_kind>UiRangeKind::SpinBox||p.range_value>ui_range_max||
            (p.radio&&(p.checkbox||p.tab||p.disclosure||p.caret>=0||p.selection_begin!=p.selection_end))||
@@ -1730,7 +1736,7 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
            (p.range_kind!=UiRangeKind::None&&(p.checkbox||p.radio||p.tab||p.disclosure||p.caret>=0||p.selection_begin!=p.selection_end))||
            (p.switch_control&&(p.checkbox||p.radio||p.tab||p.disclosure||p.range_kind!=UiRangeKind::None||
                               p.caret>=0||p.selection_begin!=p.selection_end))||
-           p.text_scroll<0||p.text_scroll>1048576||(p.font&&!detail::single_line_utf8(p.text)))
+           p.text_scroll<0||p.text_scroll>1048576||(p.font&&!paragraph&&!detail::single_line_utf8(p.text)))
             throw std::runtime_error("Invalid UI paint command.");
         if(p.font&&p.selection_begin<p.selection_end&&
            (grapheme::at_or_after(p.text,p.selection_begin)!=p.selection_begin||
@@ -1913,6 +1919,29 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
                 else clipped_rect(bx+2+i,by+i,1,width,color);
             }
             text_x=bx+13;
+        }
+        if(p.text_align>=UiTextAlign::ParagraphLeft){
+            if(p.font&&p.font!=measured_font){measured_font=p.font;measured_line_height=font::measure(p.font,"").line_height;}
+            const int line_height=p.font?measured_line_height:8*scale;
+            const int alignment=static_cast<int>(p.text_align)-static_cast<int>(UiTextAlign::ParagraphLeft);
+            const int left=p.x+std::min(8,p.width),right=p.x+p.width-std::min(8,p.width);
+            int y=p.y+std::min(4,p.height);
+            // The top origin and each independent line alignment are fixed
+            // in the raw widget, even for disjoint damage or scroll clips.
+            detail::paragraph_lines(p.text,[&](std::string_view line){
+                if(y<cy1&&y+line_height>cy0&&right>left&&!line.empty()){
+                    int x=left;
+                    if(alignment){
+                        const int advance=p.font?font::measure(p.font,line).width:text_size(line,scale).width;
+                        const int free=std::max(0,right-left-advance);
+                        x+=alignment==1?free/2:free;
+                    }
+                    if(p.font)font_text_clipped(c,p.font,x,y,line,p.foreground,std::max(left,cx0),std::max(y,cy0),std::min(right,cx1),std::min(y+line_height,cy1));
+                    else text_clipped(c,x,y,line,scale,p.foreground,std::max(left,cx0),std::max(y,cy0),std::min(right,cx1),std::min(y+line_height,cy1));
+                }
+                y+=line_height;
+            });
+            continue;
         }
         // Keep the default path identical and avoid measuring left-aligned
         // text. Align relative to the raw widget (not its scissor), so a

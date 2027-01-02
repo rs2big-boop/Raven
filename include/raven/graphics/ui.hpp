@@ -113,7 +113,7 @@ ScrollbarInfo scrollbar_info(TreeHandle,NodeId);
 NodeId hit(TreeHandle, int x, int y);
 Stats stats(TreeHandle);
 
-enum class WidgetKind { Panel, Label, Button, CheckBox, TextField, Slider, Progress, Image, Radio, Tab, Disclosure, SpinBox, Switch };
+enum class WidgetKind { Panel, Label, Button, CheckBox, TextField, Slider, Progress, Image, Radio, Tab, Disclosure, SpinBox, Switch, Paragraph };
 // Read-only, application-owned semantic snapshot. Only visible widgets
 // appear; text input values are omitted unless explicitly requested.
 struct AccessibleWidget {

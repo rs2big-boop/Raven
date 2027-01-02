@@ -185,7 +185,12 @@ inline UiRangeTrack ui_range_track(int x,int width){
     return {x+padding,width-2*padding};
 }
 inline constexpr int ui_range_max=1000;
-enum class UiTextAlign : std::uint8_t { Left, Center, Right };
+enum class UiTextAlign : std::uint8_t {
+    Left, Center, Right,
+    // Internal paint modes for explicit multiline paragraphs; these fit
+    // the existing three-bit UiPaint alignment field without growth.
+    ParagraphLeft, ParagraphCenter, ParagraphRight
+};
 // Single-lock software UI paint batch. Text is clipped to each widget.
 struct UiPaint {
     int x,y,width,height;

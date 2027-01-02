@@ -26,6 +26,24 @@ inline bool single_line_utf8(std::string_view s) {
     for(std::size_t p=0;p<s.size();){const auto n=utf8_width(s,p);if(!n)return false;p+=n;}
     return true;
 }
+// Explicit LF or CRLF lines, with empty/trailing lines preserved.
+// No copied substrings or dynamic line storage.
+template<class Visit> void paragraph_lines(std::string_view text,Visit visit){
+    for(;;){
+        const auto end=text.find('\n');
+        auto line=text.substr(0,end);
+        if(end!=std::string_view::npos&&!line.empty()&&line.back()=='\r')line.remove_suffix(1);
+        visit(line);
+        if(end==std::string_view::npos)break;
+        text.remove_prefix(end+1);
+    }
+}
+inline bool paragraph_utf8(std::string_view text){
+    if(text.size()>256)return false;
+    bool valid=true;std::size_t count=0;
+    paragraph_lines(text,[&](std::string_view line){if(++count>64||!single_line_utf8(line))valid=false;});
+    return valid;
+}
 inline std::size_t previous_utf8(std::string_view s,std::size_t p) {
     if(p)do{--p;}while(p&&(static_cast<unsigned char>(s[p])&0xc0)==0x80);
     return p;

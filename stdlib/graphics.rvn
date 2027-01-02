@@ -548,3 +548,5 @@ fn graphics_triangle_profile(canvas){return gfx_triangle_profile(canvas);}
 fn graphics_mesh4_pick(canvas,mesh,screen,scale,angles,translation,distance){return gfx_mesh4_pick(canvas,mesh,screen,scale,angles,translation,distance);}
 
 fn graphics_mesh4_pick_batch(canvas,mesh,screen,instances,distance){return gfx_mesh4_pick_batch(canvas,mesh,screen,instances,distance);}
+
+fn graphics_ui_paragraph(tree,node,text,alignment){gfx_ui_widget(tree,node,["paragraph",text,true,false,alignment]);}
