@@ -276,6 +276,11 @@ draws, without clearing or damaging the canvas or touching its depth
 buffer. Both modes treat texture RGB as opaque and ignore texture alpha;
 smooth filtering does not provide geometric antialiasing or transparency.
 Textured triangles share the depth buffer with solid primitives.
+
+Run `raven examples/graphics/texture_studio.rvn` for an original headless
+comparison image (a single 12×12 material on the same textured cube in
+two viewports). Set `RAVEN_TEXTURE_STUDIO_WINDOW=1` to enable interactive
+rotation and zoom in an SDL window; Arrow keys, R to reset, Esc to exit.
 Light direction points from the surface toward the light. The normal is
 `cross(b-a,c-a)`, so winding affects illumination; ambient is 0–1.
 Degenerate triangles get ambient only. Lighting is flat per face, not

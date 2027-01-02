@@ -217,6 +217,7 @@ def graphics_smoke(bin_dir, examples, work, env, text_env=None):
     cases = (
         ("raven_fireflies", "raven-fireflies.ppm", 600, 360, "3 200 true\n0"),
         ("ui_image_filter_preview", "raven-ui-image-filter.ppm", 752, 436, "2 true false true"),
+        ("texture_studio", "raven-texture-studio.ppm", 840, 500, "true nearest smooth true\n0 0"),
         ("smooth_batch_gallery", "raven-lighting-studio.ppm", 824, 474, "true true\n0"),
         ("raven_hypermatch", "raven-hypermatch.ppm", 760, 440, "3 1 true\n0"),
         ("rotated_atlas_preview", "raven-rotated-atlas.ppm", 620, 300, "[0, 0, 0, 0]\ntrue"),
