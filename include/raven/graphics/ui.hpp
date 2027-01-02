@@ -112,6 +112,14 @@ struct ScrollbarInfo {Rect track,thumb;};
 ScrollbarInfo scrollbar_info(TreeHandle,NodeId);
 NodeId hit(TreeHandle, int x, int y);
 Stats stats(TreeHandle);
+// Coherent process-wide retained UI storage totals. Vector capacity
+// includes inline element records, not allocator overhead or string heaps.
+struct Resources {
+    std::size_t count=0,nodes=0,widgets=0,vector_capacity_bytes=0,label_bytes=0,placeholder_bytes=0;
+    bool operator==(const Resources&)const=default;
+};
+Resources resources();
+
 
 enum class WidgetKind { Panel, Label, Button, CheckBox, TextField, Slider, Progress, Image, Radio, Tab, Disclosure, SpinBox, Switch, Paragraph, WrappedParagraph };
 // Read-only, application-owned semantic snapshot. Only visible widgets

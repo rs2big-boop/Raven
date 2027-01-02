@@ -800,6 +800,16 @@ void Interpreter::register_builtins() {
         }
         return Value(out);
     });
+    def("gfx_ui_resources",0,[](Interpreter&,const std::vector<Value>&)->Value {
+        const auto s=graphics::ui::resources();
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*m)["count"]=Value(static_cast<double>(s.count));
+        (*m)["nodes"]=Value(static_cast<double>(s.nodes));
+        (*m)["widgets"]=Value(static_cast<double>(s.widgets));
+        (*m)["vector_capacity_bytes"]=Value(static_cast<double>(s.vector_capacity_bytes));
+        (*m)["label_bytes"]=Value(static_cast<double>(s.label_bytes));
+        (*m)["placeholder_bytes"]=Value(static_cast<double>(s.placeholder_bytes));return Value(m);
+    });
     def("gfx_ui_stats",1,[ui_handle](Interpreter&,const std::vector<Value>& a)->Value {
         const auto s=graphics::ui::stats(ui_handle(a[0]));
         auto m=std::make_shared<std::unordered_map<std::string,Value>>();

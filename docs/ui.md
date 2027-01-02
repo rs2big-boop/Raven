@@ -54,6 +54,7 @@ search, rather than allocating separate row objects. See
 | `gfx_ui_rect(tree,node)` | [x,y,width,height] after layout |
 | `gfx_ui_hit(tree,x,y)` | Deepest node at the point, -1 outside |
 | `gfx_ui_stats(tree)` | nodes, capacity_bytes, layout_passes, cache_hits |
+| `gfx_ui_resources()` | Global count, nodes, widgets, vector_capacity_bytes, label_bytes, placeholder_bytes |
 | `gfx_ui_close(tree)` | Release tree and all nodes |
 
 Hidden nodes and their descendants retain stable IDs and widget values but
@@ -70,6 +71,18 @@ Rect and hit queries reject dirty layout. viewport width/height can be
 trees. Explicitly close trees when the application no longer needs them.
 `capacity_bytes` measures the reserved contiguous node storage, not
 total process memory, allocator metadata, canvas storage or other objects.
+
+`gfx_ui_resources()` checks retained UI storage across all live trees in one
+coherent registry snapshot. Compare before creating an app and after closing
+its trees: the totals should return to the earlier values. `vector_capacity_bytes`
+sums the reserved node/widget, paint, hit-index, scroll, placeholder, image,
+radio, tab-order and style record arrays; label and placeholder lengths are
+reported separately (not allocation capacities and not additive RSS). The
+snapshot scans at most 64 trees and 32,768 nodes; use it for diagnostics,
+not in the frame loop. It excludes allocator overhead, string heap capacity,
+canvas pixels, font objects and OS resources. Image and font handles are
+borrowed and remain the application owner's responsibility.
+
 The public API serializes access with a registry mutex; this is not a
 multithreaded native widget system. Hit testing preserves the deepest
 containing node, including gaps and zero-size nodes. Wide sibling groups

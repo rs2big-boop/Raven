@@ -2152,8 +2152,7 @@ std::vector<AccessibleWidget> accessibility_snapshot(TreeHandle h,bool include_t
     }
     return result;
 }
-Stats stats(TreeHandle h){
-    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
+static Stats tree_stats(const Tree& t){
     std::size_t label_bytes=0;
     for(const auto& w:t.widgets)label_bytes+=w.spec.label.size();
     std::size_t placeholder_bytes=0;
@@ -2168,6 +2167,22 @@ Stats stats(TreeHandle h){
         t.images.size(),t.images.capacity()*sizeof(ImageState),t.image_paint.capacity()*sizeof(UiImagePaint),
         t.radio_selections.size(),t.radio_selections.capacity()*sizeof(RadioSelection),
         t.tab_order_ids.capacity()*sizeof(NodeId),t.styles.size(),t.styles.capacity()*sizeof(Tree::StyledWidget),t.rounded_paint.capacity()*sizeof(UiRoundedPaint)};
+}
+Stats stats(TreeHandle h){
+    auto& r=registry();std::lock_guard lock(r.mutex);return tree_stats(r.get(h));
+}
+Resources resources(){
+    auto& r=registry();std::lock_guard lock(r.mutex);
+    Resources out;out.count=r.trees.size();out.nodes=r.total_nodes;
+    for(const auto& [id,tree]:r.trees){
+        const auto s=tree_stats(tree);
+        out.widgets+=s.widgets;out.label_bytes+=s.label_bytes;out.placeholder_bytes+=s.placeholder_bytes;
+        out.vector_capacity_bytes+=s.capacity_bytes+s.widget_capacity_bytes+s.paint_capacity_bytes+
+            s.hit_index_capacity_bytes+s.scroll_capacity_bytes+s.placeholder_capacity_bytes+
+            s.image_capacity_bytes+s.image_paint_capacity_bytes+s.radio_group_capacity_bytes+
+            s.tab_order_capacity_bytes+s.style_capacity_bytes+s.rounded_paint_capacity_bytes;
+    }
+    return out;
 }
 bool corner_radius(TreeHandle h,NodeId id,std::uint8_t radius){
     auto& r=registry();std::lock_guard lock(r.mutex);return r.get(h).set_corner_radius(id,radius);

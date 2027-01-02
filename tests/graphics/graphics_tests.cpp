@@ -7217,3 +7217,53 @@ TEST(GraphicsTest, UiInputSnapshotsMapFieldsAndVariableRowsCoherently){
     EXPECT_THROW(input::map_fields(map,std::array{"absent"},1,"map","missing "),std::runtime_error);
     EXPECT_THROW(input::bounded_row<3>(array,2,"row"),std::runtime_error);
 }
+
+TEST(GraphicsTest, UiResourcesAggregateAndReleaseExactly){
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto base=ui::resources();
+    auto a=ui::create({D::Row,0,0,0,0,0}),b=ui::create({D::Column,0,0,0,0,0});
+    auto x=ui::add(a,0,{D::Leaf,20,20,1,0,0}),y=ui::add(b,0,{D::Leaf,20,20,1,0,0});
+    ui::widget(a,x,{K::Button,"GO",true,false});ui::widget(b,y,{K::TextField,"abc",true,false});
+    ui::placeholder(b,y,"Hint");ui::layout(a,80,40);auto frame=gfx::canvas(80,40);ui::render(a,frame);
+    ui::corner_radius(a,x,3);ui::render(a,frame);ui::tab_order(a,std::array{x});ui::layout(a,80,40);
+    const auto total_bytes=[](const ui::Stats& s){return s.capacity_bytes+s.widget_capacity_bytes+s.paint_capacity_bytes+
+        s.hit_index_capacity_bytes+s.scroll_capacity_bytes+s.placeholder_capacity_bytes+s.image_capacity_bytes+
+        s.image_paint_capacity_bytes+s.radio_group_capacity_bytes+s.tab_order_capacity_bytes+
+        s.style_capacity_bytes+s.rounded_paint_capacity_bytes;};
+    auto sa=ui::stats(a),sb=ui::stats(b);auto all=ui::resources();
+    EXPECT_EQ(all.count,base.count+2);EXPECT_EQ(all.nodes,base.nodes+4);EXPECT_EQ(all.widgets,base.widgets+2);
+    EXPECT_EQ(all.label_bytes,base.label_bytes+5);EXPECT_EQ(all.placeholder_bytes,base.placeholder_bytes+4);
+    EXPECT_EQ(all.vector_capacity_bytes,base.vector_capacity_bytes+total_bytes(sa)+total_bytes(sb));
+    ui::close(a);auto middle=ui::resources();
+    EXPECT_EQ(middle.count,base.count+1);EXPECT_EQ(middle.nodes,base.nodes+2);EXPECT_EQ(middle.widgets,base.widgets+1);
+    EXPECT_EQ(middle.vector_capacity_bytes,base.vector_capacity_bytes+total_bytes(sb));
+    ui::close(b);gfx::close(frame);EXPECT_EQ(ui::resources(),base);
+}
+
+
+TEST(GraphicsTest, UiResourcesBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+let base=gfx_ui_resources();
+let a=gfx_ui_create(["row",0,0,0,0,0]);
+let b=gfx_ui_create(["column",0,0,0,0,0]);
+let x=gfx_ui_add(a,0,["leaf",20,20,1,0,0]);
+let y=gfx_ui_add(b,0,["leaf",20,20,1,0,0]);
+gfx_ui_widget(a,x,["button","GO",true,false]);
+gfx_ui_widget(b,y,["text","abc",true,false]);
+gfx_ui_placeholder(b,y,"Hint");
+let frame=gfx_canvas(80,40);gfx_ui_layout(a,80,40);gfx_ui_render(a,frame,true);
+let r=gfx_ui_resources();
+println(r.count-base.count,r.nodes-base.nodes,r.widgets-base.widgets,r.label_bytes-base.label_bytes,r.placeholder_bytes-base.placeholder_bytes,r.vector_capacity_bytes>base.vector_capacity_bytes);
+gfx_ui_close(a);let mid=gfx_ui_resources();
+println(mid.count-base.count,mid.nodes-base.nodes,mid.widgets-base.widgets,mid.label_bytes-base.label_bytes,mid.placeholder_bytes-base.placeholder_bytes,mid.vector_capacity_bytes<r.vector_capacity_bytes);
+gfx_ui_close(b);gfx_close(frame);let end=gfx_ui_resources();
+println(end==base);
+)RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(stmts));
+    std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);
+    ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"2 4 2 5 4 true\n1 2 1 3 4 true\ntrue\n");EXPECT_EQ(out.str(),ast.str());
+}
