@@ -5733,3 +5733,34 @@ TEST(GraphicsTest, WorldTileMapScriptMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"300 [220, 50, 90] [20, 190, 150]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, Camera2AnchoredTransformAndPanAreAtomic){
+    auto c=gfx::canvas(240,160),other=gfx::canvas(20,20);const auto rev=gfx::canvas_revision(c);
+    gfx::set_camera2(c,{{100,50},2,90});
+    const gfx::Vec2 anchor{160,40};auto world=gfx::unproject2(c,anchor);
+    gfx::adjust_camera2_at(c,anchor,4,180);auto p=gfx::project2(c,world);
+    EXPECT_EQ(p.x,anchor.x);EXPECT_EQ(p.y,anchor.y);const auto state=gfx::camera2(c);
+    EXPECT_EQ(state.zoom,4);EXPECT_EQ(state.angle_degrees,180);
+    EXPECT_EQ(state.center.x,90);EXPECT_EQ(state.center.y,20);
+    gfx::pan_camera2(c,{15,-10});p=gfx::project2(c,world);
+    EXPECT_EQ(p.x,175);EXPECT_EQ(p.y,30);
+    const auto before=gfx::camera2(c);
+    EXPECT_THROW(gfx::adjust_camera2_at(c,{160,40},0,90),std::runtime_error);
+    EXPECT_THROW(gfx::pan_camera2(c,{std::numeric_limits<double>::infinity(),0}),std::runtime_error);
+    EXPECT_EQ(gfx::camera2(c).center.x,before.center.x);EXPECT_EQ(gfx::camera2(c).center.y,before.center.y);
+    EXPECT_EQ(gfx::camera2(c).zoom,4);EXPECT_EQ(gfx::camera2(other).zoom,1);
+    EXPECT_EQ(gfx::canvas_revision(c),rev);gfx::close(c);gfx::close(other);
+}
+
+TEST(GraphicsTest, Camera2AnchoredScriptMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let c=gfx_canvas(240,160);gfx_camera2(c,[100,50],2,90);
+        let anchor=[160,40];let world=gfx_unproject2(c,anchor);gfx_camera2_adjust_at(c,anchor,4,180);
+        println(gfx_camera2_get(c),gfx_project2(c,world));gfx_camera2_pan(c,[15,-10]);println(gfx_project2(c,world));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[[90, 20], 4, 180] [160, 40]\n[175, 30]\n");EXPECT_EQ(ast.str(),out.str());
+}

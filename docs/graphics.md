@@ -897,3 +897,14 @@ of nonempty destination samples (including transparent atlas samples).
 Work is bounded by the clipped screen footprint rather than map size; no
 per-tile temporary allocations. The ordinary screen-space tile map API
 retains its original raster sampling contract.
+
+
+For an interactive editor or game camera, `gfx_camera2_get(canvas)`
+returns a snapshot `[[world_center_x,world_center_y],zoom,angle]`.
+`gfx_camera2_pan(canvas,[dx,dy])` moves the content by the given screen
+pixel delta, accounting for current zoom and rotation.
+`gfx_camera2_adjust_at(canvas,[screen_x,screen_y],zoom,angle)` changes
+zoom and rotation around a fixed screen anchor, preserving its world
+position within floating-point precision. Both operations validate all
+input and the new center before changing state; they neither repaint nor
+change a canvas revision.

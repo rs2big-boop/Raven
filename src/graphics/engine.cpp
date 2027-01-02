@@ -2353,20 +2353,45 @@ Vec2 transform_camera2(const Canvas& canvas,Vec2 p,bool inverse){
     if(!std::isfinite(result.x)||!std::isfinite(result.y))throw std::runtime_error("2D camera coordinate overflow.");
     return result;
 }
-}
-void set_camera2(Handle id,const Camera2& camera){
-    if(!std::isfinite(camera.center.x)||!std::isfinite(camera.center.y)||!std::isfinite(camera.zoom)||
-       camera.zoom<1e-6||camera.zoom>1e6||!std::isfinite(camera.angle_degrees))
-        throw std::runtime_error("2D camera requires finite center/angle and zoom in 1e-6..1e6.");
-    const auto angle=std::remainder(camera.angle_degrees,360.0);
+std::pair<double,double> camera2_rotation(double zoom,double angle_degrees){
+    if(!std::isfinite(zoom)||zoom<1e-6||zoom>1e6||!std::isfinite(angle_degrees))
+        throw std::runtime_error("2D camera requires finite angle and zoom in 1e-6..1e6.");
+    const auto angle=std::remainder(angle_degrees,360.0);
     double co=0,si=0;
     if(angle==0)co=1;
     else if(angle==90)si=1;
     else if(angle==-90)si=-1;
     else if(std::abs(angle)==180)co=-1;
     else {const auto radians=angle*std::numbers::pi/180.0;co=std::cos(radians);si=std::sin(radians);}
+    return {co,si};
+}
+void validate_camera2_center(Vec2 center){
+    if(!std::isfinite(center.x)||!std::isfinite(center.y))throw std::runtime_error("2D camera center must be finite.");
+}
+}
+void set_camera2(Handle id,const Camera2& camera){
+    validate_camera2_center(camera.center);const auto [co,si]=camera2_rotation(camera.zoom,camera.angle_degrees);
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
     c.camera2=camera;c.camera2_cos=co;c.camera2_sin=si;
+}
+Camera2 camera2(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);return e.get(id).camera2;
+}
+void pan_camera2(Handle id,Vec2 delta){
+    validate_camera2_center(delta);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    const double x=delta.x/c.camera2.zoom,y=delta.y/c.camera2.zoom;
+    const auto co=c.camera2_cos,si=c.camera2_sin;
+    const Vec2 center{c.camera2.center.x-(co*x+si*y),c.camera2.center.y-(-si*x+co*y)};
+    validate_camera2_center(center);c.camera2.center=center;
+}
+void adjust_camera2_at(Handle id,Vec2 anchor,double zoom,double angle_degrees){
+    const auto [co,si]=camera2_rotation(zoom,angle_degrees);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    const auto world=transform_camera2(c,anchor,true);
+    const double x=(anchor.x-c.width*0.5)/zoom,y=(anchor.y-c.height*0.5)/zoom;
+    const Vec2 center{world.x-(co*x+si*y),world.y-(-si*x+co*y)};
+    validate_camera2_center(center);c.camera2={center,zoom,angle_degrees};c.camera2_cos=co;c.camera2_sin=si;
 }
 Vec2 project2(Handle id,Vec2 point){
     auto& e=engine();std::lock_guard lock(e.mutex);return transform_camera2(e.get(id),point,false);

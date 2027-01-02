@@ -311,6 +311,11 @@ void close_animation(Handle);
 void set_camera(Handle, const Camera&);
 inline constexpr std::size_t max_camera2_points=65536;
 void set_camera2(Handle,const Camera2&);
+Camera2 camera2(Handle);
+// Screen-pixel drag moves world content along delta. Anchored changes keep
+// the world point below the given screen position fixed (within FP precision).
+void pan_camera2(Handle,Vec2 screen_delta);
+void adjust_camera2_at(Handle,Vec2 anchor,double zoom,double angle_degrees);
 Vec2 project2(Handle,Vec2 world);
 Vec2 unproject2(Handle,Vec2 screen);
 std::vector<Vec2> project2_batch(Handle,std::span<const Vec2>,bool inverse=false);

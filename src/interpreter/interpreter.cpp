@@ -1651,6 +1651,16 @@ void Interpreter::register_builtins() {
     def("gfx_camera2",4,[gfx_handle,gfx_vec2,gfx_number](Interpreter&,const std::vector<Value>& a)->Value{
         graphics::set_camera2(gfx_handle(a[0]),{gfx_vec2(a[1]),gfx_number(a[2]),gfx_number(a[3])});return Value();
     });
+    def("gfx_camera2_get",1,[gfx_handle,gfx_value2](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto c=graphics::camera2(gfx_handle(a[0]));return Value(std::make_shared<std::vector<Value>>(
+            std::initializer_list<Value>{gfx_value2(c.center),Value(c.zoom),Value(c.angle_degrees)}));
+    });
+    def("gfx_camera2_pan",2,[gfx_handle,gfx_vec2](Interpreter&,const std::vector<Value>& a)->Value{
+        graphics::pan_camera2(gfx_handle(a[0]),gfx_vec2(a[1]));return Value();
+    });
+    def("gfx_camera2_adjust_at",4,[gfx_handle,gfx_vec2,gfx_number](Interpreter&,const std::vector<Value>& a)->Value{
+        graphics::adjust_camera2_at(gfx_handle(a[0]),gfx_vec2(a[1]),gfx_number(a[2]),gfx_number(a[3]));return Value();
+    });
     def("gfx_project2",2,[gfx_handle,gfx_vec2,gfx_value2](Interpreter&,const std::vector<Value>& a)->Value{
         return gfx_value2(graphics::project2(gfx_handle(a[0]),gfx_vec2(a[1])));
     });

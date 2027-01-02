@@ -435,3 +435,7 @@ fn graphics_screen_to_world2(canvas,point){return gfx_unproject2(canvas,point);}
 fn graphics_draw_world_sprites(canvas,atlas,commands){return gfx_blit_world_sprites(canvas,atlas,commands);}
 
 fn graphics_draw_world_tilemap(canvas,map,x,y,w,h,opacity=255){return gfx_tilemap_draw_world(canvas,map,x,y,w,h,opacity);}
+
+fn graphics_camera2_get(canvas){return gfx_camera2_get(canvas);}
+fn graphics_camera2_pan(canvas,delta){gfx_camera2_pan(canvas,delta);}
+fn graphics_camera2_adjust_at(canvas,anchor,zoom,angle){gfx_camera2_adjust_at(canvas,anchor,zoom,angle);}

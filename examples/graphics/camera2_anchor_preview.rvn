@@ -1,0 +1,15 @@
+// Cursor-anchored zoom and rotation, with a screen-pixel drag.
+let c=gfx_canvas(320,220);gfx_clear(c,17,26,41);gfx_camera2(c,[0,0],1,0);
+let a=[195,115];let w=gfx_unproject2(c,a);gfx_camera2_adjust_at(c,a,2.5,25);
+let pinned=gfx_project2(c,w);let i=-40;
+while i<=40 {
+ let line=gfx_project2_batch(c,[[-60,i],[60,i],[i,-50],[i,50]]);
+ gfx_line(c,round(line[0][0]),round(line[0][1]),round(line[1][0]),round(line[1][1]),56,85,107);
+ gfx_line(c,round(line[2][0]),round(line[2][1]),round(line[3][0]),round(line[3][1]),56,85,107);i+=20;
+}
+gfx_rect(c,round(pinned[0])-4,round(pinned[1])-4,9,9,238,171,109);
+gfx_text(c,10,8,"ANCHOR LOCKED",2,237,245,249);
+gfx_camera2_pan(c,[30,-20]);let moved=gfx_project2(c,w);
+gfx_line(c,round(pinned[0]),round(pinned[1]),round(moved[0]),round(moved[1]),236,192,125);
+gfx_rect(c,round(moved[0])-4,round(moved[1])-4,9,9,99,205,184);
+println(round(pinned[0]),round(pinned[1]),round(moved[0]),round(moved[1]),gfx_save_ppm(c,"raven-camera2-anchor.ppm"));gfx_close(c);
