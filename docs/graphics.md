@@ -1193,3 +1193,13 @@ XY and ZW planes. Radii 1e-6..1e9, sides 3..64 each. It has
 a×b vertices and 4ab−2(a+b) triangles covering the original
 polygon and square 2-faces. These are retained face meshes,
 not volumetric cells. RGB-array helpers are available.
+
+`gfx_mesh3_heightfield(columns,rows,spacing,heights,r,g,b)`
+creates a retained indexed terrain grid. Columns/rows 2..128,
+spacing positive finite 1e-6..1e9 and centered X/Z extents within
+±1e9; exactly columns×rows finite height samples within ±1e9,
+in row-major Z/X order. The grid has columns×rows shared vertices
+and 2×(columns−1)×(rows−1) up-facing triangles with alternating
+diagonals. This is an open surface, not a collision volume;
+existing mesh lighting, transforms, rendering and picking apply.
+Use `graphics_mesh3_heightfield` for RGB-array convenience.

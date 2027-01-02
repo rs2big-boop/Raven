@@ -6293,3 +6293,24 @@ TEST(GraphicsTest, PrimitiveTorusAndDuoprismBuiltinMatchSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"192 384 30 98\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, HeightfieldGridBoundsAndRetainedPool){
+    const auto before=gfx::mesh_resources();std::vector<double> h(12);
+    for(std::size_t i=0;i<h.size();++i)h[i]=double(i)/10;
+    auto m=gfx::create_heightfield3(4,3,1.0,h,{30,90,150,255});
+    EXPECT_EQ(gfx::mesh3_stats(m).vertices,12u);EXPECT_EQ(gfx::mesh3_stats(m).faces,12u);
+    EXPECT_THROW(gfx::create_heightfield3(4,3,1.0,std::span<const double>(h).first(11),{1,2,3,255}),std::runtime_error);
+    h[1]=std::numeric_limits<double>::infinity();EXPECT_THROW(gfx::create_heightfield3(4,3,1.0,h,{1,2,3,255}),std::runtime_error);
+    gfx::close_mesh3(m);EXPECT_EQ(gfx::mesh_resources().count,before.count);EXPECT_EQ(gfx::mesh_resources().storage_bytes,before.storage_bytes);
+}
+TEST(GraphicsTest, HeightfieldBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let m=gfx_mesh3_heightfield(4,3,1,[0,0,0,0,0,1,1,0,0,0,0,0],30,90,150);
+      println(gfx_mesh3_stats(m).vertices,gfx_mesh3_stats(m).faces);gfx_mesh3_close(m);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"12 12\n");EXPECT_EQ(ast.str(),out.str());
+}

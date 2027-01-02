@@ -3289,6 +3289,9 @@ Handle create_simplex4(double radius,Color color){
 Handle create_cross_polytope4(double radius,Color color){
     auto g=primitives::cross_polytope(radius,color);return create_mesh4(std::move(g.vertices),std::move(g.faces));
 }
+Handle create_heightfield3(unsigned columns,unsigned rows,double spacing,std::span<const double> heights,Color color){
+    auto g=primitives::heightfield(columns,rows,spacing,heights,color);return create_mesh3(std::move(g.vertices),std::move(g.faces));
+}
 Handle create_torus3(double major,double minor,unsigned segments,unsigned rings,Color color){
     auto g=primitives::torus(major,minor,segments,rings,color);return create_mesh3(std::move(g.vertices),std::move(g.faces));
 }

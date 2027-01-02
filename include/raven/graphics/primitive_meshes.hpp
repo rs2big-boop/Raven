@@ -89,6 +89,25 @@ inline Geometry<Vec4> cross_polytope(double radius,Color color){
             g.faces.push_back({{2*a+(sign&1),2*b+((sign>>1)&1),2*c+((sign>>2)&1)},color});
     return g;
 }
+inline Geometry<Vec3> heightfield(unsigned columns,unsigned rows,double spacing,std::span<const double> heights,Color color){
+    if(columns<2||columns>128||rows<2||rows>128)throw std::runtime_error("Heightfield columns and rows must be 2..128.");
+    extent(spacing);
+    const auto n=static_cast<std::size_t>(columns)*rows;
+    const auto hx=spacing*(columns-1)/2,hz=spacing*(rows-1)/2;
+    if(hx>1e9||hz>1e9||heights.size()!=n)throw std::runtime_error("Heightfield dimensions, span or sample count invalid.");
+    for(double h:heights)if(!std::isfinite(h)||std::abs(h)>1e9)throw std::runtime_error("Heightfield heights must be finite and within +/-1e9.");
+    Geometry<Vec3> g;g.vertices.reserve(n);g.faces.reserve(2*static_cast<std::size_t>(columns-1)*(rows-1));
+    const auto idx=[=](unsigned x,unsigned z){return static_cast<std::size_t>(z)*columns+x;};
+    for(unsigned z=0;z<rows;++z)for(unsigned x=0;x<columns;++x)
+        g.vertices.push_back({spacing*x-hx,heights[idx(x,z)],spacing*z-hz});
+    for(unsigned z=0;z+1<rows;++z)for(unsigned x=0;x+1<columns;++x){
+        const auto a=idx(x,z),b=idx(x+1,z),c=idx(x,z+1),d=idx(x+1,z+1);
+        // Consistent upward winding and alternating diagonals.
+        if((x+z)&1u){g.faces.push_back({{a,c,b},color});g.faces.push_back({{b,c,d},color});}
+        else{g.faces.push_back({{a,c,d},color});g.faces.push_back({{a,d,b},color});}
+    }
+    return g;
+}
 inline Geometry<Vec3> torus(double major,double minor,unsigned segments,unsigned rings,Color color){
     extent(major);extent(minor);
     if(major<=minor||major+minor>1e9)throw std::runtime_error("Torus requires major radius greater than minor radius and total radius at most 1e9.");

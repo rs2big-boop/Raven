@@ -1975,6 +1975,13 @@ void Interpreter::register_builtins() {
     def("gfx_mesh4_cross_polytope",4,[gfx_number,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
         return Value(static_cast<double>(graphics::create_cross_polytope4(gfx_number(a[0]),gfx_color(a,1))));
     });
+    def("gfx_mesh3_heightfield",7,[gfx_int,gfx_number,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto columns=static_cast<unsigned>(gfx_int(a[0],"columns",2,128)),rows=static_cast<unsigned>(gfx_int(a[1],"rows",2,128));
+        const auto input=graphics::script_input::bounded(a[3],16384,"Heightfield needs a bounded numeric height array.");
+        if(input.size()!=static_cast<std::size_t>(columns)*rows)throw std::runtime_error("Heightfield sample count must equal columns times rows.");
+        std::vector<double> heights;heights.reserve(input.size());for(const auto& v:input)heights.push_back(gfx_number(v));
+        return Value(static_cast<double>(graphics::create_heightfield3(columns,rows,gfx_number(a[2]),heights,gfx_color(a,4))));
+    });
     def("gfx_mesh3_torus",7,[gfx_number,gfx_int,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
         return Value(static_cast<double>(graphics::create_torus3(gfx_number(a[0]),gfx_number(a[1]),static_cast<unsigned>(gfx_int(a[2],"segments",3,128)),static_cast<unsigned>(gfx_int(a[3],"rings",3,128)),gfx_color(a,4))));
     });

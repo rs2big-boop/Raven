@@ -376,6 +376,7 @@ Handle create_simplex4(double radius,Color);
 Handle create_cross_polytope4(double radius,Color);
 Handle create_torus3(double major_radius,double minor_radius,unsigned segments,unsigned rings,Color);
 Handle create_duoprism4(double radius_a,double radius_b,unsigned sides_a,unsigned sides_b,Color);
+Handle create_heightfield3(unsigned columns,unsigned rows,double spacing,std::span<const double> heights,Color);
 Handle create_textured_mesh3(std::vector<Vec3>,std::vector<Vec2>,std::vector<TexturedMeshFace>);
 void close_mesh3(Handle mesh);
 void draw_mesh3(Handle destination,Handle mesh,Vec3 scale,Vec3 radians,Vec3 translation);

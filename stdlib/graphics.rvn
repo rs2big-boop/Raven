@@ -533,3 +533,5 @@ fn graphics_mesh4_cross_polytope(radius,rgb){return gfx_mesh4_cross_polytope(rad
 
 fn graphics_mesh3_torus(major,minor,segments,rings,rgb){return gfx_mesh3_torus(major,minor,segments,rings,rgb[0],rgb[1],rgb[2]);}
 fn graphics_mesh4_duoprism(radius_a,radius_b,sides_a,sides_b,rgb){return gfx_mesh4_duoprism(radius_a,radius_b,sides_a,sides_b,rgb[0],rgb[1],rgb[2]);}
+
+fn graphics_mesh3_heightfield(columns,rows,spacing,heights,rgb){return gfx_mesh3_heightfield(columns,rows,spacing,heights,rgb[0],rgb[1],rgb[2]);}
