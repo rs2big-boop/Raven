@@ -6489,3 +6489,28 @@ TEST(GraphicsTest, ParagraphBuiltinMatchesSerializedVM){
     Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"paragraph false false\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, WrappedParagraphGreedyBitmapAndStableDamage){
+    namespace u=gfx::ui;const u::Theme theme{};
+    auto t=u::create({u::Direction::Leaf});u::widget(t,0,{u::WidgetKind::WrappedParagraph,"one two three\nabcdefgh",true,false});
+    u::layout(t,88,100);auto a=gfx::canvas(88,100),b=gfx::canvas(88,100);
+    u::damage_repaint(t,true);u::render(t,a);
+    gfx::clear(b,theme.background);int y=4;
+    for(const auto line:{"one","two","three","abcdef","gh"}){gfx::text(b,8,y,line,2,theme.foreground);y+=16;}
+    for(int yy=0;yy<100;++yy)for(int x=0;x<88;++x)ASSERT_EQ(gfx::get_pixel(a,x,yy),gfx::get_pixel(b,x,yy))<<x<<","<<yy;
+    ASSERT_TRUE(u::set_label(t,0,"alpha beta"));ASSERT_TRUE(u::render(t,a));u::render(t,b,true);
+    for(int yy=0;yy<100;++yy)for(int x=0;x<88;++x)ASSERT_EQ(gfx::get_pixel(a,x,yy),gfx::get_pixel(b,x,yy));
+    u::close(t);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, WrappedParagraphBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let c=gfx_canvas(88,100);let t=gfx_ui_create(["leaf",0,0,0,0,0]);
+      gfx_ui_widget(t,0,["wrapped_paragraph","one two three",true,false]);
+      gfx_ui_layout(t,88,100);println(gfx_ui_render(t,c,false),gfx_ui_accessibility(t,false)[0].role,gfx_ui_render(t,c,false));
+      gfx_ui_close(t);gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"true paragraph false\n");EXPECT_EQ(ast.str(),out.str());
+}

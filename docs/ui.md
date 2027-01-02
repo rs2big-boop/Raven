@@ -1031,3 +1031,16 @@ are supported and validate before mutation. Paragraphs are not focusable,
 do not fill their background, and have a `paragraph` accessibility
 role. The existing label's single-line/legacy multiline behavior
 is unchanged. Paint commands retain their original compact layout.
+
+`wrapped_paragraph` is an opt-in variant of `paragraph` that wraps
+within the fixed widget width. It measures complete candidate lines
+using the selected font or bitmap metrics, prefers standalone ASCII
+spaces as soft-break opportunities, and breaks long words only at
+Unicode grapheme boundaries. Spaces at soft breaks are omitted; explicit
+LF/CRLF and empty lines are preserved. An oversized grapheme is
+drawn once and clipped. Each logical wrapped line is shaped and
+aligned independently. This is a conservative greedy wrap, not
+full Unicode line-breaking (UAX #14) or automatic height negotiation.
+Painting uses bounded text views with no extra persistent line storage
+and retains the compact UiPaint layout. Both paragraph types expose
+the same read-only accessibility role.

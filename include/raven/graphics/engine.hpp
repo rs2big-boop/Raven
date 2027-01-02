@@ -201,7 +201,7 @@ struct UiPaint {
     font::Handle font=0;
     int text_scroll=0;
     std::uint16_t selection_begin=0,selection_end=0; // relative to text
-    std::uint16_t range_value=0;
+    std::uint16_t range_value=0; // paragraph paint: 1 enables soft wrapping
     UiRangeKind range_kind=UiRangeKind::None;
     // Share the last byte for paint commands on common 64-bit ABIs.
     bool range_enabled:1=true;

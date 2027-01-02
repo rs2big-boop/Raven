@@ -550,3 +550,5 @@ fn graphics_mesh4_pick(canvas,mesh,screen,scale,angles,translation,distance){ret
 fn graphics_mesh4_pick_batch(canvas,mesh,screen,instances,distance){return gfx_mesh4_pick_batch(canvas,mesh,screen,instances,distance);}
 
 fn graphics_ui_paragraph(tree,node,text,alignment){gfx_ui_widget(tree,node,["paragraph",text,true,false,alignment]);}
+
+fn graphics_ui_wrapped_paragraph(tree,node,text,alignment){gfx_ui_widget(tree,node,["wrapped_paragraph",text,true,false,alignment]);}

@@ -783,7 +783,7 @@ void Interpreter::register_builtins() {
         auto out=std::make_shared<std::vector<Value>>();out->reserve(snapshot.size());
         using K=graphics::ui::WidgetKind;
         const auto role=[](K k)->const char*{switch(k){
-            case K::Panel:return "panel";case K::Label:return "label";case K::Paragraph:return "paragraph";case K::Button:return "button";
+            case K::Panel:return "panel";case K::Label:return "label";case K::Paragraph:case K::WrappedParagraph:return "paragraph";case K::Button:return "button";
             case K::CheckBox:return "checkbox";case K::TextField:return "textfield";case K::Slider:return "slider";
             case K::Progress:return "progress";case K::Image:return "image";case K::Radio:return "radio";
             case K::Tab:return "tab";case K::Disclosure:return "disclosure";case K::SpinBox:return "spinbox";case K::Switch:return "switch";
@@ -935,6 +935,7 @@ void Interpreter::register_builtins() {
         if(name=="panel")kind=WidgetKind::Panel;
         else if(name=="label")kind=WidgetKind::Label;
         else if(name=="paragraph")kind=WidgetKind::Paragraph;
+        else if(name=="wrapped_paragraph")kind=WidgetKind::WrappedParagraph;
         else if(name=="button")kind=WidgetKind::Button;
         else if(name=="checkbox")kind=WidgetKind::CheckBox;
         else if(name=="switch")kind=WidgetKind::Switch;

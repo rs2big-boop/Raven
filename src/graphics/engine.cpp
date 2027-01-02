@@ -1,6 +1,7 @@
 #include "raven/graphics/engine.hpp"
 #include "raven/graphics/damage_regions.hpp"
 #include "raven/graphics/utf8.hpp"
+#include "raven/graphics/paragraph_wrap.hpp"
 #include "raven/graphics/grapheme.hpp"
 #include "raven/graphics/input_state.hpp"
 #include "raven/graphics/primitive_meshes.hpp"
@@ -1727,7 +1728,7 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
            p.selection_begin>p.selection_end||p.selection_end>p.text.size()||
            p.text_align>UiTextAlign::ParagraphRight||
            (paragraph&&(!detail::paragraph_utf8(p.text)||p.fill||p.focus||p.checkbox||p.radio||p.tab||
-                        p.disclosure||p.switch_control||p.range_kind!=UiRangeKind::None))||
+                        p.disclosure||p.switch_control||p.range_kind!=UiRangeKind::None||p.range_value>1))||
            (p.text_align!=UiTextAlign::Left&&(p.caret>=0||p.selection_begin!=p.selection_end||p.text_scroll))||
            p.range_kind>UiRangeKind::SpinBox||p.range_value>ui_range_max||
            (p.radio&&(p.checkbox||p.tab||p.disclosure||p.caret>=0||p.selection_begin!=p.selection_end))||
@@ -1928,18 +1929,23 @@ std::optional<std::uint64_t> paint_ui_impl(Handle id,int width,int height,Color 
             int y=p.y+std::min(4,p.height);
             // The top origin and each independent line alignment are fixed
             // in the raw widget, even for disjoint damage or scroll clips.
-            detail::paragraph_lines(p.text,[&](std::string_view line){
+            const auto measure=[&](std::string_view line){return p.font?font::measure(p.font,line).width:text_size(line,scale).width;};
+            const auto paint_line=[&](std::string_view line){
                 if(y<cy1&&y+line_height>cy0&&right>left&&!line.empty()){
                     int x=left;
                     if(alignment){
-                        const int advance=p.font?font::measure(p.font,line).width:text_size(line,scale).width;
-                        const int free=std::max(0,right-left-advance);
+                        const int free=std::max(0,right-left-measure(line));
                         x+=alignment==1?free/2:free;
                     }
                     if(p.font)font_text_clipped(c,p.font,x,y,line,p.foreground,std::max(left,cx0),std::max(y,cy0),std::min(right,cx1),std::min(y+line_height,cy1));
                     else text_clipped(c,x,y,line,scale,p.foreground,std::max(left,cx0),std::max(y,cy0),std::min(right,cx1),std::min(y+line_height,cy1));
                 }
                 y+=line_height;
+            };
+            detail::paragraph_lines(p.text,[&](std::string_view line){
+                if(y>=cy1)return;
+                if(p.range_value)detail::wrap_paragraph_line(line,std::max(0,right-left),measure,paint_line);
+                else paint_line(line);
             });
             continue;
         }

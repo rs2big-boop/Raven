@@ -1095,7 +1095,7 @@ struct Tree {
     void configure(NodeId id,WidgetSpec spec) {
         auto& n=get(id);
         if(spec.label.size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
-        if(spec.kind!=WidgetKind::Panel&&spec.kind!=WidgetKind::Label&&spec.kind!=WidgetKind::Paragraph&&
+        if(spec.kind!=WidgetKind::Panel&&spec.kind!=WidgetKind::Label&&spec.kind!=WidgetKind::Paragraph&&spec.kind!=WidgetKind::WrappedParagraph&&
            spec.kind!=WidgetKind::Button&&!toggle_kind(spec.kind)&&spec.kind!=WidgetKind::TextField&&!number_kind(spec.kind)&&spec.kind!=WidgetKind::Image&&!exclusive_kind(spec.kind))
             throw std::runtime_error("Invalid UI widget type.");
         if(spec.kind!=WidgetKind::Panel&&n.spec.direction!=Direction::Leaf)
@@ -1109,7 +1109,7 @@ struct Tree {
             throw std::runtime_error("UI image widgets require an empty label and default alignment.");
         if(spec.kind==WidgetKind::TextField&&!detail::single_line_utf8(spec.label))
             throw std::runtime_error("UI text field requires valid single-line UTF-8.");
-        if(spec.kind==WidgetKind::Paragraph&&!detail::paragraph_utf8(spec.label))
+        if((spec.kind==WidgetKind::Paragraph||spec.kind==WidgetKind::WrappedParagraph)&&!detail::paragraph_utf8(spec.label))
             throw std::runtime_error("UI paragraph requires UTF-8, up to 64 LF/CRLF lines and 256 bytes.");
         const auto end=static_cast<std::uint16_t>(spec.kind==WidgetKind::TextField?spec.label.size():0);
         const bool ascii=spec.kind!=WidgetKind::TextField||ascii_only(spec.label);
@@ -1155,7 +1155,7 @@ struct Tree {
         if(w.spec.kind==WidgetKind::TextField||w.spec.kind==WidgetKind::Image)
             throw std::runtime_error("UI display label requires a non-field, non-image widget.");
         if(text.size()>256)throw std::runtime_error("UI widget text exceeds 256 bytes.");
-        if(w.spec.kind==WidgetKind::Paragraph&&!detail::paragraph_utf8(text))
+        if((w.spec.kind==WidgetKind::Paragraph||w.spec.kind==WidgetKind::WrappedParagraph)&&!detail::paragraph_utf8(text))
             throw std::runtime_error("UI paragraph requires UTF-8, up to 64 LF/CRLF lines and 256 bytes.");
     }
     bool set_label(Widget& w,std::string&& text){
@@ -1892,7 +1892,8 @@ struct Tree {
             Selection selection{0,0};
             // Preserve legacy multiline/malformed-label rendering by using
             // the bitmap fallback for those labels.
-            const bool paragraph=s.kind==WidgetKind::Paragraph;
+            const bool wrapped=s.kind==WidgetKind::WrappedParagraph;
+            const bool paragraph=s.kind==WidgetKind::Paragraph||wrapped;
             const auto selected=font_id&&(paragraph||detail::single_line_utf8(visible))?font_id:0;
             const auto paint_align=paragraph?static_cast<UiTextAlign>(static_cast<unsigned>(s.text_align)+3):s.text_align;
             if(field&&w.id==focus){
@@ -1931,7 +1932,7 @@ struct Tree {
             paint.push_back(UiPaint{b.x,b.y,b.width,b.height,background,foreground,choose(5,colors.accent),visible,
                 s.kind!=WidgetKind::Label&&!paragraph,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret,selected,scroll,
                 static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
-                static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,paint_align,s.kind==WidgetKind::Radio,s.kind==WidgetKind::Tab,s.kind==WidgetKind::Disclosure,s.kind==WidgetKind::Switch});
+                static_cast<std::uint16_t>(wrapped?1:range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,paint_align,s.kind==WidgetKind::Radio,s.kind==WidgetKind::Tab,s.kind==WidgetKind::Disclosure,s.kind==WidgetKind::Switch});
             if(custom&&(custom->corner_radius||custom->border_width)&&s.kind!=WidgetKind::Label&&!paragraph&&s.kind!=WidgetKind::Image)
                 rounded_paint.push_back({paint.size()-1,custom->corner_radius,custom->border_width,custom->border});
             if(!scroll_states.empty())paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
