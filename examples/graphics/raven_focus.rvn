@@ -1,0 +1,116 @@
+// Raven Focus: a small retained desktop task manager.
+// Optional explicit save/load path: RAVEN_FOCUS_FILE (default raven-focus.focus).
+// RAVEN_FOCUS_SMOKE=1: deterministic headless, 2: scripted SDL window.
+let mode=get_env("RAVEN_FOCUS_SMOKE");let smoke=mode=="1"||mode=="2";
+let path=get_env("RAVEN_FOCUS_FILE");let explicit_path=type(path)=="string"&&len(path)>0;if !explicit_path{path="raven-focus.focus";}
+let W=560;let H=430;let limit=6;
+let tree=gfx_ui_create(["column",0,0,0,14,7]);
+let title=gfx_ui_add(tree,0,["leaf",0,30,0,0,0]);gfx_ui_widget(tree,title,["label","RAVEN FOCUS / TASK BOARD",true,false,"center"]);
+let form=gfx_ui_add(tree,0,["row",0,38,0,0,6]);
+let field=gfx_ui_add(tree,form,["leaf",0,38,1,0,0]);gfx_ui_widget(tree,field,["text","",true,false]);gfx_ui_placeholder(tree,field,"Add a task...");
+let add_btn=gfx_ui_add(tree,form,["leaf",92,38,0,0,0]);gfx_ui_widget(tree,add_btn,["button","Add",true,false,"center"]);
+let progress=gfx_ui_add(tree,0,["leaf",0,30,0,0,0]);gfx_ui_widget(tree,progress,["progress","0 / 0 complete",true,false]);
+let list=gfx_ui_add(tree,0,["column",0,0,1,0,5]);
+let rows=[];let checks=[];let removes=[];let tasks=[];
+let i=0;while i<limit {
+    let row=gfx_ui_add(tree,list,["row",0,34,0,0,5]);push(rows,row);
+    let check=gfx_ui_add(tree,row,["leaf",0,34,1,0,0]);push(checks,check);gfx_ui_widget(tree,check,["checkbox","",true,false]);
+    let remove=gfx_ui_add(tree,row,["leaf",96,34,0,0,0]);push(removes,remove);gfx_ui_widget(tree,remove,["button","Remove",true,false,"center"]);
+    push(tasks,nil);i+=1;
+}
+let actions=gfx_ui_add(tree,0,["row",0,34,0,0,6]);
+let save_btn=gfx_ui_add(tree,actions,["leaf",0,34,1,0,0]);gfx_ui_widget(tree,save_btn,["button","Save",true,false,"center"]);
+let load_btn=gfx_ui_add(tree,actions,["leaf",0,34,1,0,0]);gfx_ui_widget(tree,load_btn,["button","Load",true,false,"center"]);
+let status=gfx_ui_add(tree,0,["leaf",0,26,0,0,0]);gfx_ui_widget(tree,status,["label","Enter a task to begin",true,false,"center"]);
+gfx_ui_theme(tree,[[238,243,242],[231,239,237],[207,225,220],[190,219,211],[171,210,201],[217,224,223],[31,65,62],[52,126,106],2]);
+gfx_ui_style(tree,add_btn,[[161,210,190],[144,200,177],[125,188,162],nil,[24,58,46],[31,105,77]]);
+gfx_ui_damage(tree,true);gfx_ui_multi_damage(tree,true);gfx_ui_pointer_caret(tree,true);
+fn valid_name(value){return type(value)=="string"&&len(value)>0&&len(value)<=128&&!contains(value,"\n")&&!contains(value,"\r")&&!contains(value,"\t");}
+fn counts(){let n=0;let completed=0;for let task in tasks{if task!=nil{n+=1;if task.done{completed+=1;}}}return [n,completed];}
+fn refresh(message){
+    let j=0;while j<limit {
+        let item=tasks[j];gfx_ui_set_shown(tree,rows[j],item!=nil);
+        if item!=nil{gfx_ui_set_label(tree,checks[j],item.text);gfx_ui_set_checked(tree,checks[j],item.done);}
+        j+=1;
+    }
+    let c=counts();gfx_ui_set_label(tree,progress,str(c[1])+" / "+str(c[0])+" complete");
+    let ratio=0;if c[0]>0{ratio=floor(c[1]*1000/c[0]);}gfx_ui_set_number(tree,progress,ratio);
+    gfx_ui_set_enabled(tree,add_btn,c[0]<limit);gfx_ui_set_label(tree,status,message);gfx_ui_layout(tree,W,H);
+}
+fn save_tasks(){
+    let raw="RAVEN-FOCUS-1";for let t in tasks{if t!=nil{let flag="0";if t.done{flag="1";}raw+="\n"+flag+"\t"+t.text;}}
+    return write_file(path,raw);
+}
+fn load_tasks(){
+    if !file_exists(path){return "No saved tasks";}
+    let raw=read_file(path);if type(raw)!="string"||len(raw)>16384{return "Saved file is too large or unreadable";}
+    let lines=split(raw,"\n");if len(lines)<1||lines[0]!="RAVEN-FOCUS-1"||len(lines)>limit+1{return "Invalid task file";}
+    let candidate=[];let j=1;while j<len(lines){
+        let line=lines[j];if len(line)<3||line[1]!="\t"||(line[0]!="0"&&line[0]!="1"){return "Invalid task file";}
+        let name=slice(line,2,len(line));if !valid_name(name){return "Invalid task file";}
+        push(candidate,{text:name,done:line[0]=="1"});j+=1;
+    }
+    while len(candidate)<limit{push(candidate,nil);}
+    tasks=candidate;return "Loaded tasks";
+}
+fn dispatch(event){
+    let changed=false;let message="Ready";let removed=[];
+    for let action in event.activations {
+        let id=action[0];
+        if id==add_btn {
+            let name=trim(gfx_ui_value(tree,field));let index=-1;let j=0;
+            while j<limit{if tasks[j]==nil&&!contains(removed,j){index=j;break;}j+=1;}
+            if index<0{message="Task board is full";}
+            else if !valid_name(name){message="Use 1-128 bytes of single-line text";}
+            else{tasks[index]={text:name,done:false};gfx_ui_set_value(tree,field,"");message="Task added";}
+            changed=true;
+        } else if id==save_btn {
+            try{if save_tasks(){message="Saved tasks";}else{message="Could not save";}}catch(e){message="Could not save";}
+            changed=true;
+        } else if id==load_btn {
+            try{message=load_tasks();}catch(e){message="Invalid task file";}
+            changed=true;break; // New model invalidates remaining old-layout activations.
+        } else {
+            let j=0;while j<limit {
+                if tasks[j]!=nil {
+                    if id==checks[j]{tasks[j].done=action[1];message="Task updated";changed=true;}
+                    if id==removes[j]{tasks[j]=nil;push(removed,j);message="Task removed";changed=true;}
+                }
+                j+=1;
+            }
+        }
+    }
+    if changed{refresh(message);}
+}
+fn click(id){
+    let r=gfx_ui_rect(tree,id);
+    dispatch(gfx_ui_dispatch_events(tree,{mouse_x:r[0]+4,mouse_y:r[1]+4,ui_events:[[7,r[0]+4,r[1]+4,""]]}));
+}
+fn enter_task(name){
+    let r=gfx_ui_rect(tree,field);let a=gfx_ui_rect(tree,add_btn);
+    dispatch(gfx_ui_dispatch_events(tree,{mouse_x:a[0]+4,mouse_y:a[1]+4,ui_events:[[7,r[0]+4,r[1]+4,""],[0,0,0,name],[7,a[0]+4,a[1]+4,""]]}));
+}
+refresh("Enter a task to begin");
+let frame=nil;if mode=="1"{frame=gfx_canvas(W,H);}else{frame=gfx_open("Raven Focus",W,H);}
+if mode!="1"{gfx_ui_input(frame,true);gfx_ui_drag_input(frame,true);gfx_text_input(frame,true);}
+if smoke {
+    enter_task("Plan the day");enter_task("Build Raven");enter_task("Read a book");
+    click(checks[0]);click(removes[2]);enter_task("Take a break");click(checks[2]);
+    if explicit_path {
+        click(save_btn);click(removes[0]);click(load_btn);assert(counts()==[3,2],"save/load roundtrip");
+        assert(write_file(path,"RAVEN-FOCUS-1\n1\tvalid\nBROKEN"),"write invalid fixture");
+        click(load_btn);assert(counts()==[3,2],"invalid load preserves model");
+        click(save_btn);click(load_btn);
+    }
+    let c=counts();println(c[0],c[1],gfx_ui_number(tree,progress),gfx_ui_checked(tree,checks[0]),gfx_ui_checked(tree,checks[2]));
+    gfx_ui_render(tree,frame,true);if mode=="2"{gfx_present(frame);}
+    println(gfx_save_png(frame,"raven-focus.png"));
+} else {
+    let running=true;while running {
+        let event=gfx_ui_wait(tree,frame,1000);
+        if event.quit||gfx_key(frame,"Escape"){running=false;continue;}
+        dispatch(event);
+        if gfx_ui_render(tree,frame,false)||event.exposed{gfx_present(frame);}
+    }
+}
+gfx_ui_close(tree);gfx_close(frame);println(gfx_canvas_resources().count);

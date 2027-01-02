@@ -122,6 +122,22 @@ Standard Go-style root scripts are provided for fast development:
 
 Raven has an early [2D/3D/4D graphics foundation](docs/graphics.md) and [retained UI layout engine](docs/ui.md) with headless drawing, SDL2 window presentation, input, depth-tested 3D triangles and projected 4D geometry, and runnable examples.
 
+Try two complete small applications (SDL2 for visible windows):
+
+```sh
+raven run examples/graphics/raven_garden.rvn
+raven run examples/graphics/raven_focus.rvn
+raven build examples/graphics/raven_focus.rvn -o focus
+```
+
+**Raven Garden** shows a fixed-step game loop, sprites, tile maps, camera
+and collisions. **Raven Focus** shows a retained desktop task board,
+text entry, checkboxes, progress, and explicit local save/load. Both
+also have deterministic headless modes for automated tests. See the
+[graphics guide](docs/graphics.md) for optional dependencies, controls
+and current software-rendering limitations.
+
+
 ## Quickstart
 
 ### 1. Compile to a Standalone Executable (No Host Compiler)

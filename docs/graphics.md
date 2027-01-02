@@ -1,10 +1,12 @@
 # Raven Graphics (early engine foundation)
 
 Raven Graphics provides an in-process software RGBA framebuffer, drawing
-primitives and optional SDL2 window presentation. It is useful for early 2D
-games, immediate-mode UI experiments, headless images and rendering tests.
-It is not yet a complete game engine: sound, retained UI layout,
-animation, full rigid-body physics, GPU rendering, and editor tooling are future milestones.
+primitives, retained 2D assets and animation, software 3D/4D projection,
+and optional SDL2 window presentation. Its companion [retained UI
+toolkit](ui.md) supports headless images and native desktop forms.
+It is an early engine, not a complete commercial game or application
+framework: GPU rendering, sound, full rigid-body physics, OS accessibility
+integration and editor tooling remain future milestones.
 
 ## Run
 
@@ -1032,3 +1034,26 @@ Fully clipped/empty writes do not change the canvas revision.
 `gfx_clear` still changes the entire surface and clears depth.
 The retained UI detects external pixel writes through the revision
 counter and redraws when needed. No change to raster pixel results.
+
+### Raven Focus: a complete small desktop task-board example
+
+Run `raven run examples/graphics/raven_focus.rvn` with SDL2 to open a
+task manager using a persistent retained tree, text entry, checkboxes,
+progress, a small reusable row pool, custom colors and event-driven
+waiting. Add, finish and remove tasks, then Save or Load local data.
+The default path is `raven-focus.focus`; set `RAVEN_FOCUS_FILE` to choose
+a different trusted local path. No file is read or written until its
+button is activated. The demo uses a simple bounded line format and
+validates the entire loaded model before replacing the current board.
+Save is a direct write (not crash-safe production persistence).
+Use Escape to close. Task names are 1–128 bytes of text without tabs
+or line breaks, and the board supports six tasks.
+
+For a deterministic headless screenshot, set `RAVEN_FOCUS_SMOKE=1`.
+Set `RAVEN_FOCUS_SMOKE=2` under the SDL dummy driver for the same scripted
+window; these are synthetic events rather than physical input. If an
+explicit `RAVEN_FOCUS_FILE` is provided in smoke mode, its contents are
+overwritten as a test fixture; choose a temporary path. Smoke verifies
+add/check/remove, save/load, invalid-file rollback and resource release.
+The example uses exception handling and the source/standalone runtime
+rather than serialized bytecode on this graphics-only branch.
