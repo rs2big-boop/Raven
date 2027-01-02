@@ -530,3 +530,6 @@ fn graphics_mesh4_tesseract(half_extents,rgb){return gfx_mesh4_tesseract(half_ex
 fn graphics_mesh3_frustum(bottom,top,half_height,segments,rgb){return gfx_mesh3_frustum(bottom,top,half_height,segments,rgb[0],rgb[1],rgb[2]);}
 fn graphics_mesh4_simplex(radius,rgb){return gfx_mesh4_simplex(radius,rgb[0],rgb[1],rgb[2]);}
 fn graphics_mesh4_cross_polytope(radius,rgb){return gfx_mesh4_cross_polytope(radius,rgb[0],rgb[1],rgb[2]);}
+
+fn graphics_mesh3_torus(major,minor,segments,rings,rgb){return gfx_mesh3_torus(major,minor,segments,rings,rgb[0],rgb[1],rgb[2]);}
+fn graphics_mesh4_duoprism(radius_a,radius_b,sides_a,sides_b,rgb){return gfx_mesh4_duoprism(radius_a,radius_b,sides_a,sides_b,rgb[0],rgb[1],rgb[2]);}

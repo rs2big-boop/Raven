@@ -89,6 +89,53 @@ inline Geometry<Vec4> cross_polytope(double radius,Color color){
             g.faces.push_back({{2*a+(sign&1),2*b+((sign>>1)&1),2*c+((sign>>2)&1)},color});
     return g;
 }
+inline Geometry<Vec3> torus(double major,double minor,unsigned segments,unsigned rings,Color color){
+    extent(major);extent(minor);
+    if(major<=minor||major+minor>1e9)throw std::runtime_error("Torus requires major radius greater than minor radius and total radius at most 1e9.");
+    if(segments<3||segments>128||rings<3||rings>128)throw std::runtime_error("Torus segments and rings must be 3..128.");
+    Geometry<Vec3> g;g.vertices.reserve(static_cast<std::size_t>(segments)*rings);g.faces.reserve(2*static_cast<std::size_t>(segments)*rings);
+    for(unsigned i=0;i<segments;++i){
+        const auto u=2*std::numbers::pi_v<double>*i/segments,cu=std::cos(u),su=std::sin(u);
+        for(unsigned j=0;j<rings;++j){
+            const auto v=2*std::numbers::pi_v<double>*j/rings;
+            const auto radial=major+minor*std::cos(v);
+            g.vertices.push_back({radial*cu,minor*std::sin(v),radial*su});
+        }
+    }
+    const auto idx=[=](unsigned i,unsigned j){return static_cast<std::size_t>(i)*rings+j;};
+    for(unsigned i=0;i<segments;++i)for(unsigned j=0;j<rings;++j){
+        const auto ni=(i+1)%segments,nj=(j+1)%rings;
+        const auto a=idx(i,j),b=idx(i,nj),c=idx(ni,nj),d=idx(ni,j);
+        g.faces.push_back({{a,b,c},color});g.faces.push_back({{a,c,d},color});
+    }
+    return g;
+}
+inline Geometry<Vec4> duoprism(double radius_a,double radius_b,unsigned sides_a,unsigned sides_b,Color color){
+    extent(radius_a);extent(radius_b);
+    if(sides_a<3||sides_a>64||sides_b<3||sides_b>64)throw std::runtime_error("Duoprism sides must be 3..64.");
+    Geometry<Vec4> g;g.vertices.reserve(static_cast<std::size_t>(sides_a)*sides_b);
+    g.faces.reserve(4*static_cast<std::size_t>(sides_a)*sides_b-2*(sides_a+sides_b));
+    for(unsigned i=0;i<sides_a;++i){
+        const auto a=2*std::numbers::pi_v<double>*i/sides_a,ax=radius_a*std::cos(a),ay=radius_a*std::sin(a);
+        for(unsigned j=0;j<sides_b;++j){
+            const auto b=2*std::numbers::pi_v<double>*j/sides_b;
+            g.vertices.push_back({ax,ay,radius_b*std::cos(b),radius_b*std::sin(b)});
+        }
+    }
+    const auto idx=[=](unsigned i,unsigned j){return static_cast<std::size_t>(i)*sides_b+j;};
+    // Polygonal faces from one factor at fixed vertices of the other.
+    for(unsigned j=0;j<sides_b;++j)for(unsigned i=1;i+1<sides_a;++i)
+        g.faces.push_back({{idx(0,j),idx(i,j),idx(i+1,j)},color});
+    for(unsigned i=0;i<sides_a;++i)for(unsigned j=1;j+1<sides_b;++j)
+        g.faces.push_back({{idx(i,0),idx(i,j),idx(i,j+1)},color});
+    // One square per pair of factor edges.
+    for(unsigned i=0;i<sides_a;++i)for(unsigned j=0;j<sides_b;++j){
+        const auto ni=(i+1)%sides_a,nj=(j+1)%sides_b;
+        const auto a=idx(i,j),b=idx(ni,j),c=idx(ni,nj),d=idx(i,nj);
+        g.faces.push_back({{a,b,c},color});g.faces.push_back({{a,c,d},color});
+    }
+    return g;
+}
 inline Geometry<Vec4> tesseract(Vec4 h,Color color){
     extent(h.x);extent(h.y);extent(h.z);extent(h.w);Geometry<Vec4> g;g.vertices.reserve(16);g.faces.reserve(48);
     for(std::size_t i=0;i<16;++i)g.vertices.push_back({i&1?h.x:-h.x,i&2?h.y:-h.y,i&4?h.z:-h.z,i&8?h.w:-h.w});

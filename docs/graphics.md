@@ -1181,3 +1181,15 @@ The closed mesh shares cap rings; all triangles face outward.
 16-cell (8 axis vertices, 32 triangular 2-faces), with circumradius
 1e-6..1e9. These are retained 4D face meshes, not volumetric
 tetrahedral-cell simulation. RGB-array helpers are available.
+
+`gfx_mesh3_torus(major,minor,segments,rings,r,g,b)` constructs
+a closed indexed torus with shared seams and outward winding.
+Radii are finite positive values at least 1e-6, major > minor,
+their sum ≤1e9, and both tessellation counts 3..128. It has
+segments×rings vertices and 2×segments×rings triangles.
+`gfx_mesh4_duoprism(radius_a,radius_b,sides_a,sides_b,r,g,b)`
+creates the Cartesian product of two regular polygons in the
+XY and ZW planes. Radii 1e-6..1e9, sides 3..64 each. It has
+a×b vertices and 4ab−2(a+b) triangles covering the original
+polygon and square 2-faces. These are retained face meshes,
+not volumetric cells. RGB-array helpers are available.

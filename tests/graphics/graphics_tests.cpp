@@ -6269,3 +6269,27 @@ TEST(GraphicsTest, PrimitiveFrustumAndPolytopeBuiltinMatchSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"32 10 32\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, PrimitiveTorusAndDuoprismLifecycleAndBounds){
+    const auto before=gfx::mesh_resources();
+    auto t=gfx::create_torus3(2,1,16,12,{30,90,150,255});
+    auto d=gfx::create_duoprism4(1,2,5,6,{90,120,210,255});
+    EXPECT_EQ(gfx::mesh3_stats(t).vertices,192u);EXPECT_EQ(gfx::mesh3_stats(t).faces,384u);
+    EXPECT_EQ(gfx::mesh4_stats(d).vertices,30u);EXPECT_EQ(gfx::mesh4_stats(d).faces,98u);
+    EXPECT_THROW(gfx::create_torus3(1,1,16,12,{1,2,3,255}),std::runtime_error);
+    EXPECT_THROW(gfx::create_duoprism4(1,2,65,6,{1,2,3,255}),std::runtime_error);
+    gfx::close_mesh3(t);gfx::close_mesh4(d);EXPECT_EQ(gfx::mesh_resources().count,before.count);
+    EXPECT_EQ(gfx::mesh_resources().storage_bytes,before.storage_bytes);
+}
+TEST(GraphicsTest, PrimitiveTorusAndDuoprismBuiltinMatchSerializedVM){
+    const std::string source=R"RVN(
+      let t=gfx_mesh3_torus(2,1,16,12,30,90,150);let d=gfx_mesh4_duoprism(1,2,5,6,90,120,210);
+      println(gfx_mesh3_stats(t).vertices,gfx_mesh3_stats(t).faces,gfx_mesh4_stats(d).vertices,gfx_mesh4_stats(d).faces);
+      gfx_mesh3_close(t);gfx_mesh4_close(d);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"192 384 30 98\n");EXPECT_EQ(ast.str(),out.str());
+}
