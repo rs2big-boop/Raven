@@ -1421,3 +1421,12 @@ The direction is deliberately not normalized, so the near/far values
 and retained mesh hit depths use the same parameter. The operation is
 read-only and does not sample existing depth. Use `[x+0.5,y+0.5]` for
 pixel-center rays.
+
+
+Run `raven examples/graphics/ray_cursor_studio.rvn` for a headless
+comparison of two camera rays intersecting one ground-plane cursor.
+Both projections use the same world geometry and verify that the
+projected target unprojects to the same world intersection. Set
+`RAVEN_RAY_STUDIO_WINDOW=1` to move the cursor with the mouse inside
+either SDL viewport; R resets the cursor and Esc exits. The example
+does geometric ray/plane picking, not physical collision or GPU rendering.
