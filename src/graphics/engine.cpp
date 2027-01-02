@@ -3986,6 +3986,65 @@ void draw_mesh4(Handle destination,Handle id,Vec4 scales,const std::array<double
     const bool cached=prepare_mesh4(e,mesh,scales,rotations,translation,max_w);canvas.mark_external();
     render_mesh4(canvas,mesh,e.mesh4_scratch,distance,max_w,cached);
 }
+std::optional<MeshPick4> pick_mesh4(Handle dst,Handle id,Vec2 screen,Vec4 scales,
+          const std::array<double,6>& radians,Vec4 translation,double distance){
+    if(!std::isfinite(screen.x)||!std::isfinite(screen.y))throw std::runtime_error("4D mesh pick coordinates must be finite.");
+    const double max_w=distance-near4(distance);const auto rotations=model4_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& canvas=e.get(dst);const auto& mesh=e.get_mesh4(id);
+    const auto ray=mesh_pick_ray(canvas,screen);if(!ray)return std::nullopt;
+    if(mesh4_outside_view(canvas,mesh,scales,rotations,translation,distance,max_w))return std::nullopt;
+    // Retain original transformed 4D points for perspective recovery;
+    // reuse ordinary mesh scratch instead of allocating projected copies.
+    (void)prepare_mesh4(e,mesh,scales,rotations,translation,max_w);
+    const auto& points=e.mesh4_scratch;const auto& view=canvas.view;
+    const auto origin=ray->origin,direction=ray->direction;
+    constexpr long double epsilon=32*std::numeric_limits<double>::epsilon();
+    // Solve the camera ray equations in homogeneous 4D projection
+    // coordinates. This avoids huge projected fan vertices when a face
+    // crosses the W near plane and keeps original barycentric weights.
+    struct Homogeneous {long double u,v,z,denominator;};
+    const auto homogeneous=[&](Vec4 p){
+        const long double d=static_cast<long double>(distance)-p.w;
+        const long double x=static_cast<long double>(distance)*p.x-d*view.eye.x,
+                          y=static_cast<long double>(distance)*p.y-d*view.eye.y,
+                          z=static_cast<long double>(distance)*p.z-d*view.eye.z;
+        const auto dot_h=[&](Vec3 v){return x*v.x+y*v.y+z*v.z;};
+        const long double vz=dot_h(view.forward);
+        return Homogeneous{dot_h(view.right)-d*origin.x-vz*direction.x,
+                           dot_h(view.up)-d*origin.y-vz*direction.y,vz,d};
+    };
+    std::optional<MeshPick4> best;
+    for(std::size_t face=0;face<mesh.faces.size();++face){
+        const auto& f=mesh.faces[face];
+        const std::array<Vec4,3> input{points[f.indices[0]],points[f.indices[1]],points[f.indices[2]]};
+        if(input[0].w>max_w&&input[1].w>max_w&&input[2].w>max_w)continue;
+        const auto h0=homogeneous(input[0]),h1=homogeneous(input[1]),h2=homogeneous(input[2]);
+        const long double u1=h1.u-h0.u,u2=h2.u-h0.u,v1=h1.v-h0.v,v2=h2.v-h0.v;
+        const long double det=u1*v2-u2*v1;
+        if(!std::isfinite(det)||std::abs(det)<=epsilon*std::hypot(u1,v1)*std::hypot(u2,v2))continue;
+        long double b=(-h0.u*v2+h0.v*u2)/det,c=(h0.u*v1-h0.v*u1)/det;
+        if(!std::isfinite(b)||!std::isfinite(c)||b< -epsilon||c< -epsilon||b+c>1+epsilon)continue;
+        b=std::clamp(b,0.L,1.L);c=std::clamp(c,0.L,1.L-b);
+        const long double a=1-b-c;
+        const auto blend=[&](auto member){return a*(input[0].*member)+b*(input[1].*member)+c*(input[2].*member);};
+        const long double w=blend(&Vec4::w);
+        // Near-W clipping is a half-space in the original triangle.
+        // All positive-depth camera tests happen after that condition.
+        if(w>max_w)continue;
+        const long double denominator=a*h0.denominator+b*h1.denominator+c*h2.denominator;
+        if(denominator<=0||!std::isfinite(denominator))continue;
+        const long double view_z=(a*h0.z+b*h1.z+c*h2.z)/denominator;
+        if(!std::isfinite(view_z)||view_z<view.near_plane||view_z>view.far_plane)continue;
+        const double depth=static_cast<double>(view_z);
+        if(best&&depth>=best->depth)continue;
+        const Vec4 world{static_cast<double>(blend(&Vec4::x)),static_cast<double>(blend(&Vec4::y)),
+                         static_cast<double>(blend(&Vec4::z)),static_cast<double>(w)};
+        const auto local=plus(origin,scale(direction,depth));
+        const auto projected_world=plus(view.eye,plus(scale(view.right,local.x),plus(scale(view.up,local.y),scale(view.forward,local.z))));
+        best=MeshPick4{face,depth,world,projected_world,{static_cast<double>(a),static_cast<double>(b),static_cast<double>(c)}};
+    }
+    return best;
+}
 namespace {
 template<class Render>
 void draw_mesh4_instances(Engine& e,Canvas& canvas,const RetainedMesh4& mesh,std::span<const MeshInstance4> instances,double distance,double max_w,Render render){

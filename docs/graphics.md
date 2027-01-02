@@ -1270,3 +1270,22 @@ Reset using `gfx_triangle_profile_reset(canvas)` before a measured frame.
 Disabling releases the optional counter record; a disabled snapshot has
 zero counts. Profile changes do not change canvas pixels, depth, or
 revision. No per-pixel counters or allocation when profiling is off.
+
+### Geometric picking for retained 4D surfaces
+
+`gfx_mesh4_pick(canvas,mesh,[x,y],scale,angles,translation,distance)`
+and the `graphics_mesh4_pick` helper find the nearest projected triangle
+of a retained 4D mesh under continuous screen coordinates. Apply the
+same model transform and projection distance as drawing. The result is
+nil or a map containing `face` (zero-based original face index),
+`depth` (3D view-space depth), `position` (transformed 4D world
+coordinates), `projected` (3D world point on the camera ray), and
+`barycentric` (three weights for the original 4D triangle).
+Homogeneous ray equations solve the original weights before the 4D
+perspective divide; testing the near-W half-space directly avoids
+ill-conditioned projected fan vertices when a face crosses it.
+Both perspective and orthographic 3D cameras work; nearer faces win,
+and exact depth ties favor the earlier face. The hit tests geometry,
+not other objects, culling, or the depth buffer. No destination pixels,
+depth, or revision change. This is surface picking, not 4D volume
+collision detection.

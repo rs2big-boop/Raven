@@ -2163,6 +2163,17 @@ void Interpreter::register_builtins() {
         graphics::draw_mesh4(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec4(a[2]),angles,gfx_vec4(a[4]),gfx_number(a[5]));
         return Value();
     });
+    def("gfx_mesh4_pick",7,[gfx_handle,gfx_vec2,gfx_vec4,gfx_number,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto angles=graphics::script_input::components<6>(a[4],"4D transform expects six rotation angles.");
+        const auto hit=graphics::pick_mesh4(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec2(a[2]),gfx_vec4(a[3]),angles,gfx_vec4(a[5]),gfx_number(a[6]));
+        if(!hit)return Value();
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();m->reserve(5);
+        (*m)["face"]=Value(static_cast<double>(hit->face));(*m)["depth"]=Value(hit->depth);
+        const auto world=hit->position;
+        (*m)["position"]=Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(world.x),Value(world.y),Value(world.z),Value(world.w)}));
+        (*m)["projected"]=gfx_value3(hit->projected);(*m)["barycentric"]=gfx_value3(hit->barycentric);
+        return Value(m);
+    });
     const auto gfx_mesh4_instances=[gfx_vec4](const Value& value){
         const auto entries=graphics::script_input::bounded(value,graphics::max_mesh_instances,"4D mesh instances require an array of at most 4096 transforms.");
         std::vector<graphics::MeshInstance4> instances;instances.reserve(entries.size());

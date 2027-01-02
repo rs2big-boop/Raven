@@ -6401,3 +6401,35 @@ TEST(GraphicsTest, TriangleStageProfileBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"true\ntrue 2 2 1 1\ntrue 0 true\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, Mesh4PickRecoversOriginalBarycentricThroughNearClip){
+    const gfx::Vec4 a{-1,-1,0,0},b{1,-1,0,1},d{0,1,0,6};
+    auto m=gfx::create_mesh4({a,b,d},{{{0,1,2},{120,180,200,255}}});auto c=gfx::canvas(300,200);
+    const gfx::Vec4 scale{1,1,1,1},translation{0,0,0,0};const std::array<double,6> angles{};
+    const gfx::Vec4 expected{0,-.2,0,2.7}; // barycentric .3,.3,.4
+    for(bool ortho:{false,true}){
+        gfx::set_camera(c,{{0,0,-5},{0,0,0},{0,1,0},60,.1,50,ortho?4.:0.});
+        const auto projected=gfx::project4(expected,5);ASSERT_TRUE(projected);
+        const auto screen=gfx::project3(c,*projected);ASSERT_TRUE(screen);
+        auto revision=gfx::canvas_revision(c);
+        const auto hit=gfx::pick_mesh4(c,m,{screen->x,screen->y},scale,angles,translation,5);
+        ASSERT_TRUE(hit);EXPECT_EQ(hit->face,0u);EXPECT_NEAR(hit->position.w,expected.w,1e-8);
+        EXPECT_NEAR(hit->position.y,expected.y,1e-8);EXPECT_NEAR(hit->barycentric.x,.3,1e-8);EXPECT_NEAR(hit->barycentric.y,.3,1e-8);
+        EXPECT_NEAR(hit->barycentric.z,.4,1e-8);EXPECT_NEAR(hit->depth,5.,1e-8);
+        EXPECT_EQ(gfx::canvas_revision(c),revision);EXPECT_FALSE(gfx::depth_at(c,150,100));
+        EXPECT_FALSE(gfx::pick_mesh4(c,m,{-1,100},scale,angles,translation,5));
+    }
+    gfx::close_mesh4(m);gfx::close(c);
+}
+TEST(GraphicsTest, Mesh4PickBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let c=gfx_canvas(200,120);let m=gfx_mesh4_create([[-1,-1,0,0],[1,-1,0,0],[0,1,0,0]],[[0,1,2,100,180,200]]);
+      let s=[1,1,1,1];let a=[0,0,0,0,0,0];let t=[0,0,0,0];let p=gfx_mesh4_pick(c,m,[100,60],s,a,t,5);
+      println(p.face,p.position,p.barycentric,p.depth,gfx_mesh4_pick(c,m,[-1,60],s,a,t,5)==nil);gfx_mesh4_close(m);gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"0 [0, 0, 0, 0] [0.25, 0.25, 0.5] 5 true\n");EXPECT_EQ(ast.str(),out.str());
+}

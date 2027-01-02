@@ -544,3 +544,5 @@ fn graphics_backface_culling(canvas){return gfx_backface_culling(canvas);}
 fn graphics_triangle_profile_enable(canvas,enabled){return gfx_triangle_profile_enable(canvas,enabled);}
 fn graphics_triangle_profile_reset(canvas){return gfx_triangle_profile_reset(canvas);}
 fn graphics_triangle_profile(canvas){return gfx_triangle_profile(canvas);}
+
+fn graphics_mesh4_pick(canvas,mesh,screen,scale,angles,translation,distance){return gfx_mesh4_pick(canvas,mesh,screen,scale,angles,translation,distance);}
