@@ -172,10 +172,11 @@ struct UiPaint {
     UiRangeKind range_kind=UiRangeKind::None;
     // Share the last byte for paint commands on common 64-bit ABIs.
     bool range_enabled:1=true;
-    UiTextAlign text_align:4=UiTextAlign::Left;
+    UiTextAlign text_align:3=UiTextAlign::Left;
     bool radio:1=false;
     bool tab:1=false;
     bool disclosure:1=false;
+    bool switch_control:1=false;
 };
 std::uint64_t validate_ui_canvas(Handle,int width,int height);
 struct UiDamage {int x,y,width,height;};

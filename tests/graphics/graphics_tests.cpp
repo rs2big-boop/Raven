@@ -5195,3 +5195,29 @@ TEST(GraphicsTest, RetainedBatchPickingScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"1 0 true 3 true\ntrue\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, SwitchStateFocusAndPartialPaintMatchFull) {
+    namespace u=gfx::ui;
+    auto t=u::create({u::Direction::Column,0,0,0,4,4});
+    auto a=u::add(t,0,{u::Direction::Leaf,0,36,0,0,0}),b=u::add(t,0,{u::Direction::Leaf,0,36,0,0,0});
+    u::widget(t,a,{u::WidgetKind::Switch,"Sound",true,false});u::widget(t,b,{u::WidgetKind::Switch,"Offline",false,true});
+    u::layout(t,180,100);u::damage_repaint(t,true);auto c=gfx::canvas(180,100),ref=gfx::canvas(180,100);
+    ASSERT_TRUE(u::render(t,c,true));const auto r=u::rect(t,a);const int y=r.y+r.height/2;
+    const auto off=gfx::get_pixel(c,r.x+4+8,y);const auto right_off=gfx::get_pixel(c,r.x+4+16+8,y);EXPECT_NE(off,right_off);
+    gfx::UiInputEvent press{gfx::UiAction::Press,r.x+12,y};auto e=u::dispatch_events(t,press.x,press.y,std::span<const gfx::UiInputEvent>(&press,1));
+    ASSERT_EQ(e.activations.size(),1u);EXPECT_EQ(e.activations[0].id,a);EXPECT_TRUE(e.activations[0].checked);EXPECT_TRUE(u::checked(t,a));EXPECT_TRUE(u::checked(t,b));EXPECT_EQ(e.focus,a);
+    ASSERT_TRUE(u::render(t,c,false));ASSERT_TRUE(u::render(t,ref,true));for(int yy=0;yy<100;++yy)for(int x=0;x<180;++x)ASSERT_EQ(gfx::get_pixel(c,x,yy),gfx::get_pixel(ref,x,yy));
+    EXPECT_EQ(gfx::get_pixel(c,r.x+4+16+8,y),off);EXPECT_NE(gfx::get_pixel(c,r.x+4+8,y),off);
+    gfx::UiInputEvent act{gfx::UiAction::Activate};e=u::dispatch_events(t,0,0,std::span<const gfx::UiInputEvent>(&act,1));ASSERT_EQ(e.activations.size(),1u);EXPECT_FALSE(e.activations[0].checked);
+    EXPECT_FALSE(u::set_focus(t,b,false));const auto br=u::rect(t,b);press.x=br.x+10;press.y=br.y+10;e=u::dispatch_events(t,press.x,press.y,std::span<const gfx::UiInputEvent>(&press,1));EXPECT_TRUE(e.activations.empty());EXPECT_TRUE(u::checked(t,b));
+    EXPECT_TRUE(u::set_checked(t,b,false));EXPECT_FALSE(u::checked(t,b));EXPECT_EQ(u::stats(t).radio_groups,0u);
+    u::close(t);gfx::close(c);gfx::close(ref);
+}
+TEST(GraphicsTest, SwitchScriptMatchesSerializedVM){
+    const std::string src=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,4]);let a=gfx_ui_add(t,0,["leaf",0,34,0,0,0]);let b=gfx_ui_add(t,0,["leaf",0,34,0,0,0]);
+        gfx_ui_widget(t,a,["switch","Sound",true,false]);gfx_ui_widget(t,b,["switch","Other",false,true]);gfx_ui_layout(t,120,80);
+        gfx_ui_set_focus(t,a,false);let e=gfx_ui_dispatch_events(t,{"mouse_x":0,"mouse_y":0,"ui_events":[[10,0,0,""],[10,0,0,""]]});println(len(e.activations),e.activations[0][1],e.activations[1][1],gfx_ui_checked(t,b));gfx_ui_close(t);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk c;Compiler compiler(c);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(c,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"2 true false true\n");EXPECT_EQ(ast.str(),out.str());
+}

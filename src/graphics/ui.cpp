@@ -74,7 +74,7 @@ struct Placeholder {NodeId id;std::string text;};
 // A selected radio group is identified by its retained parent node.
 // No per-widget group allocation or scan on routine pointer movement.
 constexpr bool exclusive_kind(WidgetKind k){return k==WidgetKind::Radio||k==WidgetKind::Tab;}
-constexpr bool toggle_kind(WidgetKind k){return k==WidgetKind::CheckBox||k==WidgetKind::Disclosure;}
+constexpr bool toggle_kind(WidgetKind k){return k==WidgetKind::CheckBox||k==WidgetKind::Disclosure||k==WidgetKind::Switch;}
 constexpr bool keyboard_number_kind(WidgetKind k){return k==WidgetKind::Slider||k==WidgetKind::SpinBox;}
 constexpr bool number_kind(WidgetKind k){return keyboard_number_kind(k)||k==WidgetKind::Progress;}
 constexpr int number_step(WidgetKind k){return k==WidgetKind::SpinBox?1:10;}
@@ -1138,7 +1138,7 @@ struct Tree {
             return select_radio(id,value);
         }
         if(!toggle_kind(w.spec.kind))
-            throw std::runtime_error("UI checked state requires a checkbox, radio button, tab or disclosure.");
+            throw std::runtime_error("UI checked state requires a checkbox, switch, radio button, tab or disclosure.");
         if(w.spec.checked==value)return false;
         w.spec.checked=value;invalidate(id);return true;
     }
@@ -1833,7 +1833,7 @@ struct Tree {
             paint.push_back(UiPaint{b.x,b.y,b.width,b.height,background,foreground,colors.accent,visible,
                 s.kind!=WidgetKind::Label,w.id==focus,s.kind==WidgetKind::CheckBox,s.checked,caret,selected,scroll,
                 static_cast<std::uint16_t>(selection.begin),static_cast<std::uint16_t>(selection.end),
-                static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,s.text_align,s.kind==WidgetKind::Radio,s.kind==WidgetKind::Tab,s.kind==WidgetKind::Disclosure});
+                static_cast<std::uint16_t>(range_kind==UiRangeKind::None?0:w.cursor),range_kind,s.enabled,s.text_align,s.kind==WidgetKind::Radio,s.kind==WidgetKind::Tab,s.kind==WidgetKind::Disclosure,s.kind==WidgetKind::Switch});
             if(!scroll_states.empty())paint_clips.push_back({clip.x,clip.y,clip.width,clip.height});
             if(s.kind==WidgetKind::Image&&clip.width&&clip.height){
                 const auto image=image_at(w.id);
@@ -2011,7 +2011,7 @@ bool checked(TreeHandle h,NodeId id){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     auto it=t.widget_at(id);
     if(it==t.widgets.end()||it->id!=id||(!toggle_kind(it->spec.kind)&&!exclusive_kind(it->spec.kind)))
-        throw std::runtime_error("UI checked state requires a checkbox, radio button, tab or disclosure.");
+        throw std::runtime_error("UI checked state requires a checkbox, switch, radio button, tab or disclosure.");
     return it->spec.checked;
 }
 bool set_checked(TreeHandle h,NodeId id,bool value){

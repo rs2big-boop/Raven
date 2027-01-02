@@ -1548,6 +1548,8 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
            (p.tab&&(p.checkbox||p.disclosure||p.caret>=0||p.selection_begin!=p.selection_end))||
            (p.disclosure&&(p.checkbox||p.caret>=0||p.selection_begin!=p.selection_end))||
            (p.range_kind!=UiRangeKind::None&&(p.checkbox||p.radio||p.tab||p.disclosure||p.caret>=0||p.selection_begin!=p.selection_end))||
+           (p.switch_control&&(p.checkbox||p.radio||p.tab||p.disclosure||p.range_kind!=UiRangeKind::None||
+                              p.caret>=0||p.selection_begin!=p.selection_end))||
            p.text_scroll<0||p.text_scroll>1048576||(p.font&&!detail::single_line_utf8(p.text)))
             throw std::runtime_error("Invalid UI paint command.");
         if(p.font&&p.selection_begin<p.selection_end&&
@@ -1663,6 +1665,26 @@ std::optional<std::uint64_t> paint_ui(Handle id,int width,int height,Color backg
                 if(!p.checked&&side>2)clipped_rect(bx+1,by+1,side-2,side-2,p.background);
             }
             text_x=bx+side+4;
+        }
+        if(p.switch_control&&p.width>=20&&p.height>=10){
+            // Integer capsule and circular thumb; at most 16 rows per
+            // indicator, no allocations. Position encodes the state as
+            // well as color, including muted disabled controls.
+            const int d=std::min({16,p.height-4,(p.width-8)/2}),track=2*d;
+            const int bx=p.x+4,by=p.y+(p.height-d)/2;
+            const auto mix=[](int a,int b){return static_cast<std::uint8_t>((a+b)/2);};
+            const Color muted{mix(p.accent.r,p.background.r),mix(p.accent.g,p.background.g),mix(p.accent.b,p.background.b)};
+            const Color off{static_cast<std::uint8_t>(p.background.r/2),static_cast<std::uint8_t>(p.background.g/2),static_cast<std::uint8_t>(p.background.b/2)};
+            const Color knob=p.range_enabled?p.foreground:Color{mix(p.foreground.r,p.background.r),mix(p.foreground.g,p.background.g),mix(p.foreground.b,p.background.b)};
+            const auto inset=[](int y,int diameter){
+                const int dy=2*y+1-diameter;int x=0;
+                while(x<diameter/2){const int dx=2*x+1-diameter;if(dx*dx+dy*dy<=diameter*diameter)break;++x;}
+                return x;
+            };
+            for(int y=0;y<d;++y){const int x=inset(y,d);clipped_rect(bx+x,by+y,track-2*x,1,p.checked?(p.range_enabled?p.accent:muted):off);}
+            const int thumb=d-4,tx=bx+(p.checked?d:0)+2;
+            for(int y=0;y<thumb;++y){const int x=inset(y,thumb);clipped_rect(tx+x,by+2+y,thumb-2*x,1,knob);}
+            text_x=bx+track+4;
         }
         if(p.disclosure&&p.width>=14&&p.height>=14){
             // Compact 9x9 directional triangle, clipped like all UI paint.
