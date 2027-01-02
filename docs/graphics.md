@@ -1346,3 +1346,15 @@ spill preserves the ordinary clipping behavior if numerical degeneracy
 exceeds the inline capacity. Texture coordinates and smooth-lighting
 interpolation remain unchanged. Ordinary fully visible triangles keep
 their existing fast path.
+
+### Lighting Studio example
+
+Run `raven examples/graphics/smooth_batch_gallery.rvn` for an
+824×474 headless comparison of flat face-normal and area-weighted
+smooth vertex-normal lighting using identical retained sphere instances.
+The third instance has a mirrored scale; both panels use the same
+camera, light, transforms and depth behavior. Set
+`RAVEN_SMOOTH_GALLERY_WINDOW=1` to open the SDL2 window: left/right
+arrows rotate, Space changes ambient light, R resets, and Escape exits.
+The headless package test checks identical images through source, VM
+and standalone execution, plus resource cleanup.
