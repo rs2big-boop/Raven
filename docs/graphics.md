@@ -128,6 +128,7 @@ raven --vm examples/graphics/cube3d_window.rvn
 | `gfx_unproject3(handle,[screen_x,screen_y,view_z])` | Inverse camera transform to world coordinates, or nil outside depth/world limits |
 | `gfx_depth_at(handle,x,y)` | Approximate view-space depth of nearest rasterized 3D/4D surface, or nil for empty/out-of-bounds pixels |
 | `gfx_surface_point3(handle,x,y)` | Approximate visible 3D world position at the pixel center, or nil |
+| `gfx_project3_batch(handle,points)` / `gfx_unproject3_batch(handle,points)` | Bulk 3D camera transforms preserving order and clipped nil slots |
 | `gfx_triangle3(handle,a,b,c,r,g,b)` | Depth-tested solid triangle |
 | `gfx_line3(handle,a,b,r,g,b)` | Clipped, depth-tested line |
 | `gfx_rotate3(point,axis,radians)` | Right-handed rotation about X=0, Y=1, Z=2 |
@@ -1446,3 +1447,15 @@ in its projected 3D space, not original 4D coordinates. As with
 changes and resize reset it. For exact mesh-face intersection use the mesh
 picking API. The helper `graphics_surface_point3` is available from the
 graphics module.
+
+
+For world-space HUD labels, markers and editor tools, use
+`gfx_project3_batch(canvas,points)` and `gfx_unproject3_batch(canvas,points)`
+to transform up to 65,536 three-component points at once. Each result matches
+the corresponding single-point transform, including `nil` outside depth
+planes or unrepresentable inverse world positions. Off-screen finite points
+are not automatically clipped horizontally. The camera and dimensions are
+captured once for the entire batch; subsequent drawing, camera changes or
+resize need not wait for the arithmetic. Results are in input order and do
+not change the depth buffer or pixels. Matching `graphics_` wrappers are
+available in the graphics module.

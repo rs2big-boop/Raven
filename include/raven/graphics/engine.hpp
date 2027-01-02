@@ -383,6 +383,9 @@ std::optional<Vec3> project3(Handle, Vec3);
 // Inverse of project3 at explicit view-space depth (screen coordinates are
 // continuous, including offscreen values). No value outside clipping/world limits.
 std::optional<Vec3> unproject3(Handle, Vec3 screen);
+// One camera/dimensions snapshot; preserve input order and clipped nil slots.
+inline constexpr std::size_t max_camera3_points=65536;
+std::vector<std::optional<Vec3>> project3_batch(Handle,std::span<const Vec3>,bool inverse=false);
 // World-space ray parameterized by view depth, not Euclidean distance.
 struct CameraRay3 {Vec3 origin,direction;double near_depth,far_depth;};
 std::optional<CameraRay3> camera_ray3(Handle,Vec2 screen);

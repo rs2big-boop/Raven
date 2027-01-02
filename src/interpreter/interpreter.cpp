@@ -1892,6 +1892,21 @@ void Interpreter::register_builtins() {
         auto point=graphics::unproject3(gfx_handle(a[0]),gfx_vec3(a[1]));
         return point ? gfx_value3(*point) : Value();
     });
+    const auto transform_camera3_batch=[gfx_handle,gfx_vec3,gfx_value3](const std::vector<Value>& a,bool inverse)->Value{
+        const auto entries=graphics::script_input::bounded(a[1],graphics::max_camera3_points,"3D camera batch requires a bounded array.");
+        std::vector<graphics::Vec3> points;points.reserve(entries.size());
+        for(const auto& entry:entries)points.push_back(gfx_vec3(entry));
+        const auto transformed=graphics::project3_batch(gfx_handle(a[0]),points,inverse);
+        auto out=std::make_shared<std::vector<Value>>();out->reserve(transformed.size());
+        for(const auto& point:transformed)out->push_back(point?gfx_value3(*point):Value());
+        return Value(out);
+    };
+    def("gfx_project3_batch",2,[transform_camera3_batch](Interpreter&,const std::vector<Value>& a)->Value{
+        return transform_camera3_batch(a,false);
+    });
+    def("gfx_unproject3_batch",2,[transform_camera3_batch](Interpreter&,const std::vector<Value>& a)->Value{
+        return transform_camera3_batch(a,true);
+    });
     def("gfx_camera_ray3",2,[gfx_handle,gfx_vec2,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value{
         const auto hit=graphics::camera_ray3(gfx_handle(a[0]),gfx_vec2(a[1]));
         if(!hit)return Value();

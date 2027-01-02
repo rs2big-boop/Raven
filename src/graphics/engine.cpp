@@ -700,14 +700,15 @@ public:
 Engine& engine() { static Engine e; return e; }
 
 double aspect(const Canvas& c) { return static_cast<double>(c.width)/c.height; }
-Vec3 screen_space(const Canvas& c,Vec3 p) {
-    if(c.view.ortho_half_height>0){
-        const double pixels_per_unit=0.5*c.height/c.view.ortho_half_height;
-        return {0.5*c.width+pixels_per_unit*p.x,0.5*c.height-pixels_per_unit*p.y,p.z};
+Vec3 screen_space(const View& view,int width,int height,Vec3 p) {
+    if(view.ortho_half_height>0){
+        const double pixels_per_unit=0.5*height/view.ortho_half_height;
+        return {0.5*width+pixels_per_unit*p.x,0.5*height-pixels_per_unit*p.y,p.z};
     }
-    const double focal=0.5*c.height/c.view.tan_y;
-    return {0.5*c.width+focal*p.x/p.z,0.5*c.height-focal*p.y/p.z,p.z};
+    const double focal=0.5*height/view.tan_y;
+    return {0.5*width+focal*p.x/p.z,0.5*height-focal*p.y/p.z,p.z};
 }
+Vec3 screen_space(const Canvas& c,Vec3 p) {return screen_space(c.view,c.width,c.height,p);}
 // Clipping should bound projection, but cancellation at extreme coordinates
 // must never feed a non-finite or unbounded value to an integer raster index.
 bool bounded_screen(const Canvas& c,Vec3& p) {
@@ -3491,21 +3492,22 @@ bool reset_triangle_profile(Handle id){
     if(!c.triangle_stats)return false;
     *c.triangle_stats=TriangleProfileStats{true};return true;
 }
-std::optional<Vec3> project3(Handle id,Vec3 point) {
-    validate(point);
-    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
-    const auto p=view_space(c.view,point);
-    if(p.z<c.view.near_plane||p.z>c.view.far_plane)return std::nullopt;
-    return screen_space(c,p);
-}
 namespace {
-std::optional<Vec3> unproject3_locked(const Canvas& c,Vec3 screen) {
-    const auto& v=c.view;
+std::optional<Vec3> project3_view(const View& v,int width,int height,Vec3 point) {
+    const auto p=view_space(v,point);
+    if(p.z<v.near_plane||p.z>v.far_plane)return std::nullopt;
+    return screen_space(v,width,height,p);
+}
+void validate_screen3(Vec3 screen){
+    if(!std::isfinite(screen.x)||!std::isfinite(screen.y)||!std::isfinite(screen.z))
+        throw std::runtime_error("Screen coordinates and depth must be finite.");
+}
+std::optional<Vec3> unproject3_view(const View& v,int width,int height,Vec3 screen) {
     if(screen.z<v.near_plane||screen.z>v.far_plane)return std::nullopt;
     const double half_y=v.ortho_half_height>0?v.ortho_half_height:screen.z*v.tan_y;
-    const double world_per_pixel=half_y/(0.5*c.height);
-    const double x=(screen.x-0.5*c.width)*world_per_pixel;
-    const double y=(0.5*c.height-screen.y)*world_per_pixel;
+    const double world_per_pixel=half_y/(0.5*height);
+    const double x=(screen.x-0.5*width)*world_per_pixel;
+    const double y=(0.5*height-screen.y)*world_per_pixel;
     const Vec3 world=plus(v.eye,plus(scale(v.right,x),plus(scale(v.up,y),scale(v.forward,screen.z))));
     if(!valid_component(world.x)||!valid_component(world.y)||!valid_component(world.z))return std::nullopt;
     return world;
@@ -3518,10 +3520,31 @@ std::optional<double> depth_at_locked(const Canvas& c,int x,int y){
     return std::clamp(1.0/static_cast<double>(reciprocal),c.view.near_plane,c.view.far_plane);
 }
 }
+std::optional<Vec3> project3(Handle id,Vec3 point) {
+    validate(point);
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+    return project3_view(c.view,c.width,c.height,point);
+}
 std::optional<Vec3> unproject3(Handle id,Vec3 screen) {
-    if(!std::isfinite(screen.x)||!std::isfinite(screen.y)||!std::isfinite(screen.z))
-        throw std::runtime_error("Screen coordinates and depth must be finite.");
-    auto& e=engine();std::lock_guard lock(e.mutex);return unproject3_locked(e.get(id),screen);
+    validate_screen3(screen);
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+    return unproject3_view(c.view,c.width,c.height,screen);
+}
+std::vector<std::optional<Vec3>> project3_batch(Handle id,std::span<const Vec3> points,bool inverse){
+    if(points.size()>max_camera3_points)throw std::runtime_error("3D camera point batch exceeds 65536.");
+    if(inverse){for(const auto p:points)validate_screen3(p);}
+    else{for(const auto p:points)validate(p);}
+    View view;int width,height;
+    {
+        auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+        view=c.view;width=c.width;height=c.height;
+    }
+    // No canvas references escape the lock; long batches need not block drawing,
+    // resizing or camera changes after the coherent snapshot is acquired.
+    std::vector<std::optional<Vec3>> result;result.reserve(points.size());
+    if(inverse){for(const auto p:points)result.push_back(unproject3_view(view,width,height,p));}
+    else{for(const auto p:points)result.push_back(project3_view(view,width,height,p));}
+    return result;
 }
 std::optional<double> depth_at(Handle id,int x,int y){
     auto& e=engine();std::lock_guard lock(e.mutex);return depth_at_locked(e.get(id),x,y);
@@ -3529,7 +3552,7 @@ std::optional<double> depth_at(Handle id,int x,int y){
 std::optional<Vec3> surface_point3(Handle id,int x,int y){
     auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
     const auto depth=depth_at_locked(c,x,y);
-    return depth?unproject3_locked(c,{x+0.5,y+0.5,*depth}):std::nullopt;
+    return depth?unproject3_view(c.view,c.width,c.height,{x+0.5,y+0.5,*depth}):std::nullopt;
 }
 void line3(Handle id,Vec3 a,Vec3 b,Color color) {
     validate(a);validate(b);
