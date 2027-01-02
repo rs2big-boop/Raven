@@ -2543,6 +2543,46 @@ void gradient_rectangle(Handle id,int x,int y,int w,int h,Color start,Color end,
     }
     if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
 }
+void gradient_radial(Handle id,int x,int y,int w,int h,Color start,Color end){
+    if(w<1||h<1||w>4096||h>4096)throw std::runtime_error("Radial gradient dimensions must be 1..4096.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    const int x0=std::max(x,0),y0=std::max(y,0);
+    const auto right=std::min<std::int64_t>(c.width,static_cast<std::int64_t>(x)+w),bottom=std::min<std::int64_t>(c.height,static_cast<std::int64_t>(y)+h);
+    if(x0>=right||y0>=bottom||(!start.a&&!end.a))return;
+    const int x1=static_cast<int>(right),y1=static_cast<int>(bottom);
+    const auto ww=static_cast<std::uint64_t>(w)*w,hh=static_cast<std::uint64_t>(h)*h,den=ww*hh;
+    std::array<Color,256> colors;
+    for(int i=0;i<256;++i){
+        const auto mix=[&](int a,int b){return static_cast<std::uint8_t>((a*(255-i)+b*i+127)/255);};
+        colors[static_cast<std::size_t>(i)]={mix(start.r,end.r),mix(start.g,end.g),mix(start.b,end.b),mix(start.a,end.a)};
+    }
+    // Precompute clipped horizontal squared terms; denominator and
+    // numerator fit uint64, and numerator*255^2 fits for inside pixels
+    // even at the 4096x4096 canvas limit.
+    std::array<std::uint64_t,4096> xs;
+    for(int xx=x0;xx<x1;++xx){const auto dx=static_cast<std::int64_t>(2*(xx-x)+1-w);xs[xx-x0]=static_cast<std::uint64_t>(dx*dx)*hh;}
+    int min_x=c.width,max_x=0,min_y=c.height,max_y=0;
+    for(int yy=y0;yy<y1;++yy){
+        const auto dy=static_cast<std::int64_t>(2*(yy-y)+1-h);
+        const auto y_term=static_cast<std::uint64_t>(dy*dy)*ww;
+        auto* row=c.pixels.data()+static_cast<std::size_t>(yy)*c.width;
+        for(int xx=x0;xx<x1;++xx){
+            const auto num=xs[xx-x0]+y_term;if(num>den)continue;
+            const auto scaled=num*65025u,q=scaled/den,rem=scaled%den;
+            auto k=static_cast<unsigned>(std::sqrt(static_cast<double>(q)));
+            // Correct integer sqrt and round to nearest radial step
+            // without floating-point threshold decisions. Ties round up.
+            while((k+1u)*(k+1u)<=q)++k;
+            while(k*k>q)--k;
+            const auto threshold=k*k+k;
+            if(q>threshold||(q==threshold&&rem>=(den+3)/4))++k;
+            const auto color=colors[k];if(!color.a)continue;
+            sprite_over(color,row[xx],255);
+            min_x=std::min(min_x,xx);max_x=std::max(max_x,xx+1);min_y=std::min(min_y,yy);max_y=std::max(max_y,yy+1);
+        }
+    }
+    if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
+}
 void fill_polygon(Handle id,std::span<const PolygonPoint> points,Color color){
     if(points.size()<3||points.size()>max_polygon_points)
         throw std::runtime_error("Polygon requires 3..1024 points.");

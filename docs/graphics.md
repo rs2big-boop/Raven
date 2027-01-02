@@ -1143,3 +1143,14 @@ text events; event rows now reserve their exact final capacity,
 and the owned snapshot text is moved into the script values. Map
 iteration order is unspecified. The direct `gfx_ui_poll` route
 still avoids constructing this compatibility map.
+
+`gfx_gradient_radial(canvas,x,y,w,h,center_rgba,edge_rgba)`
+(helper `graphics_gradient_radial`) paints the inside of an ellipse
+with a center-to-edge straight-RGBA radial gradient. Radii are defined
+by the original width/height (1..4096), not the clipped area.
+Pixel-center distance is rounded to the nearest of 256 radial
+positions using exact integer threshold comparisons, then colors
+are interpolated and source-over blended. Outside pixels are untouched;
+a 1×1 ellipse uses the center color. Scratch is bounded to one
+clipped row and 256 color entries. This primitive has a hard
+pixel-center ellipse edge; it is not a GPU shader.

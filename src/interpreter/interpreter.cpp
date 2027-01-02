@@ -1369,6 +1369,13 @@ void Interpreter::register_builtins() {
     };
     def("gfx_fill_polygon",3,[polygon_builtin](Interpreter&,const std::vector<Value>& a)->Value{return polygon_builtin(a,false);});
     def("gfx_fill_polygon_aa",3,[polygon_builtin](Interpreter&,const std::vector<Value>& a)->Value{return polygon_builtin(a,true);});
+    def("gfx_gradient_radial",7,[gfx_handle,gfx_coord,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+        const auto color=[&](const Value& v){
+            const auto c=graphics::script_input::fixed<4>(v,"Gradient color requires four RGBA components.");
+            return graphics::Color{static_cast<std::uint8_t>(gfx_int(c[0],"red",0,255)),static_cast<std::uint8_t>(gfx_int(c[1],"green",0,255)),static_cast<std::uint8_t>(gfx_int(c[2],"blue",0,255)),static_cast<std::uint8_t>(gfx_int(c[3],"alpha",0,255))};
+        };
+        graphics::gradient_radial(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]),gfx_int(a[3],"width",1,4096),gfx_int(a[4],"height",1,4096),color(a[5]),color(a[6]));return Value();
+    });
     def("gfx_gradient_rect",8,[gfx_handle,gfx_coord,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
         const auto color=[&](const Value& v){
             const auto c=graphics::script_input::fixed<4>(v,"Gradient color requires four RGBA components.");

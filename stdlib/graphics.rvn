@@ -520,3 +520,5 @@ fn graphics_outline_ellipse(canvas,x,y,width,height,thickness,rgba){gfx_ellipse_
 fn graphics_outline_rounded_rect(canvas,x,y,width,height,radius,thickness,rgba){gfx_rounded_outline_aa_rgba(canvas,x,y,width,height,radius,thickness,rgba[0],rgba[1],rgba[2],rgba[3]);}
 
 fn graphics_ui_border(tree,node,width,rgb){return gfx_ui_border(tree,node,width,rgb);}
+
+fn graphics_gradient_radial(canvas,x,y,width,height,center,edge){gfx_gradient_radial(canvas,x,y,width,height,center,edge);}

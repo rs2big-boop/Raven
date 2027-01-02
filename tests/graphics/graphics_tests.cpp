@@ -6191,3 +6191,28 @@ TEST(GraphicsTest, PackedPollSnapshotPreservesOwnedTextAndOrderedEvents){
     EXPECT_EQ((*second)[4].as_number(),-17);EXPECT_EQ((*first)[1].as_number(),1);
     EXPECT_GE(first->capacity(),4u);EXPECT_GE(second->capacity(),5u);EXPECT_GE(row->capacity(),2u);
 }
+
+TEST(GraphicsTest, RadialGradientCenterClipAndSymmetry){
+    auto c=gfx::canvas(5,5);gfx::clear(c,{0,0,0,0});
+    gfx::gradient_radial(c,0,0,5,5,{20,40,80,255},{220,240,180,255});
+    EXPECT_EQ(gfx::get_pixel(c,2,2),(gfx::Color{20,40,80,255}));
+    EXPECT_EQ(gfx::get_pixel(c,0,0),(gfx::Color{0,0,0,0}));
+    EXPECT_EQ(gfx::get_pixel(c,0,2),gfx::get_pixel(c,4,2));EXPECT_EQ(gfx::get_pixel(c,2,0),gfx::get_pixel(c,2,4));
+    const auto edge=gfx::get_pixel(c,0,2);EXPECT_EQ(edge,(gfx::Color{180,200,160,255}));
+    auto rev=gfx::canvas_revision(c);gfx::gradient_radial(c,0,0,5,5,{1,2,3,0},{4,5,6,0});EXPECT_EQ(gfx::canvas_revision(c),rev);
+    EXPECT_THROW(gfx::gradient_radial(c,0,0,0,5,{1,2,3,255},{4,5,6,255}),std::runtime_error);
+    gfx::clear(c,{0,0,0,0});gfx::gradient_radial(c,-2,-2,5,5,{20,40,80,128},{220,240,180,255});
+    EXPECT_EQ(gfx::get_pixel(c,0,0),(gfx::Color{20,40,80,128}));gfx::close(c);
+}
+TEST(GraphicsTest, RadialGradientBuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+       let c=gfx_canvas(5,5);gfx_clear_rgba(c,0,0,0,0);
+       gfx_gradient_radial(c,0,0,5,5,[20,40,80,255],[220,240,180,255]);
+       println(gfx_get_pixel_rgba(c,2,2),gfx_get_pixel_rgba(c,0,2),gfx_get_pixel_rgba(c,0,0));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[20, 40, 80, 255] [180, 200, 160, 255] [0, 0, 0, 0]\n");EXPECT_EQ(ast.str(),out.str());
+}

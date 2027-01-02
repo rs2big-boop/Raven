@@ -139,6 +139,8 @@ void rounded_outline_aa(Handle,int x,int y,int width,int height,int radius,int t
 // Straight-RGBA linear gradient, source-over. The axis endpoints align
 // with the first/last pixels of the unclipped rectangle.
 void gradient_rectangle(Handle,int x,int y,int width,int height,Color start,Color end,bool vertical);
+// Elliptical radial gradient: 256 exact quantized radial positions.
+void gradient_radial(Handle,int x,int y,int width,int height,Color center,Color edge);
 struct PolygonPoint {int x,y;};
 inline constexpr std::size_t max_polygon_points=1024;
 inline constexpr int max_polygon_coordinate=1<<26;
