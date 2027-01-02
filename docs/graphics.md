@@ -918,3 +918,18 @@ static obstacle, or `nil` if none blocks motion. Obstacles are
 all inputs are validated before selection, including obstacles after a
 time-zero contact. The algorithm reuses the existing swept-box semantics
 without allocating intermediate script maps per obstacle.
+
+
+### Presentation driver selection and diagnostics
+
+`gfx_open_with_renderer(title,width,height,resizable,mode)` uses the SDL2
+presentation renderer mode `auto`, `software`, `accelerated`, or
+`accelerated_vsync`. Auto preserves existing accelerated-vsync then
+software fallback; explicit modes fail rather than silently selecting a
+fallback. This controls presentation, not the software rasterizer.
+`gfx_renderer_info(canvas)` reports actual SDL2 name, software,
+accelerated, vsync, target-texture flags and max texture dimensions when
+SDL2 makes the information available. A headless canvas reports
+`window=false,available=false`; an old native API can report
+`window=true,available=false`. Do not infer GPU rasterization or real
+hardware performance from the presence of an accelerated presentation driver.

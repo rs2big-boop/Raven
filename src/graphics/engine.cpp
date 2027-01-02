@@ -46,6 +46,7 @@ constexpr int SDL_WINDOWPOS_CENTERED = 0x2fff0000;
 constexpr Uint32 SDL_RENDERER_SOFTWARE = 0x1;
 constexpr Uint32 SDL_RENDERER_ACCELERATED = 0x2;
 constexpr Uint32 SDL_RENDERER_PRESENTVSYNC = 0x4;
+constexpr Uint32 SDL_RENDERER_TARGETTEXTURE = 0x8;
 constexpr int SDL_TEXTUREACCESS_STREAMING = 1;
 constexpr Uint32 SDL_QUIT_EVENT = 0x100;
 constexpr Uint32 SDL_RENDER_TARGETS_RESET_EVENT=0x2000, SDL_RENDER_DEVICE_RESET_EVENT=0x2001;
@@ -80,6 +81,7 @@ public:
     void (*set_window_maximum_size)(SDL_Window*,int,int) = nullptr;
     SDL_Renderer* (*create_renderer)(SDL_Window*, int, Uint32) = nullptr;
     void (*destroy_renderer)(SDL_Renderer*) = nullptr;
+    int (*get_renderer_info)(SDL_Renderer*,detail::Sdl2RendererInfo*)=nullptr;
     SDL_Texture* (*create_texture)(SDL_Renderer*, Uint32, int, int, int) = nullptr;
     void (*destroy_texture)(SDL_Texture*) = nullptr;
     int (*update_texture)(SDL_Texture*, const void*, const void*, int) = nullptr;
@@ -151,6 +153,7 @@ public:
         if (!ok) unload();
         else {
             // Optional symbols: old/headless SDL deployments keep working.
+            bind(get_renderer_info,"SDL_GetRendererInfo");
             bind(wait_event_timeout,"SDL_WaitEventTimeout");
             bind(keyboard_focus,"SDL_GetKeyboardFocus");
             bind(mouse_focus,"SDL_GetMouseFocus");
@@ -909,7 +912,16 @@ CanvasResources canvas_resources(){
     }
     return stats;
 }
-Handle open_window(const std::string& title,int w,int h,bool resizable) {
+Handle open_window(const std::string& title,int w,int h,bool resizable){return open_window(title,w,h,resizable,RendererMode::Automatic);}
+Handle open_window(const std::string& title,int w,int h,bool resizable,RendererMode mode) {
+    Uint32 flags=0;
+    switch(mode){
+        case RendererMode::Automatic:flags=SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC;break;
+        case RendererMode::Software:flags=SDL_RENDERER_SOFTWARE;break;
+        case RendererMode::Accelerated:flags=SDL_RENDERER_ACCELERATED;break;
+        case RendererMode::AcceleratedVsync:flags=SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC;break;
+        default:throw std::runtime_error("Unknown renderer mode.");
+    }
     auto& e=engine(); std::lock_guard lock(e.mutex);
     if (std::this_thread::get_id()!=main_thread) throw std::runtime_error("Create a window on Raven's main thread.");
     if (e.window_count>=max_graphics_windows) throw std::runtime_error("Graphics window capacity exceeded.");
@@ -933,8 +945,8 @@ Handle open_window(const std::string& title,int w,int h,bool resizable) {
         if(e.window_count>1)e.multiwindow=true;
         if(resizable)e.sdl.set_window_maximum_size(c.window,4096,4096);
         if(e.multiwindow)e.sync_text_input();else{e.sdl.stop_text_input();e.text_active=false;}
-        c.renderer=e.sdl.create_renderer(c.window,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);
-        if (!c.renderer) c.renderer=e.sdl.create_renderer(c.window,-1,SDL_RENDERER_SOFTWARE);
+        c.renderer=e.sdl.create_renderer(c.window,-1,flags);
+        if(!c.renderer&&mode==RendererMode::Automatic)c.renderer=e.sdl.create_renderer(c.window,-1,SDL_RENDERER_SOFTWARE);
         if (!c.renderer) throw e.sdl.failure("SDL2 renderer creation failed");
         c.texture=e.sdl.create_texture(c.renderer,rgba32(),SDL_TEXTUREACCESS_STREAMING,w,h);
         if (!c.texture) throw e.sdl.failure("SDL2 texture creation failed");
@@ -942,6 +954,19 @@ Handle open_window(const std::string& title,int w,int h,bool resizable) {
     } catch (...) {
         e.destroy(c); e.total_pixels-=c.pixels.size(); e.canvases.erase(id); throw;
     }
+}
+RendererInfo renderer_info(Handle id){
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+    RendererInfo result;result.window=c.window!=nullptr;
+    if(!c.renderer||!e.sdl.get_renderer_info)return result;
+    if(std::this_thread::get_id()!=main_thread)throw std::runtime_error("Query a native renderer on Raven's main thread.");
+    detail::Sdl2RendererInfo raw{};
+    if(e.sdl.get_renderer_info(c.renderer,&raw)!=0)return result;
+    result.available=true;if(raw.name)result.name=raw.name;
+    result.software=(raw.flags&SDL_RENDERER_SOFTWARE)!=0;result.accelerated=(raw.flags&SDL_RENDERER_ACCELERATED)!=0;
+    result.vsync=(raw.flags&SDL_RENDERER_PRESENTVSYNC)!=0;result.target_texture=(raw.flags&SDL_RENDERER_TARGETTEXTURE)!=0;
+    result.max_texture_width=raw.max_texture_width;result.max_texture_height=raw.max_texture_height;
+    return result;
 }
 void request_window_size(Handle id,int w,int h){
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);

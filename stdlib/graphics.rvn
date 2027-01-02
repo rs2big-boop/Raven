@@ -439,3 +439,6 @@ fn graphics_draw_world_tilemap(canvas,map,x,y,w,h,opacity=255){return gfx_tilema
 fn graphics_camera2_get(canvas){return gfx_camera2_get(canvas);}
 fn graphics_camera2_pan(canvas,delta){gfx_camera2_pan(canvas,delta);}
 fn graphics_camera2_adjust_at(canvas,anchor,zoom,angle){gfx_camera2_adjust_at(canvas,anchor,zoom,angle);}
+
+fn graphics_window_with_renderer(title,width,height,resizable=false,mode="auto"){return gfx_open_with_renderer(title,width,height,resizable,mode);}
+fn graphics_renderer_info(canvas){return gfx_renderer_info(canvas);}

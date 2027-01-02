@@ -60,6 +60,9 @@ def smoke(bin_dir, work, env, version):
                       'println(factorial(5));\nprintln(sha256_sum("abc"));\n', encoding="utf-8")
     run([raven, "run", source], cwd=work, env=env,
         expected="120\n" + hashlib.sha256(b"abc").hexdigest())
+    renderer = work / "renderer info.rvn"
+    renderer.write_text('let c=gfx_canvas(16,16);let i=gfx_renderer_info(c);println(i.window,i.available,i.accelerated);gfx_close(c);',encoding="utf-8")
+    run([raven,"run",renderer],cwd=work,env=env,expected="false false false")
     source = work / "plain program.rvn"
     source.write_text('println(6 * 7);\n', encoding="utf-8")
     bytecode = work / "plain program.rvc"

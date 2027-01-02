@@ -5764,3 +5764,23 @@ TEST(GraphicsTest, Camera2AnchoredScriptMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[[90, 20], 4, 180] [160, 40]\n[175, 30]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, RendererInfoHeadlessAndInvalidModeDoesNotOpenWindow){
+    auto c=gfx::canvas(32,24);auto info=gfx::renderer_info(c);EXPECT_FALSE(info.window);EXPECT_FALSE(info.available);EXPECT_TRUE(info.name.empty());
+    const auto before=gfx::canvas_resources().count;
+    EXPECT_THROW(gfx::open_window("invalid",32,24,false,static_cast<gfx::RendererMode>(999)),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_resources().count,before);gfx::close(c);
+}
+
+TEST(GraphicsTest, RendererInfoHeadlessScriptMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let c=gfx_canvas(32,24);let info=gfx_renderer_info(c);
+        println(info.window,info.available,info.software,info.accelerated,info.vsync,info.max_texture_width);gfx_close(c);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);
+    ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"false false false false false 0\n");EXPECT_EQ(out.str(),ast.str());
+}

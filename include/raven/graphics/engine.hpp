@@ -114,7 +114,12 @@ std::uint64_t canvas_revision(Handle);
 bool resize_canvas(Handle,int width,int height,bool preserve);
 struct CanvasResources {std::size_t count,pixel_bytes,depth_bytes;};
 CanvasResources canvas_resources();
+enum class RendererMode {Automatic,Software,Accelerated,AcceleratedVsync};
 Handle open_window(const std::string& title, int width, int height, bool resizable=false);
+Handle open_window(const std::string& title, int width, int height, bool resizable,RendererMode mode);
+// Actual SDL2 presentation driver flags, not the CPU rasterizer's capabilities.
+struct RendererInfo {bool window=false,available=false,software=false,accelerated=false,vsync=false,target_texture=false;std::string name;int max_texture_width=0,max_texture_height=0;};
+RendererInfo renderer_info(Handle);
 // Request native size; poll commits the authoritative drawable extent.
 void request_window_size(Handle,int width,int height);
 void close(Handle);

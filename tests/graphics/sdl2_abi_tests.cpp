@@ -26,6 +26,14 @@
 namespace gfx = raven::graphics;
 namespace sdlabi = raven::graphics::detail;
 
+static_assert(sizeof(SDL_RendererInfo)==sizeof(sdlabi::Sdl2RendererInfo));
+static_assert(alignof(SDL_RendererInfo)==alignof(sdlabi::Sdl2RendererInfo));
+static_assert(offsetof(SDL_RendererInfo,name)==offsetof(sdlabi::Sdl2RendererInfo,name));
+static_assert(offsetof(SDL_RendererInfo,flags)==offsetof(sdlabi::Sdl2RendererInfo,flags));
+static_assert(offsetof(SDL_RendererInfo,num_texture_formats)==offsetof(sdlabi::Sdl2RendererInfo,num_texture_formats));
+static_assert(offsetof(SDL_RendererInfo,texture_formats)==offsetof(sdlabi::Sdl2RendererInfo,texture_formats));
+static_assert(offsetof(SDL_RendererInfo,max_texture_width)==offsetof(sdlabi::Sdl2RendererInfo,max_texture_width));
+static_assert(offsetof(SDL_RendererInfo,max_texture_height)==offsetof(sdlabi::Sdl2RendererInfo,max_texture_height));
 static_assert(sizeof(SDL_Event)==sizeof(sdlabi::Sdl2Event));
 static_assert(alignof(SDL_Event)<=alignof(sdlabi::Sdl2Event));
 static_assert(offsetof(SDL_KeyboardEvent,repeat)==13);
@@ -1045,4 +1053,13 @@ TEST(GraphicsSDL2ABI, RotatedSpritesUploadOnlyCoveredBoundingRectangle) {
     auto now=gfx::present_stats(window);
     EXPECT_EQ(now.partial_uploads,old.partial_uploads+1);
     EXPECT_EQ(now.last_upload_pixels,static_cast<std::uint64_t>(right-left+1)*(bottom-top+1));
+}
+
+TEST(GraphicsSDL2ABI, ExplicitPresentationModeAndActualRendererInfo){
+    auto c=gfx::canvas(16,16);auto headless=gfx::renderer_info(c);EXPECT_FALSE(headless.window);EXPECT_FALSE(headless.available);gfx::close(c);
+    const auto w=gfx::open_window("Raven software presentation",32,24,false,gfx::RendererMode::Software);
+    struct Guard{gfx::Handle w;~Guard(){gfx::close(w);}} guard{w};
+    auto info=gfx::renderer_info(w);ASSERT_TRUE(info.window);ASSERT_TRUE(info.available);
+    EXPECT_TRUE(info.software);EXPECT_FALSE(info.accelerated);EXPECT_FALSE(info.name.empty());
+    gfx::clear(w,{20,30,40,255});gfx::present(w);EXPECT_EQ(gfx::present_stats(w).frames,1u);
 }

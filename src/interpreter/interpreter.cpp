@@ -1251,6 +1251,27 @@ void Interpreter::register_builtins() {
         if(!a[0].is_string())throw std::runtime_error("gfx_open_resizable expects a title string.");
         return Value(static_cast<double>(graphics::open_window(a[0].as_string(),gfx_int(a[1],"width",1,4096),gfx_int(a[2],"height",1,4096),true)));
     });
+    def("gfx_open_with_renderer",5,[gfx_int,ui_bool,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value{
+        gfx_require_window_permission(interp,"gfx_open_with_renderer");
+        try{
+            if(!a[0].is_string()||!a[4].is_string())throw std::runtime_error("Window title and renderer mode require strings.");
+            const auto& mode=a[4].as_string();graphics::RendererMode selected;
+            if(mode=="auto")selected=graphics::RendererMode::Automatic;
+            else if(mode=="software")selected=graphics::RendererMode::Software;
+            else if(mode=="accelerated")selected=graphics::RendererMode::Accelerated;
+            else if(mode=="accelerated_vsync")selected=graphics::RendererMode::AcceleratedVsync;
+            else throw std::runtime_error("Unknown renderer mode.");
+            return Value(static_cast<double>(graphics::open_window(a[0].as_string(),gfx_int(a[1],"width",1,4096),gfx_int(a[2],"height",1,4096),ui_bool(a[3]),selected)));
+        }catch(const RuntimeError&){throw;}catch(const std::runtime_error& e){throw RuntimeError(Token{TokenType::Identifier,"gfx_open_with_renderer",0,0},e.what());}
+    });
+    def("gfx_renderer_info",1,[gfx_handle,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value{
+        gfx_require_window_permission(interp,"gfx_renderer_info");const auto info=graphics::renderer_info(gfx_handle(a[0]));
+        auto result=std::make_shared<std::unordered_map<std::string,Value>>();
+        (*result)["window"]=Value(info.window);(*result)["available"]=Value(info.available);(*result)["name"]=Value(info.name);
+        (*result)["software"]=Value(info.software);(*result)["accelerated"]=Value(info.accelerated);(*result)["vsync"]=Value(info.vsync);
+        (*result)["target_texture"]=Value(info.target_texture);
+        (*result)["max_texture_width"]=Value(info.max_texture_width);(*result)["max_texture_height"]=Value(info.max_texture_height);return Value(result);
+    });
     def("gfx_window_set_size",3,[gfx_handle,gfx_int,gfx_require_window_permission](Interpreter& interp,const std::vector<Value>& a)->Value {
         gfx_require_window_permission(interp,"gfx_window_set_size");
         graphics::request_window_size(gfx_handle(a[0]),gfx_int(a[1],"width",1,4096),gfx_int(a[2],"height",1,4096));return Value();

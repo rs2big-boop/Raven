@@ -8,6 +8,16 @@
 
 namespace raven::graphics::detail {
 
+// SDL2 public SDL_RendererInfo ABI. Size/offsets are independently tested
+// against the actual SDL development headers, on each supported platform.
+struct Sdl2RendererInfo {
+    const char* name=nullptr;
+    std::uint32_t flags=0;
+    std::uint32_t num_texture_formats=0;
+    std::uint32_t texture_formats[16]{};
+    int max_texture_width=0,max_texture_height=0;
+};
+
 // SDL2's documented event union has a 56-byte stride on 32- and 64-bit
 // targets. Read only the scalar fields of keyboard/mouse events; this is
 // deliberately not a dependency on SDL2 development headers.
