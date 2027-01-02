@@ -5621,3 +5621,39 @@ TEST(GraphicsTest, FixedStepSchedulerKeepsIntegerPhaseAndBoundsCatchUp){
     std::ostringstream output;Interpreter i(output);i.interpret(stmts);
     EXPECT_EQ(output.str(),"12 52 0.92 920\n8 3592 0\n2\n");
 }
+
+TEST(GraphicsTest, Camera2ProjectInverseBatchAndResizePreservePixels){
+    auto c=gfx::canvas(641,479);const auto rev=gfx::canvas_revision(c);
+    gfx::set_camera2(c,{{10,20},2,90});
+    const auto p=gfx::project2(c,{13,20});EXPECT_EQ(p.x,320.5);EXPECT_EQ(p.y,245.5);
+    auto q=gfx::unproject2(c,p);EXPECT_EQ(q.x,13);EXPECT_EQ(q.y,20);
+    std::array<gfx::Vec2,4> points{{{10,20},{-500,333},{13,20},{900,1000}}};
+    const auto screen=gfx::project2_batch(c,points),world=gfx::project2_batch(c,screen,true);
+    ASSERT_EQ(screen.size(),points.size());
+    for(size_t i=0;i<points.size();++i){
+        auto single=gfx::project2(c,points[i]);EXPECT_EQ(single.x,screen[i].x);EXPECT_EQ(single.y,screen[i].y);
+        EXPECT_NEAR(world[i].x,points[i].x,1e-9);EXPECT_NEAR(world[i].y,points[i].y,1e-9);
+    }
+    EXPECT_EQ(gfx::canvas_revision(c),rev);
+    EXPECT_THROW(gfx::set_camera2(c,{{0,0},0,0}),std::runtime_error);
+    EXPECT_EQ(gfx::project2(c,{13,20}).y,p.y);
+    ASSERT_TRUE(gfx::resize_canvas(c,640,480,true));
+    EXPECT_EQ(gfx::project2(c,{13,20}).x,320);EXPECT_EQ(gfx::project2(c,{13,20}).y,246);
+    gfx::set_camera2(c,{{-20,70},3.7,31.2});
+    const auto r=gfx::unproject2(c,gfx::project2(c,{123.4,-456.7}));EXPECT_NEAR(r.x,123.4,1e-9);EXPECT_NEAR(r.y,-456.7,1e-9);
+    EXPECT_THROW(gfx::project2(c,{std::numeric_limits<double>::infinity(),0}),std::runtime_error);
+    gfx::close(c);
+}
+
+TEST(GraphicsTest, Camera2ScriptMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let c=gfx_canvas(240,160);gfx_camera2(c,[100,50],2,90);
+        println(gfx_project2(c,[80,30]),gfx_unproject2(c,[160,40]));
+        println(gfx_project2_batch(c,[[100,50],[80,30]]),gfx_unproject2_batch(c,[[120,80],[160,40]]));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[160, 40] [80, 30]\n[[120, 80], [160, 40]] [[100, 50], [80, 30]]\n");EXPECT_EQ(ast.str(),out.str());
+}

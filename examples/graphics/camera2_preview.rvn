@@ -1,0 +1,10 @@
+// World guide lines and picking through a rotated, zoomed 2D camera.
+let c=gfx_canvas(240,160);gfx_clear(c,18,32,46);gfx_camera2(c,[100,50],2,90);
+let world=[[80,30],[120,30],[120,70],[80,70]];let screen=gfx_project2_batch(c,world);
+let i=0;
+while i<4 {
+ let a=screen[i];let b=screen[(i+1)%4];gfx_line(c,a[0],a[1],b[0],b[1],99,201,180);gfx_rect(c,a[0]-3,a[1]-3,6,6,225,190,120);i+=1;
+}
+let center=gfx_project2(c,[100,50]);gfx_line(c,center[0]-20,center[1],center[0]+20,center[1],200,90,100);gfx_line(c,center[0],center[1]-20,center[0],center[1]+20,91,155,220);
+gfx_text(c,10,10,"CAMERA 2D",2,233,242,249);
+println(gfx_unproject2(c,screen[0]),gfx_save_ppm(c,"raven-camera2.ppm"));gfx_close(c);

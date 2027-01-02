@@ -427,3 +427,7 @@ fn graphics_fixed_step_advance(state,elapsed_ms) {
     return {"steps":steps,"dropped":whole-steps,"alpha":remainder/1000,"dt":1/state.hz};
 }
 fn graphics_fixed_step_reset(state) { state.remainder=0; }
+
+fn graphics_camera2(canvas,center,zoom=1,angle=0){gfx_camera2(canvas,center,zoom,angle);}
+fn graphics_world_to_screen2(canvas,point){return gfx_project2(canvas,point);}
+fn graphics_screen_to_world2(canvas,point){return gfx_unproject2(canvas,point);}

@@ -72,6 +72,8 @@ inline constexpr std::size_t max_mesh_faces=32768;
 inline constexpr std::size_t max_retained_meshes=64;
 inline constexpr std::size_t max_retained_mesh_bytes=16u*1024u*1024u;
 
+// Separate 2D camera; positive angle rotates the displayed world clockwise.
+struct Camera2 {Vec2 center{0,0};double zoom=1.0,angle_degrees=0.0;};
 struct Camera {
     Vec3 eye{0, 0, -5};
     Vec3 target{0, 0, 0};
@@ -295,6 +297,11 @@ void close_animation(Handle);
 // World-space geometry. Screen projection returns (x,y,view-depth), or
 // no value when the point is outside the near/far clipping planes.
 void set_camera(Handle, const Camera&);
+inline constexpr std::size_t max_camera2_points=65536;
+void set_camera2(Handle,const Camera2&);
+Vec2 project2(Handle,Vec2 world);
+Vec2 unproject2(Handle,Vec2 screen);
+std::vector<Vec2> project2_batch(Handle,std::span<const Vec2>,bool inverse=false);
 std::optional<Vec3> project3(Handle, Vec3);
 // Inverse of project3 at explicit view-space depth (screen coordinates are
 // continuous, including offscreen values). No value outside clipping/world limits.

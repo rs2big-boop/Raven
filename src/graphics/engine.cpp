@@ -297,6 +297,8 @@ struct Canvas {
     std::vector<Color> pixels;
     std::vector<float> depth; // reciprocal view-space z: larger is closer
     View view;
+    Camera2 camera2;
+    double camera2_cos=1.0,camera2_sin=0.0;
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     SDL_Texture* texture = nullptr;
@@ -2329,6 +2331,51 @@ void blit_rotated_sprites(Handle dst,Handle src,std::span<const RotatedSprite> s
         }
     }
     if(damage)d.mark_ui(damage);
+}
+namespace {
+Vec2 transform_camera2(const Canvas& canvas,Vec2 p,bool inverse){
+    if(!std::isfinite(p.x)||!std::isfinite(p.y))throw std::runtime_error("2D camera coordinates must be finite.");
+    const auto& camera=canvas.camera2;
+    const double half_w=canvas.width*0.5,half_h=canvas.height*0.5;
+    const double co=canvas.camera2_cos,si=canvas.camera2_sin;
+    Vec2 result;
+    if(inverse){
+        const double x=(p.x-half_w)/camera.zoom,y=(p.y-half_h)/camera.zoom;
+        result={camera.center.x+co*x+si*y,camera.center.y-si*x+co*y};
+    }else{
+        const double x=p.x-camera.center.x,y=p.y-camera.center.y;
+        result={half_w+(co*x-si*y)*camera.zoom,half_h+(si*x+co*y)*camera.zoom};
+    }
+    if(!std::isfinite(result.x)||!std::isfinite(result.y))throw std::runtime_error("2D camera coordinate overflow.");
+    return result;
+}
+}
+void set_camera2(Handle id,const Camera2& camera){
+    if(!std::isfinite(camera.center.x)||!std::isfinite(camera.center.y)||!std::isfinite(camera.zoom)||
+       camera.zoom<1e-6||camera.zoom>1e6||!std::isfinite(camera.angle_degrees))
+        throw std::runtime_error("2D camera requires finite center/angle and zoom in 1e-6..1e6.");
+    const auto angle=std::remainder(camera.angle_degrees,360.0);
+    double co=0,si=0;
+    if(angle==0)co=1;
+    else if(angle==90)si=1;
+    else if(angle==-90)si=-1;
+    else if(std::abs(angle)==180)co=-1;
+    else {const auto radians=angle*std::numbers::pi/180.0;co=std::cos(radians);si=std::sin(radians);}
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    c.camera2=camera;c.camera2_cos=co;c.camera2_sin=si;
+}
+Vec2 project2(Handle id,Vec2 point){
+    auto& e=engine();std::lock_guard lock(e.mutex);return transform_camera2(e.get(id),point,false);
+}
+Vec2 unproject2(Handle id,Vec2 point){
+    auto& e=engine();std::lock_guard lock(e.mutex);return transform_camera2(e.get(id),point,true);
+}
+std::vector<Vec2> project2_batch(Handle id,std::span<const Vec2> points,bool inverse){
+    if(points.size()>max_camera2_points)throw std::runtime_error("2D camera point batch exceeds 65536.");
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+    std::vector<Vec2> result;result.reserve(points.size());
+    for(auto point:points)result.push_back(transform_camera2(c,point,inverse));
+    return result;
 }
 void set_camera(Handle id,const Camera& camera) {
     View view=make_view(camera);

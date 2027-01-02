@@ -858,3 +858,17 @@ yourself; rendering can occur independently. Integer phase accounting
 preserves the 60 Hz cadence without rounding every tick to 16 or 17 ms.
 Rates 1..1000 Hz, catch-up 1..64 steps and elapsed 0..86400000 ms are allowed.
 Reset the fractional phase with `graphics_fixed_step_reset(state)`.
+
+
+### Independent 2D camera
+
+`gfx_camera2(canvas,[world_x,world_y],zoom,angle_degrees)` sets an
+independent 2D view. The specified world point appears at the viewport center;
+zoom is 1e-6..1e6 and positive angles rotate the displayed world clockwise.
+`gfx_project2` and `gfx_unproject2` are inverse world/screen transforms
+(within floating-point precision), including offscreen coordinates.
+`gfx_project2_batch` and `gfx_unproject2_batch` transform up to 65,536
+points under one view lock, useful for picking, editor guides and world
+coordinates. The camera survives canvas resizing and uses the new viewport
+center. It does not alter pixels or implicitly transform existing sprite/UI
+operations; pass the projected positions to those APIs explicitly.

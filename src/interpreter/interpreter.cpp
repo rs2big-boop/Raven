@@ -1640,6 +1640,33 @@ void Interpreter::register_builtins() {
         return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{
             Value(p.x),Value(p.y),Value(p.z)}));
     };
+    const auto gfx_value2=[](graphics::Vec2 p){
+        return Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(p.x),Value(p.y)}));
+    };
+    def("gfx_camera2",4,[gfx_handle,gfx_vec2,gfx_number](Interpreter&,const std::vector<Value>& a)->Value{
+        graphics::set_camera2(gfx_handle(a[0]),{gfx_vec2(a[1]),gfx_number(a[2]),gfx_number(a[3])});return Value();
+    });
+    def("gfx_project2",2,[gfx_handle,gfx_vec2,gfx_value2](Interpreter&,const std::vector<Value>& a)->Value{
+        return gfx_value2(graphics::project2(gfx_handle(a[0]),gfx_vec2(a[1])));
+    });
+    def("gfx_unproject2",2,[gfx_handle,gfx_vec2,gfx_value2](Interpreter&,const std::vector<Value>& a)->Value{
+        return gfx_value2(graphics::unproject2(gfx_handle(a[0]),gfx_vec2(a[1])));
+    });
+    const auto transform_camera2_batch=[gfx_handle,gfx_vec2,gfx_value2](const std::vector<Value>& a,bool inverse)->Value{
+        const auto entries=graphics::script_input::bounded(a[1],graphics::max_camera2_points,"2D camera batch requires a bounded array.");
+        std::vector<graphics::Vec2> points;points.reserve(entries.size());
+        for(const auto& entry:entries)points.push_back(gfx_vec2(entry));
+        const auto transformed=graphics::project2_batch(gfx_handle(a[0]),points,inverse);
+        auto out=std::make_shared<std::vector<Value>>();out->reserve(transformed.size());
+        for(const auto point:transformed)out->push_back(gfx_value2(point));
+        return Value(out);
+    };
+    def("gfx_project2_batch",2,[transform_camera2_batch](Interpreter&,const std::vector<Value>& a)->Value{
+        return transform_camera2_batch(a,false);
+    });
+    def("gfx_unproject2_batch",2,[transform_camera2_batch](Interpreter&,const std::vector<Value>& a)->Value{
+        return transform_camera2_batch(a,true);
+    });
     def("gfx_camera", 7, [gfx_handle,gfx_vec3,gfx_number](Interpreter&, const std::vector<Value>& a) -> Value {
         graphics::set_camera(gfx_handle(a[0]),{gfx_vec3(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),
                              gfx_number(a[4]),gfx_number(a[5]),gfx_number(a[6])});
