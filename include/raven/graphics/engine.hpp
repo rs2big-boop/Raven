@@ -273,6 +273,11 @@ void draw_mesh3_lit(Handle destination,Handle mesh,Vec3 scale,Vec3 radians,
 struct MeshPick3 {std::size_t face;double depth;Vec3 position,barycentric;std::optional<Vec2> uv;};
 std::optional<MeshPick3> pick_mesh3(Handle destination,Handle mesh,Vec2 screen,
                                      Vec3 scale,Vec3 radians,Vec3 translation);
+// Nearest hit across ordered instances of one retained mesh. Stable ties
+// favor the earlier instance and earlier face; no canvas mutation.
+struct MeshBatchPick3 {std::size_t instance;MeshPick3 hit;};
+std::optional<MeshBatchPick3> pick_mesh3_batch(Handle destination,Handle mesh,Vec2 screen,std::span<const MeshInstance3>);
+
 
 void draw_textured_mesh3(Handle destination,Handle texture,Handle mesh,Vec3 scale,Vec3 radians,Vec3 translation);
 void draw_textured_mesh3_lit(Handle destination,Handle texture,Handle mesh,Vec3 scale,

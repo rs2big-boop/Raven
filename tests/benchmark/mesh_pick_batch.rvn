@@ -1,0 +1,14 @@
+// Compare ordered single picks and one shared-ray batch. CPU0, quiet process.
+// The output digest must match both paths; timings are milliseconds.
+let c=gfx_canvas(160,120);gfx_camera_ortho(c,[0,0,-6],[0,0,0],[0,1,0],5,0.1,100);
+let v=[];let faces=[];let n=12;
+for y in range(0,n){for x in range(0,n){push(v,[(x-5.5)*0.11,(y-5.5)*0.11,0.05*sin(x*0.3+y*0.2)]);}}
+for y in range(0,n-1){for x in range(0,n-1){let a=y*n+x;let b=a+1;let d=a+n;let e=d+1;push(faces,[a,b,e,100,180,200]);push(faces,[a,e,d,100,180,200]);}}
+let m=gfx_mesh3_create(v,faces);let ins=[];
+for y in range(0,8){for x in range(0,8){push(ins,[[1,1,1],[0,0,0],[(x-3.5)*0.8,(y-3.5)*0.8,0.1*(x%3)]]);}}
+fn single(c,m,ins,screen){let best=nil;let at=-1;let i=0;for inst in ins{let h=gfx_mesh3_pick(c,m,screen,inst[0],inst[1],inst[2]);if h!=nil{if best==nil||h.depth<best.depth{best=h;at=i;}}i+=1;}if best==nil{return -1;}return at*1000+best.face;}
+fn batch(c,m,ins,screen){let h=gfx_mesh3_pick_batch(c,m,screen,ins);if h==nil{return -1;}return h.instance*1000+h.face;}
+fn measure(c,m,ins,is_batch){let start=time();let digest=0;for rep in range(0,20){for i in range(0,64){let p=[8+(i%8)*20,8+int(i/8)*15];let k=0;if is_batch{k=batch(c,m,ins,p);}else{k=single(c,m,ins,p);}digest+=k;}}return [time()-start,digest];}
+let a=measure(c,m,ins,false);let b=measure(c,m,ins,true);assert(a[1]==b[1],"batch pick digest mismatch");
+for i in range(0,7){if i%2==0{a=measure(c,m,ins,false);b=measure(c,m,ins,true);}else{b=measure(c,m,ins,true);a=measure(c,m,ins,false);}assert(a[1]==b[1],"batch pick digest mismatch");println("single",a[0]);println("batch",b[0]);}
+println("digest",a[1]);gfx_mesh3_close(m);gfx_close(c);

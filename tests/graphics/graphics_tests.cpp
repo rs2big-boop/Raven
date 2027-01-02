@@ -5162,3 +5162,36 @@ TEST(GraphicsTest, RetainedWireframeScriptMatchesSerializedVM){
     )RVN";
     Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[0, 0, 0] [170, 120, 80]\n[0, 0, 0] [170, 120, 80]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+
+TEST(GraphicsTest, RetainedBatchPickingMatchesOrderedSingleHitsAndStableTies){
+    std::vector<gfx::Vec3> v{{-1,-1,0},{1,-1,0},{0,1,0}};
+    const auto m=gfx::create_mesh3(v,{{{0,1,2},{100,120,140}}});
+    const auto mt=gfx::create_textured_mesh3(v,{{0,0},{1,0},{.5,1}},{{{0,1,2},{0,1,2},{100,120,140}}});
+    auto c=gfx::canvas(100,80);
+    std::vector<gfx::MeshInstance3> ins{{{1,1,1},{},{0,0,1}},{{1,1,1},{},{0,0,-1}},{{1,1,1},{},{0,0,-1}},{{1,1,1},{},{100,0,0}}};
+    for(double span:{0.,4.}){
+        gfx::set_camera(c,{{0,0,-5},{0,0,0},{0,1,0},60,.05,50,span});auto revision=gfx::canvas_revision(c);
+        for(auto id:{m,mt})for(auto screen:{gfx::Vec2{50,40},gfx::Vec2{53,42},gfx::Vec2{0,0}}){
+            std::optional<gfx::MeshBatchPick3> expected;
+            for(std::size_t n=0;n<ins.size();++n){const auto& i=ins[n];const auto h=gfx::pick_mesh3(c,id,screen,i.scale,i.radians,i.translation);if(h&&(!expected||h->depth<expected->hit.depth))expected=gfx::MeshBatchPick3{n,*h};}
+            const auto result=gfx::pick_mesh3_batch(c,id,screen,ins);ASSERT_EQ(bool(result),bool(expected));
+            if(result){EXPECT_EQ(result->instance,expected->instance);EXPECT_EQ(result->hit.face,expected->hit.face);EXPECT_DOUBLE_EQ(result->hit.depth,expected->hit.depth);
+                EXPECT_DOUBLE_EQ(result->hit.position.x,expected->hit.position.x);EXPECT_DOUBLE_EQ(result->hit.position.y,expected->hit.position.y);EXPECT_DOUBLE_EQ(result->hit.position.z,expected->hit.position.z);
+                EXPECT_DOUBLE_EQ(result->hit.barycentric.x,expected->hit.barycentric.x);EXPECT_DOUBLE_EQ(result->hit.barycentric.y,expected->hit.barycentric.y);EXPECT_DOUBLE_EQ(result->hit.barycentric.z,expected->hit.barycentric.z);
+                ASSERT_EQ(bool(result->hit.uv),bool(expected->hit.uv));if(result->hit.uv){EXPECT_DOUBLE_EQ(result->hit.uv->x,expected->hit.uv->x);EXPECT_DOUBLE_EQ(result->hit.uv->y,expected->hit.uv->y);}}
+        }
+        auto center=gfx::pick_mesh3_batch(c,m,{50,40},ins);ASSERT_TRUE(center);EXPECT_EQ(center->instance,1u);EXPECT_EQ(gfx::canvas_revision(c),revision);
+    }
+    const auto rev=gfx::canvas_revision(c);EXPECT_FALSE(gfx::pick_mesh3_batch(c,m,{50,40},{}));EXPECT_FALSE(gfx::pick_mesh3_batch(c,m,{-1,0},ins));
+    ins.push_back({{1e9,1,1},{},{1e9,0,0}});EXPECT_THROW(gfx::pick_mesh3_batch(c,m,{50,40},ins),std::runtime_error);EXPECT_EQ(gfx::canvas_revision(c),rev);
+    gfx::close_mesh3(m);gfx::close_mesh3(mt);gfx::close(c);
+}
+TEST(GraphicsTest, RetainedBatchPickingScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let c=gfx_canvas(80,80);let m=gfx_mesh3_create([[-1,-1,0],[1,-1,0],[0,1,0]],[[0,1,2,200,100,60]]);
+        let i=[[[1,1,1],[0,0,0],[0,0,1]],[[1,1,1],[0,0,0],[0,0,-1]],[[1,1,1],[0,0,0],[0,0,-1]]];
+        let hit=gfx_mesh3_pick_batch(c,m,[40,40],i);println(hit.instance,hit.face,hit.depth>0,len(hit.position),hit.uv==nil);println(gfx_mesh3_pick_batch(c,m,[-1,0],i)==nil);gfx_mesh3_close(m);gfx_close(c);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto st=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(st);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(st));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"1 0 true 3 true\ntrue\n");EXPECT_EQ(ast.str(),out.str());
+}

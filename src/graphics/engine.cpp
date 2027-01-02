@@ -2366,11 +2366,9 @@ void draw_mesh3_lit(Handle dst,Handle id,Vec3 scales,Vec3 radians,Vec3 translati
         draw_triangle_view(canvas,{a},{b},{c},shade_face(a,b,c,view_light,ambient,f.color));
     }
 }
-std::optional<MeshPick3> pick_mesh3(Handle dst,Handle id,Vec2 screen,Vec3 scales,Vec3 radians,Vec3 translation){
-    if(!std::isfinite(screen.x)||!std::isfinite(screen.y))throw std::runtime_error("Mesh pick coordinates must be finite.");
-    const auto rotations=model_rotations(scales,radians,translation);
-    auto& e=engine();std::lock_guard lock(e.mutex);
-    const auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+namespace {
+struct MeshPickRay3 {Vec3 origin,direction;};
+std::optional<MeshPickRay3> mesh_pick_ray(const Canvas& canvas,Vec2 screen){
     if(screen.x<0||screen.x>=canvas.width||screen.y<0||screen.y>=canvas.height)return std::nullopt;
     const auto& view=canvas.view;
     const double nx=(screen.x-0.5*canvas.width)/(0.5*canvas.height),ny=(0.5*canvas.height-screen.y)/(0.5*canvas.height);
@@ -2378,7 +2376,13 @@ std::optional<MeshPick3> pick_mesh3(Handle dst,Handle id,Vec2 screen,Vec3 scales
     // perspective and parallel cameras therefore share clipping and sorting.
     const Vec3 origin=view.ortho_half_height>0?Vec3{nx*view.ortho_half_height,ny*view.ortho_half_height,0}:Vec3{0,0,0};
     const Vec3 direction=view.ortho_half_height>0?Vec3{0,0,1}:Vec3{nx*view.tan_y,ny*view.tan_y,1};
-    if(const auto bounds=transformed_mesh_bounds(canvas,mesh,scales,rotations,translation);bounds&&!bounds_intersect_ray(*bounds,origin,direction,view.near_plane,view.far_plane))return std::nullopt;
+    return MeshPickRay3{origin,direction};
+}
+std::optional<MeshPick3> pick_mesh3_locked(Engine& e,const Canvas& canvas,const RetainedMesh3& mesh,
+        const MeshPickRay3& ray,Vec3 scales,const std::array<PlaneRotation,3>& rotations,Vec3 translation,
+        const std::optional<MeshBounds3>& bounds,double max_depth){
+    const auto& view=canvas.view;const auto origin=ray.origin,direction=ray.direction;
+    if(bounds&&!bounds_intersect_ray(*bounds,origin,direction,view.near_plane,max_depth))return std::nullopt;
     const auto& points=prepare_mesh_view(e,canvas,mesh,scales,rotations,translation);
     const double direction_norm2=dot(direction,direction);
     constexpr double epsilon=32*std::numeric_limits<double>::epsilon();
@@ -2392,7 +2396,7 @@ std::optional<MeshPick3> pick_mesh3(Handle dst,Handle id,Vec2 screen,Vec3 scales
         double b=dot(from,p)*inv,c=dot(direction,q)*inv;
         if(b< -epsilon||c< -epsilon||b+c>1+epsilon)return false;
         const double depth=dot(edge2,q)*inv;
-        if(depth<view.near_plane||depth>view.far_plane||(best&&depth>=best->depth))return false;
+        if(depth<view.near_plane||depth>max_depth||(best&&depth>=best->depth))return false;
         b=std::clamp(b,0.0,1.0);c=std::clamp(c,0.0,1.0-b);
         const auto local=plus(origin,scale(direction,depth));
         const auto world=plus(view.eye,plus(scale(view.right,local.x),plus(scale(view.up,local.y),scale(view.forward,local.z))));
@@ -2408,6 +2412,45 @@ std::optional<MeshPick3> pick_mesh3(Handle dst,Handle id,Vec2 screen,Vec3 scales
             const auto w=best->barycentric;
             best->uv=Vec2{w.x*a.x+w.y*b.x+w.z*c.x,w.x*a.y+w.y*b.y+w.z*c.y};
         }
+    }
+    return best;
+}
+
+}
+std::optional<MeshPick3> pick_mesh3(Handle dst,Handle id,Vec2 screen,Vec3 scales,Vec3 radians,Vec3 translation){
+    if(!std::isfinite(screen.x)||!std::isfinite(screen.y))throw std::runtime_error("Mesh pick coordinates must be finite.");
+    const auto rotations=model_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+    const auto ray=mesh_pick_ray(canvas,screen);if(!ray)return std::nullopt;
+    return pick_mesh3_locked(e,canvas,mesh,*ray,scales,rotations,translation,transformed_mesh_bounds(canvas,mesh,scales,rotations,translation),canvas.view.far_plane);
+}
+std::optional<MeshBatchPick3> pick_mesh3_batch(Handle dst,Handle id,Vec2 screen,std::span<const MeshInstance3> instances){
+    if(!std::isfinite(screen.x)||!std::isfinite(screen.y))throw std::runtime_error("Mesh pick coordinates must be finite.");
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+    const auto faces=std::holds_alternative<std::vector<CompactMeshFace>>(mesh.geometry)?
+        std::get<std::vector<CompactMeshFace>>(mesh.geometry).size():std::get<RetainedTextureGeometry>(mesh.geometry).faces.size();
+    const auto work=std::max(mesh.vertices.size(),faces);
+    if(instances.size()>max_mesh_instances||(work&&instances.size()>max_mesh_instance_work/work))
+        throw std::runtime_error("Retained mesh pick batch exceeds work capacity.");
+    if(instances.empty())return std::nullopt;
+    const auto ray=mesh_pick_ray(canvas,screen);
+    Vec3 magnitude{};
+    if(mesh.bounds){
+        const auto& b=*mesh.bounds;
+        magnitude={std::max(std::abs(b.lo.x),std::abs(b.hi.x)),std::max(std::abs(b.lo.y),std::abs(b.hi.y)),std::max(std::abs(b.lo.z),std::abs(b.hi.z))};
+    }else for(const auto v:mesh.vertices)magnitude={std::max(magnitude.x,std::abs(v.x)),std::max(magnitude.y,std::abs(v.y)),std::max(magnitude.z,std::abs(v.z))};
+    std::optional<MeshBatchPick3> best;
+    for(std::size_t n=0;n<instances.size();++n){
+        const auto& i=instances[n];const auto rotations=model_rotations(i.scale,i.radians,i.translation);
+        const auto bounds=transformed_mesh_bounds(canvas,mesh,i.scale,rotations,i.translation);
+        const double bound=magnitude.x*std::abs(i.scale.x)+magnitude.y*std::abs(i.scale.y)+magnitude.z*std::abs(i.scale.z)+
+             std::max({std::abs(i.translation.x),std::abs(i.translation.y),std::abs(i.translation.z)});
+        // Validate even a later instance whose bounds miss the ray. A
+        // rejected hypothetical corner falls back to the real vertices.
+        if(!bounds&&bound>1e9-1)for(auto p:mesh.vertices)(void)model_point(p,i.scale,rotations,i.translation);
+        if(!ray)continue;
+        const auto hit=pick_mesh3_locked(e,canvas,mesh,*ray,i.scale,rotations,i.translation,bounds,best?best->hit.depth:canvas.view.far_plane);
+        if(hit&&(!best||hit->depth<best->hit.depth))best=MeshBatchPick3{n,*hit};
     }
     return best;
 }

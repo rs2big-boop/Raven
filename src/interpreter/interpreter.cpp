@@ -1673,6 +1673,13 @@ void Interpreter::register_builtins() {
         (*m)["position"]=gfx_value3(hit->position);(*m)["barycentric"]=gfx_value3(hit->barycentric);
         (*m)["uv"]=hit->uv?Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(hit->uv->x),Value(hit->uv->y)})):Value();return Value(m);
     });
+    def("gfx_mesh3_pick_batch",4,[gfx_handle,gfx_vec2,gfx_mesh_instances,gfx_value3](Interpreter&,const std::vector<Value>& a)->Value {
+        const auto hit=graphics::pick_mesh3_batch(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec2(a[2]),gfx_mesh_instances(a[3]));if(!hit)return Value();
+        auto m=std::make_shared<std::unordered_map<std::string,Value>>();const auto& h=hit->hit;
+        (*m)["instance"]=Value(static_cast<double>(hit->instance));(*m)["face"]=Value(static_cast<double>(h.face));(*m)["depth"]=Value(h.depth);
+        (*m)["position"]=gfx_value3(h.position);(*m)["barycentric"]=gfx_value3(h.barycentric);
+        (*m)["uv"]=h.uv?Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(h.uv->x),Value(h.uv->y)})):Value();return Value(m);
+    });
     def("gfx_mesh3_close",1,[gfx_handle](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::close_mesh3(gfx_handle(a[0]));return Value();
     });

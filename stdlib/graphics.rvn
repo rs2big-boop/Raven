@@ -376,3 +376,5 @@ fn graphics_mesh3_draw_wireframe(canvas,mesh,scale,angles,translation,color) { g
 fn graphics_mesh3_draw_batch_wireframe(canvas,mesh,instances,color) { gfx_mesh3_draw_batch_wireframe(canvas,mesh,instances,color[0],color[1],color[2]); }
 fn graphics_mesh4_draw_wireframe(canvas,mesh,scale,angles,translation,distance,color) { gfx_mesh4_draw_wireframe(canvas,mesh,scale,angles,translation,distance,color[0],color[1],color[2]); }
 fn graphics_mesh4_draw_batch_wireframe(canvas,mesh,instances,distance,color) { gfx_mesh4_draw_batch_wireframe(canvas,mesh,instances,distance,color[0],color[1],color[2]); }
+
+fn graphics_mesh3_pick_batch(canvas,mesh,screen,instances) { return gfx_mesh3_pick_batch(canvas,mesh,screen,instances); }
