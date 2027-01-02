@@ -2411,6 +2411,82 @@ void rounded_rectangle_aa(Handle id,int x,int y,int w,int h,int radius,Color col
         return lo;
     });
 }
+namespace {
+int ellipse_inset(int w,int h,int q){
+    const int sw=4*w,sh=4*h;
+    const auto ww=static_cast<std::int64_t>(w)*w,hh=static_cast<std::int64_t>(h)*h;
+    const auto dy=static_cast<std::int64_t>(2*q+1-sh);
+    const auto remaining=16*ww*hh-dy*dy*ww;
+    int lo=0,hi=sw/2;
+    while(lo<hi){const int mid=lo+(hi-lo)/2;const auto dx=static_cast<std::int64_t>(sw-(2*mid+1));if(dx*dx*hh<=remaining)hi=mid;else lo=mid+1;}
+    return lo;
+}
+int rounded_inset(int h,int r,int q){
+    const int sr=4*r,mirror=std::min(q,4*h-1-q);
+    if(mirror>=sr)return 0;
+    const auto dy=static_cast<std::int64_t>(2*sr-(2*mirror+1));
+    const auto remaining=static_cast<std::int64_t>(2*sr)*(2*sr)-dy*dy;
+    int lo=0,hi=sr;
+    while(lo<hi){const int mid=lo+(hi-lo)/2;const auto dx=static_cast<std::int64_t>(2*sr-(2*mid+1));if(dx*dx<=remaining)hi=mid;else lo=mid+1;}
+    return lo;
+}
+template<class Inset>
+void raster_aa_outline(Canvas& c,int x,int y,int w,int h,int thickness,Color color,Inset inset){
+    const int iw=w-2*thickness,ih=h-2*thickness,sw=4*w;
+    if(iw<=0||ih<=0){raster_aa_shape(c,x,y,w,h,color,[=](int q){return inset(w,h,q,false);});return;}
+    const auto right=static_cast<std::int64_t>(x)+w,bottom=static_cast<std::int64_t>(y)+h;
+    const int top=std::max(y,0),end=static_cast<int>(std::min<std::int64_t>(bottom,c.height));
+    if(!color.a||top>=end||right<=0||x>=c.width)return;
+    int min_x=c.width,max_x=0,min_y=c.height,max_y=0;
+    for(int yy=top;yy<end;++yy){
+        std::array<int,4> outer{},inner{};int ol=sw/2,il=0;
+        for(int sub=0;sub<4;++sub){
+            const int q=4*(yy-y)+sub;
+            outer[sub]=inset(w,h,q,false);ol=std::min(ol,outer[sub]);
+            const int iq=q-4*thickness;
+            inner[sub]=iq>=0&&iq<4*ih?4*thickness+inset(iw,ih,iq,true):sw/2;
+            il=std::max(il,inner[sub]);
+        }
+        if(2*ol>=sw)continue;
+        const int first=static_cast<int>(std::max<std::int64_t>(ol/4,-static_cast<std::int64_t>(x)));
+        const int last=static_cast<int>(std::min<std::int64_t>((sw-ol+3)/4,static_cast<std::int64_t>(c.width)-x));
+        if(first>=last)continue;
+        // Common interior hole at all four subrows; no per-pixel work
+        // in its fully uncovered center, preserving prior framebuffer.
+        const int hole_first=std::clamp((il+3)/4,first,last);
+        const int hole_last=std::max(hole_first,std::clamp((sw-il)/4,first,last));
+        auto* row=c.pixels.data()+static_cast<std::size_t>(yy)*c.width;
+        const auto span_count=[&](int xx,int lo){return std::max(0,std::min(4*(xx+1),sw-lo)-std::max(4*xx,lo));};
+        const auto paint=[&](int a,int b){
+            for(int xx=a;xx<b;++xx){
+                int coverage=0;
+                for(int i=0;i<4;++i)coverage+=span_count(xx,outer[i])-span_count(xx,inner[i]);
+                auto src=color;src.a=static_cast<std::uint8_t>((static_cast<int>(color.a)*coverage+8)/16);
+                if(!src.a)continue;
+                sprite_over(src,row[x+xx],255);
+                min_x=std::min(min_x,x+xx);max_x=std::max(max_x,x+xx+1);
+                min_y=std::min(min_y,yy);max_y=std::max(max_y,yy+1);
+            }
+        };
+        paint(first,hole_first);paint(hole_last,last);
+    }
+    if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
+}
+}
+void ellipse_outline_aa(Handle id,int x,int y,int w,int h,int thickness,Color color){
+    if(w<1||h<1||w>4096||h>4096||thickness<1||thickness>4096)throw std::runtime_error("Ellipse outline dimensions and thickness must be 1..4096.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    raster_aa_outline(c,x,y,w,h,thickness,color,[](int ww,int hh,int q,bool){return ellipse_inset(ww,hh,q);});
+}
+void rounded_outline_aa(Handle id,int x,int y,int w,int h,int radius,int thickness,Color color){
+    if(w<1||h<1||w>4096||h>4096||radius<0||radius>4096||thickness<1||thickness>4096)throw std::runtime_error("Rounded outline dimensions, radius or thickness outside bounds.");
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    const int r=std::min({radius,w/2,h/2});
+    raster_aa_outline(c,x,y,w,h,thickness,color,[=](int ww,int hh,int q,bool inner){
+        const auto rr=inner?std::min({std::max(0,r-thickness),ww/2,hh/2}):r;
+        return rounded_inset(hh,rr,q);
+    });
+}
 void gradient_rectangle(Handle id,int x,int y,int w,int h,Color start,Color end,bool vertical){
     if(w<1||h<1||w>4096||h>4096)throw std::runtime_error("Gradient rectangle dimensions must be 1..4096.");
     auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);

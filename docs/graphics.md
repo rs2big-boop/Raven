@@ -1124,3 +1124,15 @@ Four scanlines per row use bounded crossing, edge and prefix-difference
 scratch, avoiding per-pixel edge testing and supersized framebuffers.
 Clipping does not distort coverage; empty/zero rounded-alpha pixels
 do not change revision. The primitive remains CPU-rendered.
+
+`gfx_ellipse_outline_aa_rgba(canvas,x,y,w,h,thickness,r,g,b,a)`
+and `gfx_rounded_outline_aa_rgba(canvas,x,y,w,h,radius,thickness,r,g,b,a)`
+draw 4×4 sample-antialiased inner strokes. Helpers
+`graphics_outline_ellipse` and `graphics_outline_rounded_rect`
+accept RGBA arrays. Thickness 1..4096 is measured inward from the
+original bounds; if it consumes the inner shape, the result is a fill.
+Coverage subtracts inner samples before blending once, preserving the
+underlying pixels in the hole. Rounded corners clamp radius before
+subtracting thickness. Shape clipping does not change original
+geometry; fully clear pixels and empty shapes do not update revision.
+The scanline skips the full common interior hole.

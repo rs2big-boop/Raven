@@ -134,6 +134,8 @@ void ellipse(Handle,int x,int y,int width,int height,Color);
 // Deterministic 4x4 sampled ellipse, straight-alpha source-over.
 void ellipse_aa(Handle,int x,int y,int width,int height,Color);
 void rounded_rectangle_aa(Handle,int x,int y,int width,int height,int radius,Color);
+void ellipse_outline_aa(Handle,int x,int y,int width,int height,int thickness,Color);
+void rounded_outline_aa(Handle,int x,int y,int width,int height,int radius,int thickness,Color);
 // Straight-RGBA linear gradient, source-over. The axis endpoints align
 // with the first/last pixels of the unclipped rectangle.
 void gradient_rectangle(Handle,int x,int y,int width,int height,Color start,Color end,bool vertical);

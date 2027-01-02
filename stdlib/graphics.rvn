@@ -515,3 +515,6 @@ fn graphics_gradient_rect(canvas,x,y,width,height,start,end,vertical=true){
 fn graphics_fill_polygon(canvas,points,rgba){gfx_fill_polygon(canvas,points,rgba);}
 
 fn graphics_blend_polygon(canvas,points,rgba){gfx_fill_polygon_aa(canvas,points,rgba);}
+
+fn graphics_outline_ellipse(canvas,x,y,width,height,thickness,rgba){gfx_ellipse_outline_aa_rgba(canvas,x,y,width,height,thickness,rgba[0],rgba[1],rgba[2],rgba[3]);}
+fn graphics_outline_rounded_rect(canvas,x,y,width,height,radius,thickness,rgba){gfx_rounded_outline_aa_rgba(canvas,x,y,width,height,radius,thickness,rgba[0],rgba[1],rgba[2],rgba[3]);}
