@@ -1115,3 +1115,12 @@ excluded), source-over alpha and canvas clipping. Horizontal edges
 do not count twice; reversing winding does not change coverage.
 It is non-antialiased; fully transparent/empty fills leave revision
 unchanged. Temporary crossing storage is bounded by the point limit.
+
+`gfx_fill_polygon_aa(canvas,points,rgba)` (helper
+`graphics_blend_polygon`) uses 4×4 exact subpixel samples and the
+same even-odd and point limits as `gfx_fill_polygon`. Sample coverage
+scales source alpha before one source-over blend per covered pixel.
+Four scanlines per row use bounded crossing, edge and prefix-difference
+scratch, avoiding per-pixel edge testing and supersized framebuffers.
+Clipping does not distort coverage; empty/zero rounded-alpha pixels
+do not change revision. The primitive remains CPU-rendered.

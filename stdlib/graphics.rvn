@@ -513,3 +513,5 @@ fn graphics_gradient_rect(canvas,x,y,width,height,start,end,vertical=true){
 }
 
 fn graphics_fill_polygon(canvas,points,rgba){gfx_fill_polygon(canvas,points,rgba);}
+
+fn graphics_blend_polygon(canvas,points,rgba){gfx_fill_polygon_aa(canvas,points,rgba);}

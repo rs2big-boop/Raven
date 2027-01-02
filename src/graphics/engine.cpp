@@ -2497,6 +2497,67 @@ void fill_polygon(Handle id,std::span<const PolygonPoint> points,Color color){
     }
     if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
 }
+void fill_polygon_aa(Handle id,std::span<const PolygonPoint> points,Color color){
+    if(points.size()<3||points.size()>max_polygon_points)
+        throw std::runtime_error("Polygon requires 3..1024 points.");
+    int top=max_polygon_coordinate,bottom=-max_polygon_coordinate,left=top,right=bottom;
+    for(auto p:points){
+        if(p.x < -max_polygon_coordinate||p.x > max_polygon_coordinate||
+           p.y < -max_polygon_coordinate||p.y > max_polygon_coordinate)
+            throw std::runtime_error("Polygon coordinate out of range.");
+        left=std::min(left,p.x);right=std::max(right,p.x);
+        top=std::min(top,p.y);bottom=std::max(bottom,p.y);
+    }
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& c=e.get(id);
+    top=std::max(top,0);bottom=std::min(bottom,c.height);
+    left=std::max(left,0);right=std::min(right,c.width);
+    if(!color.a||top>=bottom||left>=right)return;
+    std::array<int,max_polygon_points> crossings;
+    std::array<std::uint8_t,4096> edges;
+    std::array<std::int16_t,4097> differences;
+    int min_x=c.width,max_x=0,min_y=c.height,max_y=0;
+    for(int y=top;y<bottom;++y){
+        std::fill(edges.begin()+left,edges.begin()+right,0);
+        std::fill(differences.begin()+left,differences.begin()+right+1,0);
+        for(int sub=0;sub<4;++sub){
+            const int sample_y=4*y+sub;std::size_t count=0;
+            auto a=points.back();
+            for(auto b:points){
+                auto lo=a,hi=b;a=b;
+                if(lo.y>hi.y)std::swap(lo,hi);
+                if(sample_y<4*lo.y||sample_y>=4*hi.y)continue;
+                const std::int64_t dy=static_cast<std::int64_t>(hi.y)-lo.y,
+                                   dx=static_cast<std::int64_t>(hi.x)-lo.x;
+                const std::int64_t numerator=8*static_cast<std::int64_t>(lo.x)*dy+
+                    (2*static_cast<std::int64_t>(sample_y)+1-8*static_cast<std::int64_t>(lo.y))*dx-dy;
+                const std::int64_t denominator=2*dy;
+                crossings[count++]=static_cast<int>(numerator/denominator+(numerator%denominator>0?1:0));
+            }
+            std::sort(crossings.begin(),crossings.begin()+count);
+            for(std::size_t i=1;i<count;i+=2){
+                const int lo=std::max(4*left,crossings[i-1]),hi=std::min(4*right,crossings[i]);
+                if(lo>=hi)continue;
+                const int first=lo/4,last=(hi-1)/4;
+                if(first==last){edges[first]=static_cast<std::uint8_t>(edges[first]+hi-lo);continue;}
+                edges[first]=static_cast<std::uint8_t>(edges[first]+4-lo%4);
+                edges[last]=static_cast<std::uint8_t>(edges[last]+hi-4*last);
+                // Interior full groups in O(1); resolve all spans in
+                // one per-pixel prefix scan after the four subrows.
+                differences[first+1]+=4;differences[last]-=4;
+            }
+        }
+        int interior=0;auto* row=c.pixels.data()+static_cast<std::size_t>(y)*c.width;
+        for(int x=left;x<right;++x){
+            interior+=differences[x];const int coverage=interior+edges[x];
+            auto src=color;src.a=static_cast<std::uint8_t>((static_cast<int>(color.a)*coverage+8)/16);
+            if(!src.a)continue;
+            sprite_over(src,row[x],255);
+            min_x=std::min(min_x,x);max_x=std::max(max_x,x+1);
+            min_y=std::min(min_y,y);max_y=std::max(max_y,y+1);
+        }
+    }
+    if(min_x<max_x)c.mark_ui(UiDamage{min_x,min_y,max_x-min_x,max_y-min_y});
+}
 void blit_sprites(Handle dst,Handle src,std::span<const Sprite> sprites){
     if(sprites.size()>max_sprite_commands)throw std::runtime_error("Sprite batch capacity exceeded.");
     auto& e=engine();std::lock_guard lock(e.mutex);

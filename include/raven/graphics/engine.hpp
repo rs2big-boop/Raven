@@ -142,6 +142,8 @@ inline constexpr std::size_t max_polygon_points=1024;
 inline constexpr int max_polygon_coordinate=1<<26;
 // Closed even-odd polygon, filled at pixel centers with half-open edges.
 void fill_polygon(Handle,std::span<const PolygonPoint>,Color);
+// 4x4 exact sample coverage with straight-alpha source-over.
+void fill_polygon_aa(Handle,std::span<const PolygonPoint>,Color);
 void line(Handle, int x0, int y0, int x1, int y1, Color);
 void present(Handle);
 struct PresentStats {std::uint64_t frames,full_uploads,partial_uploads,skipped_uploads,uploaded_pixels,last_upload_pixels,last_upload_rectangles;};

@@ -6090,3 +6090,26 @@ TEST(GraphicsTest, PolygonBuiltinMatchesSerializedVM){
     std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
     EXPECT_EQ(ast.str(),"[20, 80, 140, 128] [0, 0, 0, 0]\n");EXPECT_EQ(ast.str(),out.str());
 }
+
+TEST(GraphicsTest, PolygonAAExactCoverageAndClipping){
+    auto c=gfx::canvas(3,3);gfx::clear(c,{0,0,0,0});
+    const std::array<gfx::PolygonPoint,3> p{{{0,0},{2,0},{0,2}}};
+    gfx::fill_polygon_aa(c,p,{20,80,140,255});
+    EXPECT_EQ(gfx::get_pixel(c,0,0),(gfx::Color{20,80,140,255}));
+    EXPECT_EQ(gfx::get_pixel(c,1,0),(gfx::Color{20,80,140,96}));
+    EXPECT_EQ(gfx::get_pixel(c,1,1),(gfx::Color{0,0,0,0}));
+    auto rev=gfx::canvas_revision(c);gfx::fill_polygon_aa(c,p,{1,2,3,0});EXPECT_EQ(gfx::canvas_revision(c),rev);
+    gfx::close(c);
+}
+TEST(GraphicsTest, PolygonAABuiltinMatchesSerializedVM){
+    const std::string source=R"RVN(
+      let c=gfx_canvas(3,3);gfx_clear_rgba(c,0,0,0,0);
+      gfx_fill_polygon_aa(c,[[0,0],[2,0],[0,2]],[20,80,140,255]);
+      println(gfx_get_pixel_rgba(c,0,0),gfx_get_pixel_rgba(c,1,0),gfx_get_pixel_rgba(c,2,2));gfx_close(c);
+    )RVN";
+    Lexer l(source);Parser p(l.tokenize());auto stmts=p.parse();ASSERT_FALSE(p.has_error());
+    std::ostringstream ast;{Interpreter i(ast);i.interpret(stmts);}
+    Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(stmts));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);
+    EXPECT_EQ(ast.str(),"[20, 80, 140, 255] [20, 80, 140, 96] [0, 0, 0, 0]\n");EXPECT_EQ(ast.str(),out.str());
+}

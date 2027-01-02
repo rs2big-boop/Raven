@@ -1339,7 +1339,7 @@ void Interpreter::register_builtins() {
         auto color=gfx_color(a,6);color.a=static_cast<std::uint8_t>(gfx_int(a[9],"alpha",0,255));
         graphics::rounded_rectangle_aa(gfx_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]),gfx_int(a[3],"width",1,4096),gfx_int(a[4],"height",1,4096),gfx_int(a[5],"radius",0,4096),color);return Value();
     });
-    def("gfx_fill_polygon",3,[gfx_handle,gfx_int](Interpreter&,const std::vector<Value>& a)->Value{
+    const auto polygon_builtin=[gfx_handle,gfx_int](const std::vector<Value>& a,bool aa)->Value{
         const auto entries=graphics::script_input::bounded(a[1],graphics::max_polygon_points,"Polygon requires at most 1024 points.");
         std::vector<graphics::PolygonPoint> points;points.reserve(entries.size());
         constexpr int limit=graphics::max_polygon_coordinate;
@@ -1348,8 +1348,13 @@ void Interpreter::register_builtins() {
             points.push_back({gfx_int(p[0],"x",-limit,limit),gfx_int(p[1],"y",-limit,limit)});
         }
         const auto c=graphics::script_input::fixed<4>(a[2],"Polygon color requires four RGBA components.");
-        graphics::fill_polygon(gfx_handle(a[0]),points,{static_cast<std::uint8_t>(gfx_int(c[0],"red",0,255)),static_cast<std::uint8_t>(gfx_int(c[1],"green",0,255)),static_cast<std::uint8_t>(gfx_int(c[2],"blue",0,255)),static_cast<std::uint8_t>(gfx_int(c[3],"alpha",0,255))});return Value();
-    });
+        const graphics::Color rgba{static_cast<std::uint8_t>(gfx_int(c[0],"red",0,255)),static_cast<std::uint8_t>(gfx_int(c[1],"green",0,255)),static_cast<std::uint8_t>(gfx_int(c[2],"blue",0,255)),static_cast<std::uint8_t>(gfx_int(c[3],"alpha",0,255))};
+        if(aa)graphics::fill_polygon_aa(gfx_handle(a[0]),points,rgba);
+        else graphics::fill_polygon(gfx_handle(a[0]),points,rgba);
+        return Value();
+    };
+    def("gfx_fill_polygon",3,[polygon_builtin](Interpreter&,const std::vector<Value>& a)->Value{return polygon_builtin(a,false);});
+    def("gfx_fill_polygon_aa",3,[polygon_builtin](Interpreter&,const std::vector<Value>& a)->Value{return polygon_builtin(a,true);});
     def("gfx_gradient_rect",8,[gfx_handle,gfx_coord,gfx_int,ui_bool](Interpreter&,const std::vector<Value>& a)->Value{
         const auto color=[&](const Value& v){
             const auto c=graphics::script_input::fixed<4>(v,"Gradient color requires four RGBA components.");
