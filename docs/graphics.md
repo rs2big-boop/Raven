@@ -953,3 +953,24 @@ and one canvas revision. Existing single-region mode remains unchanged.
 Excessive fragmentation, viewport changes or external drawing rebuild
 the full surface. Paint and upload counters count actual touched regions,
 including overlaps, rather than only a combined bounding rectangle.
+
+
+### Application-owned accessibility metadata
+
+`gfx_ui_accessibility(tree,include_text_values)` returns a bounded read-only
+snapshot of visible retained widgets after layout, in stable node order.
+Entries include node/parent IDs, semantic role, clipped bounds, enabled,
+focusable/focused state, check/range state, and tab index (or -1). A TextField
+uses its placeholder as its accessible label and omits the current value
+unless the application explicitly requests it; non-text-field labels are
+included. Hidden/offscreen widgets are omitted. This is an application-level
+foundation for accessible UIs and testing, not integration with native OS
+screen readers, UI Automation or AT-SPI.
+
+
+`gfx_save_png(canvas,path)` exports a standards-compatible lossless
+RGBA8 PNG including alpha, with one-row scratch storage and no required
+codec library. The output uses stored (uncompressed) DEFLATE, so files
+are larger than compressed PNGs. It returns false on a file I/O failure
+and follows the sandbox's file-write permission. PPM load/export remain
+unchanged; PNG import and adaptive compression are separate future work.

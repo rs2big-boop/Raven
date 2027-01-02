@@ -776,6 +776,29 @@ void Interpreter::register_builtins() {
         const auto id=graphics::ui::hit(ui_handle(a[0]),gfx_coord(a[1]),gfx_coord(a[2]));
         return Value(id==graphics::ui::no_node?-1.0:static_cast<double>(id));
     });
+    def("gfx_ui_accessibility",2,[ui_handle](Interpreter&,const std::vector<Value>& a)->Value{
+        if(!a[1].is_bool())throw RuntimeError(Token{TokenType::Identifier,"gfx_ui_accessibility",0,0},"Accessibility text-value flag requires a boolean.");
+        const auto snapshot=graphics::ui::accessibility_snapshot(ui_handle(a[0]),a[1].as_bool());
+        auto out=std::make_shared<std::vector<Value>>();out->reserve(snapshot.size());
+        using K=graphics::ui::WidgetKind;
+        const auto role=[](K k)->const char*{switch(k){
+            case K::Panel:return "panel";case K::Label:return "label";case K::Button:return "button";
+            case K::CheckBox:return "checkbox";case K::TextField:return "textfield";case K::Slider:return "slider";
+            case K::Progress:return "progress";case K::Image:return "image";case K::Radio:return "radio";
+            case K::Tab:return "tab";case K::Disclosure:return "disclosure";case K::SpinBox:return "spinbox";case K::Switch:return "switch";
+        }return "unknown";};
+        for(const auto& v:snapshot){
+            auto m=std::make_shared<std::unordered_map<std::string,Value>>();
+            (*m)["id"]=Value(static_cast<double>(v.id));(*m)["parent"]=v.parent==graphics::ui::no_node?Value():Value(static_cast<double>(v.parent));
+            (*m)["role"]=Value(role(v.kind));(*m)["label"]=Value(v.label);
+            (*m)["text_value"]=v.text_value?Value(*v.text_value):Value();
+            (*m)["bounds"]=Value(std::make_shared<std::vector<Value>>(std::initializer_list<Value>{Value(v.bounds.x),Value(v.bounds.y),Value(v.bounds.width),Value(v.bounds.height)}));
+            (*m)["enabled"]=Value(v.enabled);(*m)["focusable"]=Value(v.focusable);(*m)["focused"]=Value(v.focused);
+            (*m)["checked"]=v.checked?Value(*v.checked):Value();(*m)["range_value"]=v.range_value?Value(*v.range_value):Value();
+            (*m)["tab_index"]=Value(v.tab_index);out->emplace_back(m);
+        }
+        return Value(out);
+    });
     def("gfx_ui_stats",1,[ui_handle](Interpreter&,const std::vector<Value>& a)->Value {
         const auto s=graphics::ui::stats(ui_handle(a[0]));
         auto m=std::make_shared<std::unordered_map<std::string,Value>>();
@@ -1454,6 +1477,12 @@ void Interpreter::register_builtins() {
         return Value(graphics::save_ppm(gfx_handle(a[0]),a[1].as_string()));
     });
 
+    def("gfx_save_png",2,[gfx_handle](Interpreter& interp,const std::vector<Value>& a)->Value{
+        if(interp.sandbox().enabled&&!interp.sandbox().allow_fs_write)
+            throw RuntimeError(Token{TokenType::Identifier,"gfx_save_png",0,0},"Security violation: gfx_save_png is blocked by sandbox policy.");
+        if(!a[1].is_string())throw RuntimeError(Token{TokenType::Identifier,"gfx_save_png",0,0},"gfx_save_png expects a path string.");
+        return Value(graphics::save_png(gfx_handle(a[0]),a[1].as_string()));
+    });
     def("gfx_load_ppm", 1, [](Interpreter&, const std::vector<Value>& a) -> Value {
         if (!a[0].is_string()) throw std::runtime_error("gfx_load_ppm expects a path string.");
         return Value(static_cast<double>(graphics::load_ppm(a[0].as_string())));

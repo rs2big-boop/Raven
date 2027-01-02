@@ -444,3 +444,7 @@ fn graphics_window_with_renderer(title,width,height,resizable=false,mode="auto")
 fn graphics_renderer_info(canvas){return gfx_renderer_info(canvas);}
 
 fn graphics_ui_multi_damage(tree,enabled){gfx_ui_multi_damage(tree,enabled);}
+
+fn graphics_ui_accessibility(tree,include_text_values=false){return gfx_ui_accessibility(tree,include_text_values);}
+
+fn graphics_save_png(canvas,path){return gfx_save_png(canvas,path);}

@@ -220,6 +220,8 @@ std::optional<std::uint64_t> paint_ui_regions(Handle,int width,int height,Color 
 
 
 bool save_ppm(Handle, const std::string& path);
+// Lossless RGBA PNG export, streaming stored DEFLATE (no external codec).
+bool save_png(Handle,const std::string& path);
 // P6 RGB images are ordinary headless canvases and share canvas limits.
 Handle load_ppm(const std::string& path);
 void blit(Handle destination, Handle source, int x, int y, std::uint8_t opacity);

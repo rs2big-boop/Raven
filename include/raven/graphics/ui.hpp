@@ -114,6 +114,16 @@ NodeId hit(TreeHandle, int x, int y);
 Stats stats(TreeHandle);
 
 enum class WidgetKind { Panel, Label, Button, CheckBox, TextField, Slider, Progress, Image, Radio, Tab, Disclosure, SpinBox, Switch };
+// Read-only, application-owned semantic snapshot. Only visible widgets
+// appear; text input values are omitted unless explicitly requested.
+struct AccessibleWidget {
+    NodeId id=no_node,parent=no_node;WidgetKind kind=WidgetKind::Label;Rect bounds{};
+    std::string label;std::optional<std::string> text_value;
+    bool enabled=true,focusable=false,focused=false;
+    std::optional<bool> checked;std::optional<int> range_value;
+    int tab_index=-1;
+};
+std::vector<AccessibleWidget> accessibility_snapshot(TreeHandle,bool include_text_values=false);
 struct WidgetSpec {
     WidgetKind kind=WidgetKind::Label;
     std::string label;

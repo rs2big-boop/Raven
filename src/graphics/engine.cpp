@@ -1889,6 +1889,55 @@ bool save_ppm(Handle id,const std::string& path) {
     out.close();return !out.fail();
 }
 
+namespace {
+constexpr auto png_crc_table=[]{
+    std::array<std::uint32_t,256> table{};
+    for(std::uint32_t i=0;i<table.size();++i){auto c=i;for(int bit=0;bit<8;++bit)c=(c>>1)^((c&1)?0xedb88320u:0);table[i]=c;}
+    return table;
+}();
+void png_u32(std::ostream& stream,std::uint32_t value){
+    const std::array<char,4> bytes{static_cast<char>(value>>24),static_cast<char>(value>>16),static_cast<char>(value>>8),static_cast<char>(value)};
+    stream.write(bytes.data(),bytes.size());
+}
+void png_chunk(std::ostream& stream,const char (&type)[5],std::span<const std::uint8_t> payload){
+    png_u32(stream,static_cast<std::uint32_t>(payload.size()));stream.write(type,4);
+    if(!payload.empty())stream.write(reinterpret_cast<const char*>(payload.data()),static_cast<std::streamsize>(payload.size()));
+    std::uint32_t crc=0xffffffffu;const auto update=[&](std::uint8_t b){crc=png_crc_table[(crc^b)&255u]^(crc>>8);};
+    for(int i=0;i<4;++i)update(static_cast<std::uint8_t>(type[i]));
+    for(auto b:payload)update(b);
+    png_u32(stream,crc^0xffffffffu);
+}
+}
+bool save_png(Handle id,const std::string& path){
+    auto& e=engine();std::lock_guard lock(e.mutex);const auto& c=e.get(id);
+    std::ofstream out(path,std::ios::binary);if(!out)return false;
+    const std::array<std::uint8_t,8> signature{137,80,78,71,13,10,26,10};
+    out.write(reinterpret_cast<const char*>(signature.data()),signature.size());
+    std::array<std::uint8_t,13> header{};
+    const auto put=[&](int offset,std::uint32_t n){for(int i=0;i<4;++i)header[offset+i]=static_cast<std::uint8_t>(n>>(24-i*8));};
+    put(0,c.width);put(4,c.height);header[8]=8;header[9]=6; // RGBA8 non-interlaced
+    png_chunk(out,"IHDR",header);
+    // Zlib header + independent stored DEFLATE scanlines in a single
+    // stream, split into IDAT chunks. Bounded one-row scratch (<=16 KiB).
+    // Filter byte zero leaves exact straight RGBA samples unchanged.
+    const auto len=static_cast<std::uint16_t>(1+c.width*4);
+    const auto inverse=static_cast<std::uint16_t>(~len);
+    std::vector<std::uint8_t> row;row.reserve(len+11);
+    std::uint32_t adler_a=1,adler_b=0;
+    for(int y=0;y<c.height;++y){
+        row.clear();if(y==0){row.push_back(0x78);row.push_back(0x01);}
+        row.push_back(y==c.height-1?1:0); // BFINAL, BTYPE=00, byte aligned
+        row.push_back(static_cast<std::uint8_t>(len));row.push_back(static_cast<std::uint8_t>(len>>8));
+        row.push_back(static_cast<std::uint8_t>(inverse));row.push_back(static_cast<std::uint8_t>(inverse>>8));
+        const auto sample=[&](std::uint8_t v){row.push_back(v);adler_a+=v;if(adler_a>=65521)adler_a-=65521;adler_b+=adler_a;if(adler_b>=65521)adler_b-=65521;};
+        sample(0);
+        for(int x=0;x<c.width;++x){const auto& color=c.pixels[static_cast<std::size_t>(y)*c.width+x];sample(color.r);sample(color.g);sample(color.b);sample(color.a);}
+        if(y==c.height-1){const auto sum=(adler_b<<16)|adler_a;for(int i=3;i>=0;--i)row.push_back(static_cast<std::uint8_t>(sum>>(i*8)));}
+        png_chunk(out,"IDAT",row);if(!out)return false;
+    }
+    png_chunk(out,"IEND",{});out.close();return !out.fail();
+}
+
 Handle load_ppm(const std::string& path) {
     std::ifstream in(path,std::ios::binary);
     if(!in)throw std::runtime_error("Cannot open PPM image.");

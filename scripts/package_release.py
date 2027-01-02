@@ -15,6 +15,8 @@ import subprocess
 import tarfile
 import tempfile
 import zipfile
+import struct
+import zlib
 
 
 def run(argv, *, cwd, env=None, expected=None):
@@ -63,6 +65,28 @@ def smoke(bin_dir, work, env, version):
     renderer = work / "renderer info.rvn"
     renderer.write_text('let c=gfx_canvas(16,16);let i=gfx_renderer_info(c);println(i.window,i.available,i.accelerated);gfx_close(c);',encoding="utf-8")
     run([raven,"run",renderer],cwd=work,env=env,expected="false false false")
+    accessibility = work / "accessible ui.rvn"
+    accessibility.write_text('let t=gfx_ui_create(["column",0,0,0,0,0]);let f=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);'
+                             'gfx_ui_widget(t,f,["text","value",true,false]);gfx_ui_placeholder(t,f,"Hint");gfx_ui_layout(t,100,20);'
+                             'let a=gfx_ui_accessibility(t,false);println(a[0].role,a[0].label,a[0].text_value);gfx_ui_close(t);',encoding="utf-8")
+    run([raven,"run",accessibility],cwd=work,env=env,expected="textfield Hint nil")
+    png_source = work / "png smoke.rvn"
+    png_source.write_text('let c=gfx_canvas(2,1);gfx_pixel_rgba(c,0,0,255,0,1,17);gfx_pixel_rgba(c,1,0,10,20,30,99);'
+                          'println(gfx_save_png(c,"colors.png"));gfx_close(c);',encoding="utf-8")
+    run([raven,"run",png_source],cwd=work,env=env,expected="true")
+    png = (work/"colors.png").read_bytes()
+    if png[:8] != b"\x89PNG\r\n\x1a\n":
+        raise RuntimeError("Invalid PNG signature")
+    offset=8;compressed=b"";header=None
+    while offset<len(png):
+        n,kind=struct.unpack_from(">I4s",png,offset);end=offset+8+n
+        data=png[offset+8:end];crc=struct.unpack_from(">I",png,end)[0]
+        if zlib.crc32(kind+data)!=crc:raise RuntimeError("Invalid PNG CRC")
+        if kind==b"IHDR":header=struct.unpack(">IIBBBBB",data)
+        elif kind==b"IDAT":compressed+=data
+        offset=end+4
+    if header!=(2,1,8,6,0,0,0) or zlib.decompress(compressed)!=bytes([0,255,0,1,17,10,20,30,99]):
+        raise RuntimeError("PNG export did not preserve exact RGBA")
     source = work / "plain program.rvn"
     source.write_text('println(6 * 7);\n', encoding="utf-8")
     bytecode = work / "plain program.rvc"

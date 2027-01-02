@@ -5815,3 +5815,39 @@ TEST(GraphicsTest, DisjointUiDamageMatchesFullPaintAndCommitsOnce){
     EXPECT_EQ(gfx::canvas_revision(a),current);
     ui::close(t);ui::close(ref);gfx::close(a);gfx::close(b);
 }
+
+TEST(GraphicsTest, AccessibilitySnapshotOmitsHiddenAndDefaultsToRedactedText){
+    namespace ui=gfx::ui;using D=ui::Direction;using K=ui::WidgetKind;
+    auto t=ui::create({D::Column,0,0,0,0,0});
+    auto add=[&](K k,const char* text,bool enabled=true){auto n=ui::add(t,0,{D::Leaf,0,20,0,0,0});ui::widget(t,n,{k,text,enabled,false});return n;};
+    const auto button=add(K::Button,"Go"),field=add(K::TextField,"private"),hidden=add(K::Button,"hidden"),slider=add(K::Slider,"Volume"),disabled=add(K::Switch,"Disabled",false);
+    ui::placeholder(t,field,"Hint");ui::set_shown(t,hidden,false);ui::layout(t,160,80);ui::set_focus(t,field,false);ui::set_number(t,slider,500);
+    ASSERT_TRUE(ui::tab_order(t,std::array<ui::NodeId,2>{field,button}));
+    const auto snapshot=ui::accessibility_snapshot(t,false),full=ui::accessibility_snapshot(t,true);ASSERT_EQ(snapshot.size(),4u);
+    EXPECT_EQ(snapshot[0].id,button);EXPECT_EQ(snapshot[0].parent,0u);EXPECT_EQ(snapshot[0].bounds,(ui::Rect{0,0,160,20}));EXPECT_EQ(snapshot[0].tab_index,1);
+    EXPECT_EQ(snapshot[1].id,field);EXPECT_EQ(snapshot[1].label,"Hint");EXPECT_TRUE(snapshot[1].focused);EXPECT_EQ(snapshot[1].tab_index,0);EXPECT_FALSE(snapshot[1].text_value);EXPECT_EQ(full[1].text_value,"private");
+    EXPECT_EQ(snapshot[2].id,slider);EXPECT_EQ(snapshot[2].range_value,500);EXPECT_EQ(snapshot[2].tab_index,-1);
+    EXPECT_EQ(snapshot[3].id,disabled);EXPECT_FALSE(snapshot[3].enabled);EXPECT_FALSE(snapshot[3].focusable);EXPECT_EQ(snapshot[3].checked,false);
+    ui::close(t);
+}
+
+TEST(GraphicsTest, AccessibilitySnapshotScriptMatchesSerializedVM){
+    const std::string source=R"RVN(
+        let t=gfx_ui_create(["column",0,0,0,0,0]);let b=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);let f=gfx_ui_add(t,0,["leaf",0,20,0,0,0]);
+        gfx_ui_widget(t,b,["button","Go",true,false]);gfx_ui_widget(t,f,["text","private",true,false]);gfx_ui_placeholder(t,f,"Hint");gfx_ui_layout(t,100,40);
+        gfx_ui_set_focus(t,f,false);let a=gfx_ui_accessibility(t,false);let values=gfx_ui_accessibility(t,true);
+        println(len(a),a[0].role,a[1].role,a[1].label,a[1].text_value,a[1].focused,values[1].text_value);gfx_ui_close(t);
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream ast;Interpreter interp(ast);interp.interpret(statements);Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));
+    std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));
+    std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"2 button textfield Hint nil true private\n");EXPECT_EQ(out.str(),ast.str());
+}
+
+TEST(GraphicsTest, PortableRgbaPngMatchesKnownIndependentBytes){
+    auto c=gfx::canvas(2,1);gfx::pixel(c,0,0,{255,0,1,17});gfx::pixel(c,1,0,{10,20,30,99});
+    raven::platform::TemporaryDirectory temp;ASSERT_FALSE(temp.path().empty());auto file=std::filesystem::path(temp.path())/"colors.png";
+    ASSERT_TRUE(gfx::save_png(c,file.string()));std::ifstream in(file,std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(in)),{});
+    const std::string expected("\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x02\x00\x00\x00\x01\x08\x06\x00\x00\x00\xf4\x22\x7f\x8a\x00\x00\x00\x14\x49\x44\x41\x54\x78\x01\x01\x09\x00\xf6\xff\x00\xff\x00\x01\x11\x0a\x14\x1e\x63\x09\x5f\x01\xb1\xc5\x65\xf6\x02\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82",77);EXPECT_EQ(bytes,expected);
+    EXPECT_FALSE(gfx::save_png(c,(std::filesystem::path(temp.path())/"missing"/"fail.png").string()));gfx::close(c);
+}

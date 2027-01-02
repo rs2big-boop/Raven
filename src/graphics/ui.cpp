@@ -2076,6 +2076,32 @@ NodeId hit(TreeHandle h,int x,int y){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);t.require_layout();
     return t.hit(x,y);
 }
+std::vector<AccessibleWidget> accessibility_snapshot(TreeHandle h,bool include_text_values){
+    auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);t.require_layout();
+    std::vector<AccessibleWidget> result;result.reserve(std::min<std::size_t>(t.widgets.size(),128));
+    std::vector<int> tab_positions;
+    if(!t.tab_order_ids.empty()){
+        tab_positions.assign(t.nodes.size(),-1);
+        for(std::size_t i=0;i<t.tab_order_ids.size();++i)tab_positions[t.tab_order_ids[i]]=static_cast<int>(i);
+    }
+    int next_tab=0;
+    for(const auto& w:t.widgets){
+        if(t.nodes[w.id].effective_hidden())continue;
+        const auto b=t.visible_bounds(w.id);if(b.width<=0||b.height<=0)continue;
+        AccessibleWidget out;out.id=w.id;const auto parent=t.nodes[w.id].parent_index();
+        out.parent=parent==no_parent?no_node:static_cast<NodeId>(parent);
+        out.kind=w.spec.kind;out.bounds=b;out.enabled=w.spec.enabled;out.focusable=t.interactive(w);out.focused=t.focus==w.id;
+        if(w.spec.kind==WidgetKind::TextField){
+            const auto hint=t.placeholder_at(w.id);if(hint!=t.placeholders.end()&&hint->id==w.id)out.label=hint->text;
+            if(include_text_values)out.text_value=w.spec.label;
+        }else out.label=w.spec.label;
+        if(toggle_kind(w.spec.kind)||exclusive_kind(w.spec.kind))out.checked=w.spec.checked;
+        if(number_kind(w.spec.kind))out.range_value=w.cursor;
+        if(out.focusable)out.tab_index=tab_positions.empty()?next_tab++:tab_positions[w.id];
+        result.push_back(std::move(out));
+    }
+    return result;
+}
 Stats stats(TreeHandle h){
     auto& r=registry();std::lock_guard lock(r.mutex);auto& t=r.get(h);
     std::size_t label_bytes=0;
