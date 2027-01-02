@@ -1169,3 +1169,15 @@ triangles. Tesseract: 16 vertices, its 24 unique square 2-faces
 triangulated into 48 faces; this is the 2D-face representation of
 a 4D shape, not a volumetric cell renderer. Draw, light, instance,
 pick (3D), and close using existing retained mesh API.
+
+`gfx_mesh3_frustum(bottom_radius,top_radius,half_height,segments,r,g,b)`
+creates a capped cylinder (equal radii), truncated cone (different
+radii), or cone (one zero radius). Positive radii and half-height
+must be in 1e-6..1e9; segments 3..128. Both zero radii are rejected.
+The closed mesh shares cap rings; all triangles face outward.
+`gfx_mesh4_simplex(radius,r,g,b)` generates a regular 4-simplex
+(5 vertices, 10 triangular 2-faces), and
+`gfx_mesh4_cross_polytope(radius,r,g,b)` generates the regular
+16-cell (8 axis vertices, 32 triangular 2-faces), with circumradius
+1e-6..1e9. These are retained 4D face meshes, not volumetric
+tetrahedral-cell simulation. RGB-array helpers are available.

@@ -1966,6 +1966,15 @@ void Interpreter::register_builtins() {
     def("gfx_mesh3_sphere",6,[gfx_number,gfx_int,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
         return Value(static_cast<double>(graphics::create_sphere3(gfx_number(a[0]),static_cast<unsigned>(gfx_int(a[1],"segments",3,128)),static_cast<unsigned>(gfx_int(a[2],"stacks",2,128)),gfx_color(a,3))));
     });
+    def("gfx_mesh3_frustum",7,[gfx_number,gfx_int,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(static_cast<double>(graphics::create_frustum3(gfx_number(a[0]),gfx_number(a[1]),gfx_number(a[2]),static_cast<unsigned>(gfx_int(a[3],"segments",3,128)),gfx_color(a,4))));
+    });
+    def("gfx_mesh4_simplex",4,[gfx_number,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(static_cast<double>(graphics::create_simplex4(gfx_number(a[0]),gfx_color(a,1))));
+    });
+    def("gfx_mesh4_cross_polytope",4,[gfx_number,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
+        return Value(static_cast<double>(graphics::create_cross_polytope4(gfx_number(a[0]),gfx_color(a,1))));
+    });
     def("gfx_mesh4_tesseract",4,[gfx_vec4,gfx_color](Interpreter&,const std::vector<Value>& a)->Value{
         return Value(static_cast<double>(graphics::create_tesseract4(gfx_vec4(a[0]),gfx_color(a,1))));
     });

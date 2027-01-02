@@ -3280,6 +3280,15 @@ Handle create_box3(Vec3 half_extents,Color color){
 Handle create_sphere3(double radius,unsigned segments,unsigned stacks,Color color){
     auto g=primitives::sphere(radius,segments,stacks,color);return create_mesh3(std::move(g.vertices),std::move(g.faces));
 }
+Handle create_frustum3(double bottom,double top,double half_height,unsigned segments,Color color){
+    auto g=primitives::frustum(bottom,top,half_height,segments,color);return create_mesh3(std::move(g.vertices),std::move(g.faces));
+}
+Handle create_simplex4(double radius,Color color){
+    auto g=primitives::simplex(radius,color);return create_mesh4(std::move(g.vertices),std::move(g.faces));
+}
+Handle create_cross_polytope4(double radius,Color color){
+    auto g=primitives::cross_polytope(radius,color);return create_mesh4(std::move(g.vertices),std::move(g.faces));
+}
 Handle create_tesseract4(Vec4 half_extents,Color color){
     auto g=primitives::tesseract(half_extents,color);return create_mesh4(std::move(g.vertices),std::move(g.faces));
 }
