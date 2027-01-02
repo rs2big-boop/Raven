@@ -4985,3 +4985,57 @@ TEST(GraphicsTest, GeometryInputSnapshotsConcurrentVectorsAndRejectsMalformedBat
     EXPECT_EQ(gfx::canvas_revision(c),revision+1);
     gfx::close_mesh3(m);gfx::close(c);
 }
+
+
+TEST(GraphicsTest, RetainedLitInstanceBatchesPreserveIndividualLightingAndDepth){
+    auto a=gfx::canvas(96,72),b=gfx::canvas(96,72),tex=gfx::canvas(4,4);gfx::clear(tex,{175,140,100,190});gfx::pixel(tex,0,0,{25,60,230,115});
+    std::vector<gfx::Vec3> v{{-1,-1,0},{1,-1,0},{0,1,0}};
+    auto m=gfx::create_mesh3(v,{{{0,1,2},{170,110,80,220}}});
+    auto tm=gfx::create_textured_mesh3(v,{{0,0},{1,0},{.5,1}},{{{0,1,2},{0,1,2},{255,255,255}}});
+    auto m4=gfx::create_mesh4({{-1,-1,0,0},{1,-1,0,1},{0,1,0,0}},{{{0,1,2},{190,100,60}}});
+    std::vector<gfx::MeshInstance3> ins{{{1,1,1},{.2,.3,0},{-.5,0,0}},{{-1,.7,1},{-.2,0,.5},{.5,0,.2}},{{1,1,1},{},{100,0,0}}};
+    std::vector<gfx::MeshInstance4> i4{{{1,1,1,1},{.1,0,.3,0,0,0},{-.4,0,0,0}},{{-.7,.7,1,1},{-.2,0,0,0,.3,0},{.3,0,0,1.35}}};
+    auto compare=[&]{for(int y=0;y<72;y++)for(int x=0;x<96;x++){ASSERT_EQ(gfx::get_pixel(a,x,y),gfx::get_pixel(b,x,y));ASSERT_EQ(gfx::depth_at(a,x,y),gfx::depth_at(b,x,y));}};
+    const gfx::Vec3 light{.2,.3,1};
+    for(double span:{0.,5.}){
+        gfx::Camera cam{{0,0,-5},{0,0,0},{0,1,0},60,.1,50,span};gfx::set_camera(a,cam);gfx::set_camera(b,cam);
+        for(double ambient:{.25,1.}){
+            for(bool texture:{false,true}){
+                gfx::clear(a,{10,20,30});gfx::clear(b,{10,20,30});auto revision=gfx::canvas_revision(a);
+                if(texture)gfx::draw_textured_mesh3_batch_lit(a,tex,tm,ins,light,ambient);else gfx::draw_mesh3_batch_lit(a,m,ins,light,ambient);
+                EXPECT_EQ(gfx::canvas_revision(a),revision+1);
+                for(const auto& i:ins)if(texture)gfx::draw_textured_mesh3_lit(b,tex,tm,i.scale,i.radians,i.translation,light,ambient);else gfx::draw_mesh3_lit(b,m,i.scale,i.radians,i.translation,light,ambient);
+                compare();
+            }
+            gfx::clear(a,{10,20,30});gfx::clear(b,{10,20,30});auto revision=gfx::canvas_revision(a);
+            gfx::draw_mesh4_batch_lit(a,m4,i4,2,light,ambient);
+            EXPECT_EQ(gfx::canvas_revision(a),revision+1);
+            for(const auto& i:i4)gfx::draw_mesh4_lit(b,m4,i.scale,i.radians,i.translation,2,light,ambient);
+            compare();
+        }
+    }
+    const auto rev=gfx::canvas_revision(a);
+    gfx::draw_mesh3_batch_lit(a,m,{},light,.2);gfx::draw_mesh4_batch_lit(a,m4,{},2,light,.2);
+    EXPECT_EQ(gfx::canvas_revision(a),rev);
+    EXPECT_THROW(gfx::draw_mesh3_batch_lit(a,m,{},gfx::Vec3{},.2),std::runtime_error);
+    EXPECT_THROW(gfx::draw_mesh4_batch_lit(a,m4,{},2,light,-1),std::runtime_error);
+    ins.push_back({{1e9,1,1},{},{1e9,0,0}});
+    i4.push_back({{1e9,1,1,1},{},{1e9,0,0,0}});
+    EXPECT_THROW(gfx::draw_mesh3_batch_lit(a,m,ins,light,.2),std::runtime_error);
+    EXPECT_THROW(gfx::draw_textured_mesh3_batch_lit(a,tex,tm,ins,light,.2),std::runtime_error);
+    EXPECT_THROW(gfx::draw_mesh4_batch_lit(a,m4,i4,2,light,.2),std::runtime_error);
+    EXPECT_EQ(gfx::canvas_revision(a),rev);
+    gfx::close_mesh3(m);gfx::close_mesh3(tm);gfx::close_mesh4(m4);gfx::close(tex);gfx::close(a);gfx::close(b);
+}
+TEST(GraphicsTest, RetainedLitInstanceBatchesScriptMatchesSerializedVM){
+    std::string src=R"RVN(
+        let c=gfx_canvas(80,80);let v=[[-1,-1,0],[1,-1,0],[0,1,0]];let m=gfx_mesh3_create(v,[[0,1,2,200,100,60]]);
+        let i=[[[1,1,1],[0,0,0],[0,0,0]]];gfx_mesh3_draw_batch_lit(c,m,i,[0,0,-1],0.25);println(gfx_get_pixel(c,40,40));
+        let t=gfx_canvas(2,2);gfx_clear(t,90,150,220);let mt=gfx_mesh_tex3_create(v,[[0,0],[1,0],[0.5,1]],[[0,1,2,0,1,2,255,255,255]]);
+        gfx_clear(c,0,0,0);gfx_mesh_tex3_draw_batch_lit(c,t,mt,i,[0,0,1],1);println(gfx_get_pixel(c,40,40));
+        let m4=gfx_mesh4_create([[-1,-1,0,0],[1,-1,0,0],[0,1,0,0]],[[0,1,2,200,100,60]]);
+        let i4=[[[1,1,1,1],[0,0,0,0,0,0],[0,0,0,0]]];gfx_clear(c,0,0,0);gfx_mesh4_draw_batch_lit(c,m4,i4,4,[0,0,-1],0.25);println(gfx_get_pixel(c,40,40));
+        gfx_mesh3_close(m);gfx_mesh3_close(mt);gfx_mesh4_close(m4);gfx_close(t);gfx_close(c);
+    )RVN";
+    Lexer l(src);Parser p(l.tokenize());auto statements=p.parse();ASSERT_FALSE(p.has_error());std::ostringstream ast;{Interpreter i(ast);i.interpret(statements);}Chunk chunk;Compiler compiler(chunk);ASSERT_TRUE(compiler.compile(statements));std::stringstream bytes(std::ios::in|std::ios::out|std::ios::binary);ASSERT_TRUE(BytecodeSerializer::serialize(chunk,bytes));bytes.seekg(0);Chunk loaded;ASSERT_TRUE(BytecodeSerializer::deserialize(bytes,loaded));std::ostringstream out;VM vm(out);ASSERT_EQ(vm.run(loaded),InterpretResult::Ok);EXPECT_EQ(ast.str(),"[50, 25, 15]\n[90, 150, 220]\n[50, 25, 15]\n");EXPECT_EQ(ast.str(),out.str());
+}

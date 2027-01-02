@@ -769,3 +769,7 @@ intrinsic 4D display. Try `examples/graphics/mesh4_instances_preview.rvn`.
 ### Geometry input snapshots
 
 Script mesh, transform and instance inputs validate bounded top-level arrays and copy one level at a time under the container lock. Numeric vectors are read under their own lock without heap allocation. Nested arrays may share objects or lock stripes; locks are released before descending. This prevents invalid iterators and inconsistent numeric rows during ordinary synchronized mutations, but does not make a whole multi-row mesh an atomic transaction. Invalid shapes or limits are rejected before any rendering.
+
+### Lit instance batches
+
+`gfx_mesh3_draw_batch_lit(canvas,mesh,instances,light,ambient)`, `gfx_mesh_tex3_draw_batch_lit(canvas,texture,mesh,instances,light,ambient)`, and `gfx_mesh4_draw_batch_lit(canvas,mesh,instances,distance,light,ambient)` share one validated directional light and ambient term across ordered instances. Like individual lit draws, normals follow the transformed geometry; 4D triangles are clipped in W before projection and lit in projected 3D space. Ambient 1 uses the exact unlit batch path. Bounds, validation and scratch buffers are unchanged; no rendering occurs for an invalid batch, and an empty valid batch does not dirty the canvas. See `lit_instances_preview.rvn` and `lit4_instances_preview.rvn`.

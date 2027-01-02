@@ -2452,6 +2452,32 @@ void draw_textured_mesh3_batch(Handle dst,Handle texture_id,Handle id,std::span<
                            {points[f.indices[2]],textured->uvs[f.uv_indices[2]]},f.tint,&texture);
     });
 }
+void draw_mesh3_batch_lit(Handle dst,Handle id,std::span<const MeshInstance3> instances,Vec3 direction,double ambient){
+    const auto light=checked_light(direction,ambient);
+    if(ambient==1){draw_mesh3_batch(dst,id,instances);return;}
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(dst);const auto& mesh=e.get_mesh(id);
+    const auto* faces=std::get_if<std::vector<CompactMeshFace>>(&mesh.geometry);
+    if(!faces)throw std::runtime_error("Colored mesh draw requires a colored retained mesh.");
+    const auto view_light=light_in_view(canvas.view,light);
+    draw_mesh_instances(e,canvas,mesh,*faces,instances,[&](const auto& points,const auto& f){
+        const auto a=points[f.indices[0]],b=points[f.indices[1]],c=points[f.indices[2]];
+        draw_triangle_view(canvas,{a},{b},{c},shade_face(a,b,c,view_light,ambient,f.color));
+    });
+}
+void draw_textured_mesh3_batch_lit(Handle dst,Handle texture_id,Handle id,std::span<const MeshInstance3> instances,Vec3 direction,double ambient){
+    const auto light=checked_light(direction,ambient);
+    if(ambient==1){draw_textured_mesh3_batch(dst,texture_id,id,instances);return;}
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(dst);const auto& texture=e.get(texture_id);const auto& mesh=e.get_mesh(id);
+    if(dst==texture_id)throw std::runtime_error("Texture and destination must be distinct canvases.");
+    const auto* textured=std::get_if<RetainedTextureGeometry>(&mesh.geometry);
+    if(!textured)throw std::runtime_error("Textured mesh draw requires a textured retained mesh.");
+    const auto view_light=light_in_view(canvas.view,light);
+    draw_mesh_instances(e,canvas,mesh,textured->faces,instances,[&](const auto& points,const auto& f){
+        const auto a=points[f.indices[0]],b=points[f.indices[1]],c=points[f.indices[2]];
+        draw_triangle_view(canvas,{a,textured->uvs[f.uv_indices[0]]},{b,textured->uvs[f.uv_indices[1]]},
+                           {c,textured->uvs[f.uv_indices[2]]},shade_face(a,b,c,view_light,ambient,f.tint),&texture);
+    });
+}
 namespace {
 std::array<PlaneRotation,6> model4_rotations(Vec4 scales,const std::array<double,6>& radians,Vec4 translation){
     validate(scales);validate(translation);
@@ -2532,9 +2558,9 @@ void draw_mesh4(Handle destination,Handle id,Vec4 scales,const std::array<double
     const bool cached=prepare_mesh4(e,mesh,scales,rotations,translation,max_w);canvas.mark_external();
     render_mesh4(canvas,mesh,e.mesh4_scratch,distance,max_w,cached);
 }
-void draw_mesh4_batch(Handle destination,Handle id,std::span<const MeshInstance4> instances,double distance){
-    const double max_w=distance-near4(distance);
-    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
+namespace {
+template<class Render>
+void draw_mesh4_instances(Engine& e,Canvas& canvas,const RetainedMesh4& mesh,std::span<const MeshInstance4> instances,double max_w,Render render){
     const auto work=std::max(mesh.vertices.size(),mesh.faces.size());
     if(instances.size()>max_mesh_instances||(work&&instances.size()>max_mesh_instance_work/work))
         throw std::runtime_error("Retained 4D mesh instance batch exceeds work capacity.");
@@ -2553,29 +2579,14 @@ void draw_mesh4_batch(Handle destination,Handle id,std::span<const MeshInstance4
     canvas.mark_external();
     for(std::size_t n=0;n<instances.size();++n){
         const auto& i=instances[n];const bool cached=prepare_mesh4(e,mesh,i.scale,plan[n],i.translation,max_w);
-        render_mesh4(canvas,mesh,e.mesh4_scratch,distance,max_w,cached);
+        render(e.mesh4_scratch,cached);
     }
 }
-void draw_mesh4_lit(Handle destination,Handle id,Vec4 scales,const std::array<double,6>& radians,
-                    Vec4 translation,double distance,Vec3 direction,double ambient){
-    const auto light=checked_light(direction,ambient);
-    if(ambient==1){draw_mesh4(destination,id,scales,radians,translation,distance);return;}
-    const double max_w=distance-near4(distance);
-    const auto rotations=model4_rotations(scales,radians,translation);
-    auto& e=engine();std::lock_guard lock(e.mutex);
-    auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
-    auto& scratch=e.mesh4_scratch;scratch.resize(mesh.vertices.size());
-    bool cache_view=mesh.faces.size()>=mesh.vertices.size();
-    for(std::size_t i=0;i<mesh.vertices.size();++i){
-        scratch[i]=model4_point(mesh.vertices[i],scales,rotations,translation);
-        if(cache_view&&scratch[i].w>max_w)cache_view=false;
-    }
-    const auto view_light=light_in_view(canvas.view,light);
+void render_mesh4_lit(Canvas& canvas,const RetainedMesh4& mesh,std::vector<Vec4>& scratch,double distance,double max_w,bool cache_view,Vec3 view_light,double ambient){
     const auto draw_lit=[&](Vec3 a,Vec3 b,Vec3 c,Color color){
         draw_triangle_view(canvas,{a},{b},{c},shade_face(a,b,c,view_light,ambient,color));
     };
     const auto project_view=[&](Vec4 p){return view_space(canvas.view,project4_unchecked(p,distance));};
-    canvas.mark_external();
     if(cache_view){
         for(auto& point:scratch){const auto p=project_view(point);point.x=p.x;point.y=p.y;point.z=p.z;}
         const auto point=[&](std::size_t index){auto p=scratch[index];return Vec3{p.x,p.y,p.z};};
@@ -2599,6 +2610,37 @@ void draw_mesh4_lit(Handle destination,Handle id,Vec4 scales,const std::array<do
             for(std::size_t i=2;i<count;++i){const auto next=project_view(polygon[i]);draw_lit(first,prior,next,f.color);prior=next;}
         }
     }
+}
+
+}
+void draw_mesh4_batch(Handle destination,Handle id,std::span<const MeshInstance4> instances,double distance){
+    const double max_w=distance-near4(distance);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
+    draw_mesh4_instances(e,canvas,mesh,instances,max_w,[&](auto& scratch,bool cached){
+        render_mesh4(canvas,mesh,scratch,distance,max_w,cached);
+    });
+}
+void draw_mesh4_batch_lit(Handle destination,Handle id,std::span<const MeshInstance4> instances,double distance,Vec3 direction,double ambient){
+    const auto light=checked_light(direction,ambient);
+    if(ambient==1){draw_mesh4_batch(destination,id,instances,distance);return;}
+    const double max_w=distance-near4(distance);
+    auto& e=engine();std::lock_guard lock(e.mutex);auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
+    const auto view_light=light_in_view(canvas.view,light);
+    draw_mesh4_instances(e,canvas,mesh,instances,max_w,[&](auto& scratch,bool cached){
+        render_mesh4_lit(canvas,mesh,scratch,distance,max_w,cached,view_light,ambient);
+    });
+}
+void draw_mesh4_lit(Handle destination,Handle id,Vec4 scales,const std::array<double,6>& radians,
+                    Vec4 translation,double distance,Vec3 direction,double ambient){
+    const auto light=checked_light(direction,ambient);
+    if(ambient==1){draw_mesh4(destination,id,scales,radians,translation,distance);return;}
+    const double max_w=distance-near4(distance);
+    const auto rotations=model4_rotations(scales,radians,translation);
+    auto& e=engine();std::lock_guard lock(e.mutex);
+    auto& canvas=e.get(destination);const auto& mesh=e.get_mesh4(id);
+    const auto cached=prepare_mesh4(e,mesh,scales,rotations,translation,max_w);
+    const auto view_light=light_in_view(canvas.view,light);canvas.mark_external();
+    render_mesh4_lit(canvas,mesh,e.mesh4_scratch,distance,max_w,cached,view_light,ambient);
 }
 std::optional<Vec3> project4(Vec4 p,double distance) {
     validate(p);

@@ -1649,6 +1649,12 @@ void Interpreter::register_builtins() {
     def("gfx_mesh_tex3_draw_batch",4,[gfx_handle,gfx_mesh_instances](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::draw_textured_mesh3_batch(gfx_handle(a[0]),gfx_handle(a[1]),gfx_handle(a[2]),gfx_mesh_instances(a[3]));return Value();
     });
+    def("gfx_mesh3_draw_batch_lit",5,[gfx_handle,gfx_mesh_instances,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_mesh3_batch_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_mesh_instances(a[2]),gfx_vec3(a[3]),gfx_number(a[4]));return Value();
+    });
+    def("gfx_mesh_tex3_draw_batch_lit",6,[gfx_handle,gfx_mesh_instances,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_textured_mesh3_batch_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_handle(a[2]),gfx_mesh_instances(a[3]),gfx_vec3(a[4]),gfx_number(a[5]));return Value();
+    });
     def("gfx_mesh3_draw_lit",7,[gfx_handle,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
         graphics::draw_mesh3_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec3(a[2]),gfx_vec3(a[3]),gfx_vec3(a[4]),gfx_vec3(a[5]),gfx_number(a[6]));return Value();
     });
@@ -1746,15 +1752,21 @@ void Interpreter::register_builtins() {
         graphics::draw_mesh4(gfx_handle(a[0]),gfx_handle(a[1]),gfx_vec4(a[2]),angles,gfx_vec4(a[4]),gfx_number(a[5]));
         return Value();
     });
-    def("gfx_mesh4_draw_batch",4,[gfx_handle,gfx_vec4,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
-        const auto entries=graphics::script_input::bounded(a[2],graphics::max_mesh_instances,"4D mesh instances require an array of at most 4096 transforms.");
+    const auto gfx_mesh4_instances=[gfx_vec4](const Value& value){
+        const auto entries=graphics::script_input::bounded(value,graphics::max_mesh_instances,"4D mesh instances require an array of at most 4096 transforms.");
         std::vector<graphics::MeshInstance4> instances;instances.reserve(entries.size());
         for(const auto& entry:entries){
             const auto row=graphics::script_input::fixed<3>(entry,"4D instance requires [scale,angles,translation].");
             const auto angles=graphics::script_input::components<6>(row[1],"4D transform expects six rotation angles.");
             instances.push_back({gfx_vec4(row[0]),angles,gfx_vec4(row[2])});
         }
-        graphics::draw_mesh4_batch(gfx_handle(a[0]),gfx_handle(a[1]),instances,gfx_number(a[3]));return Value();
+        return instances;
+    };
+    def("gfx_mesh4_draw_batch",4,[gfx_handle,gfx_mesh4_instances,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_mesh4_batch(gfx_handle(a[0]),gfx_handle(a[1]),gfx_mesh4_instances(a[2]),gfx_number(a[3]));return Value();
+    });
+    def("gfx_mesh4_draw_batch_lit",6,[gfx_handle,gfx_mesh4_instances,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
+        graphics::draw_mesh4_batch_lit(gfx_handle(a[0]),gfx_handle(a[1]),gfx_mesh4_instances(a[2]),gfx_number(a[3]),gfx_vec3(a[4]),gfx_number(a[5]));return Value();
     });
     def("gfx_mesh4_draw_lit",8,[gfx_handle,gfx_vec4,gfx_vec3,gfx_number](Interpreter&,const std::vector<Value>& a)->Value {
         const auto angles=graphics::script_input::components<6>(a[3],"4D transform expects six rotation angles.");

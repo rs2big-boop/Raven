@@ -365,3 +365,7 @@ fn graphics_ui_disclosure_dispatch(section,event) {
 }
 
 fn graphics_mesh4_draw_batch(canvas,mesh,instances,distance) { gfx_mesh4_draw_batch(canvas,mesh,instances,distance); }
+
+fn graphics_mesh3_draw_batch_lit(canvas,mesh,instances,light,ambient) { gfx_mesh3_draw_batch_lit(canvas,mesh,instances,light,ambient); }
+fn graphics_mesh_tex3_draw_batch_lit(canvas,texture,mesh,instances,light,ambient) { gfx_mesh_tex3_draw_batch_lit(canvas,texture,mesh,instances,light,ambient); }
+fn graphics_mesh4_draw_batch_lit(canvas,mesh,instances,distance,light,ambient) { gfx_mesh4_draw_batch_lit(canvas,mesh,instances,distance,light,ambient); }
