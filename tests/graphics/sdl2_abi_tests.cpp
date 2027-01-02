@@ -29,6 +29,53 @@
 namespace gfx = raven::graphics;
 namespace sdlabi = raven::graphics::detail;
 
+#ifdef RAVEN_TEST_SDL3_INJECTOR
+int raven_test_sdl3_push_text(std::uint32_t,const char*,bool,int,int);
+int raven_test_sdl3_push_wheel(std::uint32_t,std::uint32_t,int,int,float,float,std::uint32_t,int,int);
+#endif
+// Homebrew's SDL2 package can be sdl2-compat (the SDL3-backed wrapper).
+// Its SDL2_PushEvent explicitly refuses SDL_TEXTINPUT and may pass null
+// to SDL3, and its synthetic wheel conversion misses SDL3's integer fields.
+// Keep authentic SDL2 header/ABI coverage for all readback and other event
+// injections; feed native SDL3 text/wheel only for the verified wrapper.
+int push_test_event(SDL_Event* event){
+    const auto* compat=SDL_getenv("SDL2_COMPAT");
+    SDL_version version{};SDL_GetVersion(&version);
+    if(compat&&std::strcmp(compat,"1")==0&&version.major==2&&version.patch>=50&&
+       (event->type==SDL_TEXTINPUT||event->type==SDL_TEXTEDITING_EXT||event->type==SDL_MOUSEWHEEL)){
+#ifdef RAVEN_TEST_SDL3_INJECTOR
+        if(event->type==SDL_TEXTINPUT)
+            return raven_test_sdl3_push_text(event->text.windowID,event->text.text,false,0,0);
+        if(event->type==SDL_MOUSEWHEEL){
+#if SDL_VERSION_ATLEAST(2,0,18)
+            const auto fx=event->wheel.preciseX,fy=event->wheel.preciseY;
+#else
+            const auto fx=static_cast<float>(event->wheel.x),fy=static_cast<float>(event->wheel.y);
+#endif
+#if SDL_VERSION_ATLEAST(2,26,0)
+            const int mx=event->wheel.mouseX,my=event->wheel.mouseY;
+#else
+            const int mx=0,my=0;
+#endif
+            return raven_test_sdl3_push_wheel(event->wheel.windowID,event->wheel.which,event->wheel.x,event->wheel.y,
+                                             fx,fy,event->wheel.direction,mx,my);
+        }
+        if(SDL_SetHint("SDL_IME_SUPPORT_EXTENDED_TEXT","1")!=SDL_TRUE)return -1;
+        const int result=raven_test_sdl3_push_text(event->editExt.windowID,event->editExt.text,true,
+                                                  event->editExt.start,event->editExt.length);
+        // On success ownership transfers as in the ordinary SDL2 route.
+        // Compat allocates the separate extended event payload on readback.
+        if(result==1)SDL_free(event->editExt.text);
+        return result;
+#else
+        ADD_FAILURE()<<"SDL2-compat needs SDL3 development headers for the synthetic input ABI tests";
+        return -1;
+#endif
+    }
+    return SDL_PushEvent(event);
+}
+
+
 static_assert(sizeof(SDL_RendererInfo)==sizeof(sdlabi::Sdl2RendererInfo));
 static_assert(alignof(SDL_RendererInfo)==alignof(sdlabi::Sdl2RendererInfo));
 static_assert(offsetof(SDL_RendererInfo,name)==offsetof(sdlabi::Sdl2RendererInfo,name));
@@ -58,7 +105,7 @@ TEST(GraphicsSDL2ABI, ActualHeaderEventsPreserveEdgesAndClickCoordinates) {
         event.key.state=type==SDL_KEYDOWN?SDL_PRESSED:SDL_RELEASED;
         event.key.repeat=repeat;
         event.key.keysym.scancode=scancode;
-        return SDL_PushEvent(&event);
+        return push_test_event(&event);
     };
     const auto button=[&](Uint32 type,Uint8 index,int x,int y){
         SDL_Event event{};
@@ -67,7 +114,7 @@ TEST(GraphicsSDL2ABI, ActualHeaderEventsPreserveEdgesAndClickCoordinates) {
         event.button.button=index;
         event.button.x=x;
         event.button.y=y;
-        return SDL_PushEvent(&event);
+        return push_test_event(&event);
     };
     // More than 64 events exercises the runtime's array stride with SDL's
     // own event union, independent of the header-free reader's raw offsets.
@@ -116,11 +163,11 @@ TEST(GraphicsSDL2ABI, OrderedBoundedTextInputAndEditing) {
     auto text=[&](const char* s){
         SDL_Event e{};e.text.type=SDL_TEXTINPUT;
         std::memcpy(e.text.text,s,std::strlen(s)+1);
-        return SDL_PushEvent(&e);
+        return push_test_event(&e);
     };
     auto key=[&](SDL_Scancode scancode){
         SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=scancode;e.key.repeat=1;
-        return SDL_PushEvent(&e);
+        return push_test_event(&e);
     };
     ASSERT_EQ(text("A\xc3\xa9"),1);
     ASSERT_EQ(key(SDL_SCANCODE_LEFT),1);
@@ -167,15 +214,15 @@ TEST(GraphicsSDL2ABI, OrderedFocusAndTextSurviveSamePoll) {
     gfx::poll(window);gfx::text_input(window,true);gfx::ordered_ui_input(window,true);
     auto text=[&](const char* s){
         SDL_Event e{};e.text.type=SDL_TEXTINPUT;
-        std::memcpy(e.text.text,s,std::strlen(s)+1);return SDL_PushEvent(&e);
+        std::memcpy(e.text.text,s,std::strlen(s)+1);return push_test_event(&e);
     };
     auto tab=[&](Uint16 mods=0){
         SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=SDL_SCANCODE_TAB;
-        e.key.keysym.mod=mods;return SDL_PushEvent(&e);
+        e.key.keysym.mod=mods;return push_test_event(&e);
     };
     auto click=[&](int x){
         SDL_Event e{};e.button.type=SDL_MOUSEBUTTONDOWN;e.button.button=SDL_BUTTON_LEFT;
-        e.button.x=x;e.button.y=5;return SDL_PushEvent(&e);
+        e.button.x=x;e.button.y=5;return push_test_event(&e);
     };
     ASSERT_EQ(tab(),1);
     // Extended composition payloads are SDL-owned and are not committed
@@ -184,7 +231,7 @@ TEST(GraphicsSDL2ABI, OrderedFocusAndTextSurviveSamePoll) {
     composition.editExt.type=SDL_TEXTEDITING_EXT;
     composition.editExt.text=SDL_strdup("preedit");
     ASSERT_NE(composition.editExt.text,nullptr);
-    if(SDL_PushEvent(&composition)!=1){SDL_free(composition.editExt.text);FAIL()<<"SDL extended event enqueue failed";}
+    if(push_test_event(&composition)!=1){SDL_free(composition.editExt.text);FAIL()<<"SDL extended event enqueue failed";}
     ASSERT_EQ(text("X"),1);
     ASSERT_EQ(tab(),1);
     ASSERT_EQ(text("Y"),1);
@@ -204,7 +251,7 @@ TEST(GraphicsSDL2ABI, OrderedFocusAndTextSurviveSamePoll) {
     SDL_Event left{};left.key.type=SDL_KEYDOWN;left.key.keysym.scancode=SDL_SCANCODE_LEFT;
     SDL_Event right{};right.key.type=SDL_KEYDOWN;right.key.keysym.scancode=SDL_SCANCODE_RIGHT;
     right.key.repeat=1;
-    ASSERT_EQ(SDL_PushEvent(&left),1);ASSERT_EQ(SDL_PushEvent(&right),1);
+    ASSERT_EQ(push_test_event(&left),1);ASSERT_EQ(push_test_event(&right),1);
     const auto arrows=gfx::poll(window);
     ASSERT_EQ(arrows.ui_events.size(),2u);ASSERT_EQ(arrows.text_events.size(),2u);
     EXPECT_EQ(arrows.ui_events[0].action,A::VisualLeft);EXPECT_EQ(arrows.ui_events[1].action,A::VisualRight);
@@ -232,8 +279,8 @@ TEST(GraphicsSDL2ABI, OrderedPointerCaretThenTextUsesClickedPosition) {
     ui::layout(t,100,36);ui::pointer_caret(t,true);
     gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::text_input(window,true);
     SDL_Event click{};click.button.type=SDL_MOUSEBUTTONDOWN;click.button.button=SDL_BUTTON_LEFT;
-    click.button.x=44;click.button.y=10;ASSERT_EQ(SDL_PushEvent(&click),1);
-    SDL_Event text{};text.text.type=SDL_TEXTINPUT;std::memcpy(text.text.text,"X",2);ASSERT_EQ(SDL_PushEvent(&text),1);
+    click.button.x=44;click.button.y=10;ASSERT_EQ(push_test_event(&click),1);
+    SDL_Event text{};text.text.type=SDL_TEXTINPUT;std::memcpy(text.text.text,"X",2);ASSERT_EQ(push_test_event(&text),1);
     const auto input=gfx::poll(window);
     ASSERT_EQ(input.ui_events.size(),2u);
     ui::dispatch_events(t,input.mouse_x,input.mouse_y,input.ui_events);
@@ -253,11 +300,11 @@ TEST(GraphicsSDL2ABI, OrderedShiftSelectionAndSelectAllReplaceInSamePoll) {
     gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::text_input(window,true);
     auto key=[&](SDL_Scancode scancode,Uint16 mods){
         SDL_Event event{};event.key.type=SDL_KEYDOWN;event.key.keysym.scancode=scancode;
-        event.key.keysym.mod=mods;event.key.repeat=1;return SDL_PushEvent(&event);
+        event.key.keysym.mod=mods;event.key.repeat=1;return push_test_event(&event);
     };
     auto text=[&](const char* s){
         SDL_Event event{};event.text.type=SDL_TEXTINPUT;std::memcpy(event.text.text,s,std::strlen(s)+1);
-        return SDL_PushEvent(&event);
+        return push_test_event(&event);
     };
     ASSERT_EQ(key(SDL_SCANCODE_LEFT,KMOD_SHIFT),1);ASSERT_EQ(key(SDL_SCANCODE_LEFT,KMOD_SHIFT),1);
     ASSERT_EQ(text("X"),1);
@@ -290,15 +337,15 @@ TEST(GraphicsSDL2ABI, OrderedDragCoalescesMotionAndPreservesReleaseAndText) {
     gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::ordered_drag_input(window,true);gfx::text_input(window,true);
     auto button=[&](Uint32 type,int x){
         SDL_Event event{};event.button.type=type;event.button.button=SDL_BUTTON_LEFT;
-        event.button.x=x;event.button.y=10;return SDL_PushEvent(&event);
+        event.button.x=x;event.button.y=10;return push_test_event(&event);
     };
     auto motion=[&](int x,Uint32 state=SDL_BUTTON_LMASK){
         SDL_Event event{};event.motion.type=SDL_MOUSEMOTION;event.motion.x=x;event.motion.y=10;
-        event.motion.state=state;return SDL_PushEvent(&event);
+        event.motion.state=state;return push_test_event(&event);
     };
     auto text=[&](const char* s){
         SDL_Event event{};event.text.type=SDL_TEXTINPUT;std::memcpy(event.text.text,s,std::strlen(s)+1);
-        return SDL_PushEvent(&event);
+        return push_test_event(&event);
     };
     ASSERT_EQ(button(SDL_MOUSEBUTTONDOWN,20),1);
     for(int i=0;i<1000;++i)ASSERT_EQ(motion(21+i%36),1);
@@ -316,7 +363,7 @@ TEST(GraphicsSDL2ABI, OrderedDragCoalescesMotionAndPreservesReleaseAndText) {
     EXPECT_EQ(ui::value(t,id),"aXf");
     ASSERT_EQ(button(SDL_MOUSEBUTTONDOWN,8),1);ASSERT_EQ(motion(20),1);
     SDL_Event lost{};lost.window.type=SDL_WINDOWEVENT;lost.window.event=SDL_WINDOWEVENT_FOCUS_LOST;
-    ASSERT_EQ(SDL_PushEvent(&lost),1);ASSERT_EQ(motion(44),1);
+    ASSERT_EQ(push_test_event(&lost),1);ASSERT_EQ(motion(44),1);
     input=gfx::poll(window);ASSERT_EQ(input.ui_events.size(),3u);
     EXPECT_EQ(input.ui_events[2].action,A::PointerCancel);
     ui::dispatch_events(t,input.mouse_x,input.mouse_y,input.ui_events,input.ui_overflow);
@@ -341,8 +388,8 @@ TEST(GraphicsSDL2ABI, NativeUiPollRoutesWithoutLegacyCopiesAndValidatesBeforeDra
     auto a=ui::add(t,0,{D::Leaf,0,24,0,0,0}),b=ui::add(t,0,{D::Leaf,0,24,0,0,0}),c=ui::add(t,0,{D::Leaf,0,24,0,0,0});
     ui::widget(t,a,{K::TextField,"",true,false});ui::widget(t,b,{K::TextField,"",true,false});ui::widget(t,c,{K::CheckBox,"Check",true,false});
     gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::text_input(window,true);
-    auto key=[](SDL_Scancode scancode){SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=scancode;return SDL_PushEvent(&e);};
-    auto type=[](const char* text){SDL_Event e{};e.text.type=SDL_TEXTINPUT;std::memcpy(e.text.text,text,std::strlen(text)+1);return SDL_PushEvent(&e);};
+    auto key=[](SDL_Scancode scancode){SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=scancode;return push_test_event(&e);};
+    auto type=[](const char* text){SDL_Event e{};e.text.type=SDL_TEXTINPUT;std::memcpy(e.text.text,text,std::strlen(text)+1);return push_test_event(&e);};
     ASSERT_EQ(key(SDL_SCANCODE_TAB),1);ASSERT_EQ(type("A"),1);
     EXPECT_THROW(ui::poll_window(t,window),std::runtime_error); // dirty layout
     ui::layout(t,99,72);EXPECT_THROW(ui::poll_window(t,window),std::runtime_error);
@@ -359,7 +406,7 @@ TEST(GraphicsSDL2ABI, NativeUiPollRoutesWithoutLegacyCopiesAndValidatesBeforeDra
     EXPECT_EQ(native.ui_events.size(),1u);EXPECT_TRUE(native.text_events.empty());EXPECT_FALSE(native.text_overflow);
     ASSERT_EQ(type("Z"),1);const auto raw=gfx::poll(window);
     EXPECT_EQ(raw.ui_events.size(),1u);EXPECT_EQ(raw.text_events.size(),1u); // existing path unchanged
-    SDL_Event quit{};quit.type=SDL_QUIT;ASSERT_EQ(SDL_PushEvent(&quit),1);
+    SDL_Event quit{};quit.type=SDL_QUIT;ASSERT_EQ(push_test_event(&quit),1);
     ASSERT_EQ(key(SDL_SCANCODE_RETURN),1);result=ui::poll_window(t,window);
     EXPECT_TRUE(result.quit);EXPECT_TRUE(result.ui.activations.empty());EXPECT_TRUE(ui::checked(t,c));
 }
@@ -379,7 +426,7 @@ TEST(GraphicsSDL2ABI, NativeUiClipboardIsOptInBoundedAndOrdered) {
     ui::layout(t,160,72);ui::dispatch(t,{},1,false);
     gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::text_input(window,true);
     auto key=[](SDL_Scancode scancode,Uint16 mod=0,bool repeat=false){
-        SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=scancode;e.key.keysym.mod=mod;e.key.repeat=repeat;return SDL_PushEvent(&e);
+        SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=scancode;e.key.keysym.mod=mod;e.key.repeat=repeat;return push_test_event(&e);
     };
     auto read=[](){
         char* raw=SDL_GetClipboardText();std::string copy=raw?raw:"";SDL_free(raw);return copy;
@@ -434,7 +481,7 @@ TEST(GraphicsSDL2ABI, NativeUiPollBuiltinsMatchInterpreterAndVM) {
         SDL_Event tab{};tab.key.type=SDL_KEYDOWN;tab.key.keysym.scancode=SDL_SCANCODE_TAB;
         SDL_Event all{};all.key.type=SDL_KEYDOWN;all.key.keysym.scancode=SDL_SCANCODE_A;all.key.keysym.mod=KMOD_CTRL;
         SDL_Event paste{};paste.key.type=SDL_KEYDOWN;paste.key.keysym.scancode=SDL_SCANCODE_V;paste.key.keysym.mod=KMOD_CTRL;
-        return SDL_PushEvent(&tab)==1&&SDL_PushEvent(&all)==1&&SDL_PushEvent(&paste)==1;
+        return push_test_event(&tab)==1&&push_test_event(&all)==1&&push_test_event(&paste)==1;
     };
     ASSERT_EQ(SDL_SetClipboardText("Corvus"),0);ASSERT_TRUE(push());
     std::ostringstream ast;raven::Interpreter interpreter(ast);interpreter.interpret(statements);
@@ -478,7 +525,7 @@ TEST(GraphicsSDL2ABI, IdleUiWaitPreservesFirstEventAndDoesNotHoldRegistryLocks) 
         auto other=gfx::canvas(2,2);gfx::close(other);
         auto temp=ui::create({D::Leaf,0,0,0,0,0});ui::close(temp);
         SDL_Event text{};text.text.type=SDL_TEXTINPUT;std::memcpy(text.text.text,"X",2);
-        worker_done=SDL_PushEvent(&text)==1;
+        worker_done=push_test_event(&text)==1;
     });
     start=Clock::now();result=ui::wait_window(t,window,1000);
     const auto elapsed=Clock::now()-start;
@@ -488,11 +535,11 @@ TEST(GraphicsSDL2ABI, IdleUiWaitPreservesFirstEventAndDoesNotHoldRegistryLocks) 
     result=ui::poll_window(t,window);EXPECT_EQ(ui::value(t,id),"X"); // first event processed exactly once
     ui::render(t,window);
     SDL_Event exposed{};exposed.window.type=SDL_WINDOWEVENT;exposed.window.event=SDL_WINDOWEVENT_EXPOSED;
-    ASSERT_EQ(SDL_PushEvent(&exposed),1);result=ui::wait_window(t,window,1000);
+    ASSERT_EQ(push_test_event(&exposed),1);result=ui::wait_window(t,window,1000);
     EXPECT_TRUE(result.exposed);EXPECT_FALSE(ui::render(t,window)); // present cached frame instead
     gfx::present(window);
     SDL_Event closed{};closed.window.type=SDL_WINDOWEVENT;closed.window.event=SDL_WINDOWEVENT_CLOSE;
-    ASSERT_EQ(SDL_PushEvent(&closed),1);result=ui::wait_window(t,window,1000);EXPECT_TRUE(result.quit);
+    ASSERT_EQ(push_test_event(&closed),1);result=ui::wait_window(t,window,1000);EXPECT_TRUE(result.quit);
 }
 
 TEST(GraphicsSDL2ABI, NativeUiWaitBuiltinsMatchInterpreterAndVM) {
@@ -509,7 +556,7 @@ TEST(GraphicsSDL2ABI, NativeUiWaitBuiltinsMatchInterpreterAndVM) {
     raven::Lexer lexer(source);raven::Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
     auto push=[](){SDL_Event text{};text.text.type=SDL_TEXTINPUT;std::memcpy(text.text.text,"R",2);
         SDL_Event expose{};expose.window.type=SDL_WINDOWEVENT;expose.window.event=SDL_WINDOWEVENT_RESTORED;
-        return SDL_PushEvent(&text)==1&&SDL_PushEvent(&expose)==1;};
+        return push_test_event(&text)==1&&push_test_event(&expose)==1;};
     ASSERT_TRUE(push());std::ostringstream ast;raven::Interpreter interp(ast);interp.interpret(statements);
     EXPECT_EQ(ast.str(),"false true R\n");
     ui::widget(t,id,{K::TextField,"",true,false});ASSERT_TRUE(push());
@@ -558,7 +605,7 @@ TEST(GraphicsSDL2ABI, PartialTextureUploadMatchesCanvasAndHandlesReset) {
     stats=gfx::present_stats(window);EXPECT_EQ(stats.full_uploads,1u);EXPECT_EQ(stats.partial_uploads,2u);EXPECT_EQ(stats.last_upload_pixels,1u);
     EXPECT_TRUE(ui::render(t,window)); // automatic canvas revision invalidation
     EXPECT_EQ(ui::stats(t).last_paint_pixels,9600u);gfx::present(window);verify();
-    SDL_Event reset{};reset.type=SDL_RENDER_DEVICE_RESET;ASSERT_EQ(SDL_PushEvent(&reset),1);
+    SDL_Event reset{};reset.type=SDL_RENDER_DEVICE_RESET;ASSERT_EQ(push_test_event(&reset),1);
     gfx::poll(window);gfx::present(window);verify();
     stats=gfx::present_stats(window);EXPECT_EQ(stats.full_uploads,3u);EXPECT_EQ(stats.last_upload_pixels,9600u);
     EXPECT_EQ(stats.uploaded_pixels,3u*9600+4800+1);
@@ -587,11 +634,11 @@ TEST(GraphicsSDL2ABI, OrderedSliderDragAndKeyboardRangeChanges) {
     ui::widget(t,id,{K::Slider,"Volume",true,false});ui::widget(t,p,{K::Progress,"Status",true,false});ui::layout(t,101,80);
     gfx::poll(window);gfx::ordered_ui_input(window,true);gfx::ordered_drag_input(window,true);gfx::text_input(window,true);ui::damage_repaint(t,true);
     SDL_Event click{};click.button.type=SDL_MOUSEBUTTONDOWN;click.button.button=SDL_BUTTON_LEFT;click.button.x=50;click.button.y=10;
-    ASSERT_EQ(SDL_PushEvent(&click),1);auto r=ui::poll_window(t,window);ASSERT_EQ(r.ui.changes.size(),1u);EXPECT_EQ(r.ui.changes[0].value,500);
+    ASSERT_EQ(push_test_event(&click),1);auto r=ui::poll_window(t,window);ASSERT_EQ(r.ui.changes.size(),1u);EXPECT_EQ(r.ui.changes[0].value,500);
     SDL_Event move{};move.motion.type=SDL_MOUSEMOTION;move.motion.state=SDL_BUTTON_LMASK;move.motion.x=92;move.motion.y=70;
     SDL_Event release{};release.button.type=SDL_MOUSEBUTTONUP;release.button.button=SDL_BUTTON_LEFT;release.button.x=92;release.button.y=70;
     SDL_Event left{};left.key.type=SDL_KEYDOWN;left.key.keysym.scancode=SDL_SCANCODE_LEFT;left.key.keysym.mod=KMOD_SHIFT;
-    ASSERT_EQ(SDL_PushEvent(&move),1);ASSERT_EQ(SDL_PushEvent(&release),1);ASSERT_EQ(SDL_PushEvent(&left),1);
+    ASSERT_EQ(push_test_event(&move),1);ASSERT_EQ(push_test_event(&release),1);ASSERT_EQ(push_test_event(&left),1);
     r=ui::poll_window(t,window);ASSERT_EQ(r.ui.changes.size(),2u);
     EXPECT_EQ(r.ui.changes[0].value,1000);EXPECT_EQ(r.ui.changes[1].value,900);EXPECT_EQ(ui::number(t,id),900);
     EXPECT_EQ(ui::number(t,p),0);EXPECT_TRUE(r.ui.activations.empty());
@@ -623,7 +670,7 @@ TEST(GraphicsSDL2ABI, NativeWheelIsOptInAndPreservesOrderedScrollCoordinates) {
     auto wheel=[](int amount,Uint32 direction,int x,int y,float precise=0.f){
         SDL_Event motion{};motion.motion.type=SDL_MOUSEMOTION;
         motion.motion.x=x;motion.motion.y=y;
-        if(SDL_PushEvent(&motion)!=1)return 0;
+        if(push_test_event(&motion)!=1)return 0;
         SDL_Event event{};event.wheel.type=SDL_MOUSEWHEEL;event.wheel.y=amount;
         event.wheel.direction=direction;
 #if SDL_VERSION_ATLEAST(2,0,18)
@@ -634,7 +681,7 @@ TEST(GraphicsSDL2ABI, NativeWheelIsOptInAndPreservesOrderedScrollCoordinates) {
 #if SDL_VERSION_ATLEAST(2,26,0)
         event.wheel.mouseX=x;event.wheel.mouseY=y;
 #endif
-        return SDL_PushEvent(&event);
+        return push_test_event(&event);
     };
     ASSERT_EQ(wheel(-1,SDL_MOUSEWHEEL_NORMAL,10,10),1);
     EXPECT_TRUE(gfx::poll(w).ui_events.empty());
@@ -677,7 +724,7 @@ TEST(GraphicsSDL2ABI, NativeWheelIsOptInAndPreservesOrderedScrollCoordinates) {
     ASSERT_EQ(wheel(-1,SDL_MOUSEWHEEL_NORMAL,10,10),1);
     SDL_Event press{};press.button.type=SDL_MOUSEBUTTONDOWN;press.button.button=SDL_BUTTON_LEFT;
     press.button.x=10;press.button.y=10;
-    ASSERT_EQ(SDL_PushEvent(&press),1);
+    ASSERT_EQ(push_test_event(&press),1);
     auto result=ui::poll_window(t,w);
     EXPECT_EQ(ui::scroll_info(t,0).offset,48);
     ASSERT_EQ(result.ui.activations.size(),1u);
@@ -704,11 +751,11 @@ TEST(GraphicsSDL2ABI, RetainedScrollbarNativeDragUsesOrderedPointerEvents) {
     move.motion.x=10;move.motion.y=100;
     SDL_Event release{};release.button.type=SDL_MOUSEBUTTONUP;release.button.button=SDL_BUTTON_LEFT;
     release.button.x=10;release.button.y=100;
-    ASSERT_EQ(SDL_PushEvent(&press),1);ASSERT_EQ(SDL_PushEvent(&move),1);ASSERT_EQ(SDL_PushEvent(&release),1);
+    ASSERT_EQ(push_test_event(&press),1);ASSERT_EQ(push_test_event(&move),1);ASSERT_EQ(push_test_event(&release),1);
     auto r=ui::poll_window(t,window);
     EXPECT_TRUE(r.ui.activations.empty());EXPECT_EQ(ui::scroll_info(t,0).offset,140);
     press.button.x=10;press.button.y=5;
-    ASSERT_EQ(SDL_PushEvent(&press),1);
+    ASSERT_EQ(push_test_event(&press),1);
     r=ui::poll_window(t,window);
     ASSERT_EQ(r.ui.activations.size(),1u);EXPECT_EQ(r.ui.activations[0].id,4u);
     EXPECT_TRUE(ui::render(t,window));gfx::present(window);
@@ -728,7 +775,7 @@ TEST(GraphicsSDL2ABI, NativeTabRevealsOffscreenFocusBeforeActivation) {
     ui::layout(t,80,30);gfx::poll(window);gfx::ordered_ui_input(window,true);
     SDL_Event tab{};tab.key.type=SDL_KEYDOWN;tab.key.keysym.scancode=SDL_SCANCODE_TAB;
     SDL_Event activate{};activate.key.type=SDL_KEYDOWN;activate.key.keysym.scancode=SDL_SCANCODE_RETURN;
-    ASSERT_EQ(SDL_PushEvent(&tab),1);ASSERT_EQ(SDL_PushEvent(&tab),1);ASSERT_EQ(SDL_PushEvent(&activate),1);
+    ASSERT_EQ(push_test_event(&tab),1);ASSERT_EQ(push_test_event(&tab),1);ASSERT_EQ(push_test_event(&activate),1);
     auto r=ui::poll_window(t,window);
     EXPECT_EQ(r.ui.focus,2u);EXPECT_EQ(ui::scroll_info(t,0).offset,30);
     ASSERT_EQ(r.ui.activations.size(),1u);EXPECT_EQ(r.ui.activations[0].id,2u);
@@ -754,11 +801,11 @@ TEST(GraphicsSDL2ABI, ResizableWindowRelayoutsBeforeOrderedSuffixAndRecreatesTex
     auto click=[](int x){
         SDL_Event event{};event.button.type=SDL_MOUSEBUTTONDOWN;
         event.button.button=SDL_BUTTON_LEFT;event.button.x=x;event.button.y=10;
-        return SDL_PushEvent(&event);
+        return push_test_event(&event);
     };
     auto marker=[](int w,int h){
         SDL_Event event{};event.window.type=SDL_WINDOWEVENT;event.window.event=SDL_WINDOWEVENT_SIZE_CHANGED;
-        event.window.data1=w;event.window.data2=h;return SDL_PushEvent(&event);
+        event.window.data1=w;event.window.data2=h;return push_test_event(&event);
     };
     ASSERT_EQ(click(20),1); // must never activate old geometry
     gfx::request_window_size(window,200,40);
@@ -826,7 +873,7 @@ TEST(GraphicsSDL2ABI, WindowResizeCapacityFailureAndRawSnapshotsAreBounded) {
     gfx::request_window_size(window,80,60);
     SDL_Event event{};event.button.type=SDL_MOUSEBUTTONDOWN;
     event.button.button=SDL_BUTTON_LEFT;event.button.x=10;event.button.y=10;
-    ASSERT_EQ(SDL_PushEvent(&event),1);
+    ASSERT_EQ(push_test_event(&event),1);
     auto result=gfx::poll(window);
     EXPECT_TRUE(result.resized);EXPECT_FALSE(result.resize_blocked);
     EXPECT_EQ(result.mouse_pressed,0u);EXPECT_EQ(result.width,80);EXPECT_EQ(result.height,60);
@@ -871,7 +918,7 @@ TEST(GraphicsSDL2ABI, SliderNavigationDoesNotRequireNativeTextInput) {
     auto s=ui::add(t,0,{D::Leaf,0,40,0,0,0}),f=ui::add(t,0,{D::Leaf,0,40,0,0,0});
     ui::widget(t,s,{K::Slider,"Volume",true,false});ui::widget(t,f,{K::TextField,"abc",true,false});ui::layout(t,100,80);
     gfx::poll(w);gfx::ordered_ui_input(w,true);gfx::text_input(w,false);ui::set_focus(t,s,false);
-    const auto key=[](SDL_Scancode code,Uint16 mod=0){SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=code;e.key.keysym.mod=mod;return SDL_PushEvent(&e);};
+    const auto key=[](SDL_Scancode code,Uint16 mod=0){SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=code;e.key.keysym.mod=mod;return push_test_event(&e);};
     ASSERT_EQ(key(SDL_SCANCODE_RIGHT),1);ASSERT_EQ(key(SDL_SCANCODE_UP),1);
     ASSERT_EQ(key(SDL_SCANCODE_PAGEUP),1);ASSERT_EQ(key(SDL_SCANCODE_LEFT,KMOD_SHIFT),1);
     ASSERT_EQ(key(SDL_SCANCODE_END),1);ASSERT_EQ(key(SDL_SCANCODE_PAGEDOWN),1);
@@ -902,11 +949,11 @@ TEST(GraphicsSDL2ABI, MultipleWindowsKeepOrderedInputAndLifecycleIsolated) {
     gfx::clear(a,{1,2,3});gfx::clear(b,{4,5,6});gfx::present(a);gfx::present(b);
     EXPECT_EQ(gfx::get_pixel(a,0,0).r,1);EXPECT_EQ(gfx::get_pixel(b,0,0).r,4);
     auto key=[](Uint32 id,SDL_Scancode code){
-        SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.windowID=id;e.key.keysym.scancode=code;return SDL_PushEvent(&e);
+        SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.windowID=id;e.key.keysym.scancode=code;return push_test_event(&e);
     };
     auto text=[](Uint32 id,const char* value){
         SDL_Event e{};e.text.type=SDL_TEXTINPUT;e.text.windowID=id;
-        std::strncpy(e.text.text,value,sizeof(e.text.text)-1);return SDL_PushEvent(&e);
+        std::strncpy(e.text.text,value,sizeof(e.text.text)-1);return push_test_event(&e);
     };
     auto has=[](const gfx::Input& in,std::string_view s){
         return std::any_of(in.ui_events.begin(),in.ui_events.end(),[&](const auto& e){return e.action==gfx::UiAction::Insert&&e.text==s;});
@@ -923,14 +970,14 @@ TEST(GraphicsSDL2ABI, MultipleWindowsKeepOrderedInputAndLifecycleIsolated) {
     aa=gfx::poll(a);EXPECT_TRUE(aa.ui_overflow);EXPECT_TRUE(aa.ui_events.empty());EXPECT_FALSE(gfx::key_pressed(a,"C"));
     ASSERT_EQ(key(id1,SDL_SCANCODE_D),1);aa=gfx::poll(a);EXPECT_FALSE(aa.ui_overflow);EXPECT_TRUE(gfx::key_pressed(a,"D"));
     SDL_Event close{};close.window.type=SDL_WINDOWEVENT;close.window.windowID=id1;close.window.event=SDL_WINDOWEVENT_CLOSE;
-    ASSERT_EQ(SDL_PushEvent(&close),1);
-    SDL_Event reset{};reset.type=SDL_RENDER_TARGETS_RESET;ASSERT_EQ(SDL_PushEvent(&reset),1);
+    ASSERT_EQ(push_test_event(&close),1);
+    SDL_Event reset{};reset.type=SDL_RENDER_TARGETS_RESET;ASSERT_EQ(push_test_event(&reset),1);
     bb=gfx::poll(b);aa=gfx::poll(a);EXPECT_FALSE(bb.quit);EXPECT_TRUE(aa.quit);EXPECT_TRUE(bb.exposed);EXPECT_TRUE(aa.exposed);
     gfx::present(a);gfx::present(b);EXPECT_EQ(gfx::present_stats(a).full_uploads,2u);EXPECT_EQ(gfx::present_stats(b).full_uploads,2u);
     ASSERT_EQ(text(id2,"after"),1);gfx::poll(a);windows.close(a);
     EXPECT_TRUE(has(gfx::poll(b),"after"));
     auto c=windows.open("Raven multi C",20,20);gfx::ordered_ui_input(c,true);gfx::poll(c);
-    SDL_Event quit{};quit.type=SDL_QUIT;ASSERT_EQ(SDL_PushEvent(&quit),1);EXPECT_TRUE(gfx::poll(c).quit);EXPECT_TRUE(gfx::poll(b).quit);
+    SDL_Event quit{};quit.type=SDL_QUIT;ASSERT_EQ(push_test_event(&quit),1);EXPECT_TRUE(gfx::poll(c).quit);EXPECT_TRUE(gfx::poll(b).quit);
     windows.close(c);windows.close(b);
     EXPECT_EQ(gfx::canvas_resources().count,0u);
     for(std::size_t i=0;i<gfx::max_graphics_windows;++i)windows.open("cap",10,10);
@@ -945,7 +992,7 @@ TEST(GraphicsSDL2ABI, RadioArrowNavigationWithAndWithoutTextInput) {
     auto a=ui::add(t,0,{D::Leaf,0,40,0,0,0}),b=ui::add(t,0,{D::Leaf,0,40,0,0,0});
     ui::widget(t,a,{K::Radio,"A",true,true});ui::widget(t,b,{K::Radio,"B",true,false});ui::layout(t,100,80);
     gfx::ordered_ui_input(w,true);gfx::poll(w);ui::set_focus(t,a,false);
-    auto key=[](SDL_Scancode code){SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=code;return SDL_PushEvent(&e);};
+    auto key=[](SDL_Scancode code){SDL_Event e{};e.key.type=SDL_KEYDOWN;e.key.keysym.scancode=code;return push_test_event(&e);};
     ASSERT_EQ(key(SDL_SCANCODE_RIGHT),1);auto r=ui::poll_window(t,w);EXPECT_EQ(r.ui.focus,b);EXPECT_TRUE(ui::checked(t,b));EXPECT_FALSE(ui::checked(t,a));
     gfx::text_input(w,true);ASSERT_EQ(key(SDL_SCANCODE_LEFT),1);r=ui::poll_window(t,w);EXPECT_EQ(r.ui.focus,a);EXPECT_TRUE(ui::checked(t,a));
 }
@@ -1034,7 +1081,7 @@ TEST(GraphicsSDL2ABI, VirtualGamepadsPreserveWindowEventsAndStableHotplugIdentit
     ASSERT_EQ(SDL_JoystickSetVirtualButton(joy,SDL_CONTROLLER_BUTTON_A,1),0);
     ASSERT_EQ(SDL_JoystickSetVirtualButton(joy,SDL_CONTROLLER_BUTTON_DPAD_RIGHT,1),0);
     SDL_Event key{};key.type=SDL_KEYDOWN;key.key.type=SDL_KEYDOWN;key.key.state=SDL_PRESSED;key.key.keysym.scancode=SDL_SCANCODE_SPACE;
-    ASSERT_EQ(SDL_PushEvent(&key),1);
+    ASSERT_EQ(push_test_event(&key),1);
     auto b=get(gfx::gamepads_poll(),first);
     constexpr std::uint32_t mask=(1u<<SDL_CONTROLLER_BUTTON_A)|(1u<<SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
     EXPECT_EQ(b.axes[0],-12345);EXPECT_EQ(b.axes[1],23456);

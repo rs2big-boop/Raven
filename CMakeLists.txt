@@ -236,23 +236,10 @@ target_compile_definitions(raven_core PRIVATE
 # transitive dependencies (e.g. zlib/zstd on some Unix distributions).
 # The out-of-process C++ backend does not inherit CMake's link interface.
 # Preserve the configured library order, using the compiler driver's syntax.
+include(cmake/RavenNativeCryptoDependencies.cmake)
 set(RAVEN_NATIVE_CRYPTO_DEPENDENCY_ARGS "")
 if(UNIX)
-    foreach(dep IN LISTS OPENSSL_CRYPTO_LIBRARIES)
-        if(dep STREQUAL OPENSSL_CRYPTO_LIBRARY OR dep STREQUAL "OpenSSL::Crypto" OR dep IN_LIST CMAKE_DL_LIBS)
-            continue()
-        endif()
-        if(IS_ABSOLUTE "${dep}" OR dep MATCHES "^-")
-            set(arg "${dep}")
-        elseif(dep MATCHES "^[A-Za-z0-9_.+-]+$")
-            set(arg "-l${dep}")
-        else()
-            continue()
-        endif()
-        string(REPLACE "\\" "\\\\" arg "${arg}")
-        string(REPLACE "\"" "\\\"" arg "${arg}")
-        string(APPEND RAVEN_NATIVE_CRYPTO_DEPENDENCY_ARGS "    \"${arg}\",\n")
-    endforeach()
+    raven_native_crypto_dependencies(RAVEN_NATIVE_CRYPTO_DEPENDENCY_ARGS)
 endif()
 # Dynamic loading is a core dependency, independent of how Crypto is
 # linked or whether the caller supplied an alternate Crypto library.
@@ -349,6 +336,8 @@ endif()
 if(RAVEN_BUILD_TESTS)
     include(GoogleTest)
     enable_testing()
+    add_test(NAME CLI.NativeCryptoDependencyArgs
+        COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/native_crypto_dependencies.cmake)
     add_test(NAME CLI.BuildPathsWithSpaces
         COMMAND ${CMAKE_COMMAND}
             -DRAVEN=$<TARGET_FILE:raven>
@@ -455,9 +444,20 @@ if(RAVEN_BUILD_TESTS)
         target_link_libraries(ui_native_poll_bench PRIVATE raven_core SDL2::SDL2)
         add_executable(graphics_sdl2_abi_tests tests/graphics/sdl2_abi_tests.cpp)
         target_link_libraries(graphics_sdl2_abi_tests PRIVATE raven_core GTest::gtest_main SDL2::SDL2)
+        # Optional SDL3 headers for SDL2-compat synthetic input tests.
+        # SDL3 symbols are resolved from the exact shared library at runtime;
+        # do not link SDL2 and SDL3 implementations of the same C symbols.
+        find_package(SDL3 3.2.12 CONFIG QUIET)
+        set(sdl3_test_env "")
+        if(TARGET SDL3::Headers AND TARGET SDL3::SDL3-shared)
+            target_sources(graphics_sdl2_abi_tests PRIVATE tests/graphics/sdl3_event_inject.cpp)
+            target_compile_definitions(graphics_sdl2_abi_tests PRIVATE RAVEN_TEST_SDL3_INJECTOR)
+            target_link_libraries(graphics_sdl2_abi_tests PRIVATE SDL3::Headers ${CMAKE_DL_LIBS})
+            set(sdl3_test_env ";RAVEN_TEST_SDL3_LIBRARY=$<TARGET_FILE:SDL3::SDL3-shared>")
+        endif()
         add_test(NAME Graphics.SDL2HeaderABI COMMAND graphics_sdl2_abi_tests)
         set_tests_properties(Graphics.SDL2HeaderABI PROPERTIES
-            ENVIRONMENT "SDL_AUDIODRIVER=dummy;SDL_VIDEODRIVER=dummy;SDL_RENDER_DRIVER=software;RAVEN_SDL2_LIBRARY=$<TARGET_FILE:SDL2::SDL2>")
+            ENVIRONMENT "SDL_AUDIODRIVER=dummy;SDL_VIDEODRIVER=dummy;SDL_RENDER_DRIVER=software;RAVEN_SDL2_LIBRARY=$<TARGET_FILE:SDL2::SDL2>${sdl3_test_env}")
     endif()
 
     add_executable(physics_tests tests/physics/physics_tests.cpp)

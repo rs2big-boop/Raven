@@ -1,6 +1,10 @@
 #include "raven/runtime/gzip_codec.hpp"
 #include <algorithm>
 #include <bit>
+#include <cerrno>
+#include <cfenv>
+#include <iomanip>
+#include "raven/runtime/decimal_parse.hpp"
 #include <locale>
 #include "raven/runtime/json_codec.hpp"
 #include "raven/runtime/csv_codec.hpp"
@@ -2614,6 +2618,73 @@ TEST(InterpreterTest, HexAndBase64WrappersUseSharedBinaryCodecs) {
     )"),"00ff526176656e AP9SYXZlbg==\ntrue true\n");
 }
 
+TEST(InterpreterTest, DecimalFallbackPreservesFiniteRoundingAndStrictGrammar) {
+    // Exercise the compatibility path directly even when the standard
+    // library has a working floating-point from_chars implementation.
+    struct CommaPunctuation:std::numpunct<char>{char do_decimal_point()const override{return ',';}};
+    struct RestoreLocale{std::locale old;~RestoreLocale(){std::locale::global(old);}};
+    RestoreLocale restore{std::locale()};
+    std::locale::global(std::locale(std::locale::classic(),new CommaPunctuation));
+    const auto compare=[](std::string_view text,double expected){
+        const int old_errno=errno;
+        errno=EDOM;
+        const auto actual=detail::parse_decimal_fallback(text);
+        const int after=errno;
+        errno=old_errno;
+#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
+        EXPECT_EQ(after,EDOM)<<text;
+#else
+        (void)after;
+#endif
+        ASSERT_TRUE(actual.has_value())<<text;
+        EXPECT_EQ(std::bit_cast<std::uint64_t>(*actual),std::bit_cast<std::uint64_t>(expected))<<text;
+    };
+    const double tiny=std::numeric_limits<double>::denorm_min();
+    compare("5e-324",tiny);
+    compare("-5e-324",-tiny);
+    compare("2e-324",0.0);
+    compare("-2e-324",-0.0);
+    compare("3e-324",tiny);
+    compare("1e-323",tiny*2);
+    compare("1e-9999",0.0);
+    compare("-1e-9999",-0.0);
+    compare("-0.0",-0.0);
+    compare("+0.0",0.0);
+    compare("+.5",0.5);
+    compare("1.",1.0);
+    compare("1.25E-2",0.0125);
+    compare("0.12345678901234567",0.12345678901234567);
+    compare("1.7976931348623157e308",std::numeric_limits<double>::max());
+    for(const auto* invalid:{""," "," .5",".5 ","\t1","1\n","+","-",".","1e","1e+",
+                            "1e+-2","--1","+-1","1_2","1,25","1junk","0x1p0","nan",
+                            "inf","-Infinity","1.7976931348623159e308","-1e9999"})
+        EXPECT_FALSE(detail::parse_decimal_fallback(invalid).has_value())<<invalid;
+    EXPECT_FALSE(detail::parse_decimal_fallback(std::string_view("1\0junk",6)).has_value());
+
+    std::mt19937_64 rng(18273);
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text<<std::setprecision(std::numeric_limits<double>::max_digits10);
+    for(int i=0;i<2000;++i){
+        const auto value=std::bit_cast<double>(rng());
+        if(!std::isfinite(value))continue;
+        text.str("");
+        text.clear();
+        text<<value;
+        compare(text.str(),value);
+    }
+#if defined(FE_TOWARDZERO)
+    struct RestoreRounding{int old=std::fegetround();~RestoreRounding(){if(old!=-1)std::fesetround(old);}};
+    RestoreRounding rounding;
+    if(rounding.old!=-1&&std::fesetround(FE_TOWARDZERO)==0){
+        EXPECT_FALSE(detail::parse_decimal_fallback("1e9999").has_value());
+        EXPECT_FALSE(detail::parse_decimal_fallback("-1e9999").has_value());
+        compare("1e-9999",0.0);
+        compare("-1e-9999",-0.0);
+    }
+#endif
+}
+
 TEST(InterpreterTest, DecimalLiteralsArePreciseFiniteAndLocaleIndependent) {
     struct CommaPunctuation:std::numpunct<char>{char do_decimal_point()const override{return ',';}};
     struct RestoreLocale{std::locale old;~RestoreLocale(){std::locale::global(old);}};
@@ -2946,7 +3017,7 @@ TEST(InterpreterTest, ChannelQueuesRootCyclicPayloadsAndReleaseOnlyClosedDrained
 }
 
 TEST(InterpreterTest, ChannelBlockedMutatorsPermitCollectionAndPreserveQueuedAndPendingValues) {
-    using concurrency::ChannelManager;
+    using raven::concurrency::ChannelManager;
     struct Registration{
         Registration(){SafepointManager::instance().register_thread();}
         ~Registration(){SafepointManager::instance().unregister_thread();}
@@ -3042,7 +3113,7 @@ TEST(InterpreterTest, GcReclaimsInterpretedClosureOnlyRecursiveMutualAndAsyncCyc
     gc::GCRegistry::instance().collect();
     EXPECT_FALSE(f.expired());EXPECT_FALSE(g.expired());EXPECT_FALSE(h.expired());EXPECT_FALSE(only.expired());EXPECT_FALSE(klass.expired());
     run("println(f(5));println(type(g()()));let result=h();println(await result);chan_release(result);println(only());println(klass().value());");
-    concurrency::SpawnRegistry::instance().join_all(-1);
+    raven::concurrency::SpawnRegistry::instance().join_all(-1);
     EXPECT_EQ(out.str(),"120\nfunction\n1\n14\n42\n");
     run("f=nil;g=nil;h=nil;only=nil;klass=nil;");
     gc::GCRegistry::instance().collect();
@@ -3100,12 +3171,12 @@ TEST(InterpreterTest, AutomaticCollectionReclaimsWeakUnreachableClosureAndArrayA
         let a=make_async(512);let b=make_async(512);println(await a,await b);
         chan_release(a);chan_release(b);gc_auto(false,64);
     )RVN");
-    concurrency::SpawnRegistry::instance().join_all(-1);
+    raven::concurrency::SpawnRegistry::instance().join_all(-1);
     EXPECT_EQ(out.str(),"1 1\n");EXPECT_GT(registry.stats().total_collections,before+5);
 }
 
 TEST(InterpreterTest, BackgroundWorkersLeaseOwnedGlobalEnvironmentUntilLastTaskExits) {
-    using concurrency::ChannelManager;using concurrency::SpawnRegistry;
+    using raven::concurrency::ChannelManager;using raven::concurrency::SpawnRegistry;
     auto& manager=ChannelManager::instance();auto& registry=gc::GCRegistry::instance();
     const auto read=[](Interpreter& interp,const char* name){return interp.globals()->get(Token{TokenType::Identifier,name,0,0});};
     auto receive=[&](int64_t id){auto channel=manager.get_channel(id);if(!channel)return Value();
@@ -3156,7 +3227,7 @@ TEST(InterpreterTest, BulkArrayReserveAndExtendValidateAndLockSharedStorage){
     Value big(std::make_shared<std::vector<Value>>(1000000,Value(1)));EXPECT_THROW(array_extend(big,b),RuntimeError);EXPECT_EQ(length(big).as_number(),1000000);
     auto shared=Value(std::make_shared<std::vector<Value>>()),chunk=Value(std::make_shared<std::vector<Value>>(100,Value(7)));std::vector<std::thread> threads;
     for(int i=0;i<4;++i)threads.emplace_back([&]{for(int j=0;j<100;++j)array_extend(shared,chunk);});for(auto& t:threads)t.join();EXPECT_EQ(length(shared).as_number(),40000);for(const auto& v:*shared.as_array())ASSERT_EQ(v.as_number(),7);
-    std::vector<Value> holders;Value x(std::make_shared<std::vector<Value>>());auto* mutex=&concurrency::ContainerLock::get_mutex(x.as_array().get());for(int i=0;i<10000;i++){holders.emplace_back(std::make_shared<std::vector<Value>>());if(&concurrency::ContainerLock::get_mutex(holders.back().as_array().get())==mutex){array_push(holders.back(),Value(42));EXPECT_EQ(array_extend(x,holders.back()).as_number(),1);break;}}EXPECT_EQ(length(x).as_number(),1);
+    std::vector<Value> holders;Value x(std::make_shared<std::vector<Value>>());auto* mutex=&raven::concurrency::ContainerLock::get_mutex(x.as_array().get());for(int i=0;i<10000;i++){holders.emplace_back(std::make_shared<std::vector<Value>>());if(&raven::concurrency::ContainerLock::get_mutex(holders.back().as_array().get())==mutex){array_push(holders.back(),Value(42));EXPECT_EQ(array_extend(x,holders.back()).as_number(),1);break;}}EXPECT_EQ(length(x).as_number(),1);
 }
 
 TEST(InterpreterTest, SourceBundleFindsInstalledPackageFromNestedEntry) {

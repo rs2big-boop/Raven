@@ -1636,8 +1636,8 @@ TEST(DifferentialTest, CollectionConversionsReadCoherentSharedInputs){
     Value outer(std::make_shared<std::vector<Value>>(1,Value(pair))),m(map);
     std::atomic<bool> wrong=false;
     std::jthread writer([&]{for(int i=1;i<=4000;++i){
-        {std::lock_guard lock(concurrency::ContainerLock::get_mutex(map.get()));for(auto& [_,v]:*map)v=Value(i);}
-        {std::lock_guard lock(concurrency::ContainerLock::get_mutex(pair.get()));(*pair)[0]=Value(std::to_string(i));(*pair)[1]=Value(i);}
+        {std::lock_guard lock(raven::concurrency::ContainerLock::get_mutex(map.get()));for(auto& [_,v]:*map)v=Value(i);}
+        {std::lock_guard lock(raven::concurrency::ContainerLock::get_mutex(pair.get()));(*pair)[0]=Value(std::to_string(i));(*pair)[1]=Value(i);}
     }});
     for(int i=0;i<1000;++i){
         auto rows=invoke("array",m).as_array();if(rows->size()!=32){wrong=true;continue;}
@@ -1715,7 +1715,7 @@ TEST(DifferentialTest, DotenvFormatSnapshotsBeforeStringification){
     for(int i=0;i<24;++i)(*map)["K"+std::to_string(i)]=Value(0);
     Value input(map);std::atomic<bool> wrong=false;
     std::jthread writer([&]{for(int i=1;i<=6000;++i){
-        std::lock_guard lock(concurrency::ContainerLock::get_mutex(map.get()));
+        std::lock_guard lock(raven::concurrency::ContainerLock::get_mutex(map.get()));
         for(auto& [_,value]:*map)value=Value(i);
     }});
     for(int i=0;i<1000;++i){

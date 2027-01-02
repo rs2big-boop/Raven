@@ -4956,9 +4956,9 @@ TEST(GraphicsTest, GeometryInputSnapshotsConcurrentVectorsAndRejectsMalformedBat
     std::jthread writer([&](std::stop_token token){
         while(!go.load(std::memory_order_acquire)&&!token.stop_requested())std::this_thread::yield();
         int n=1;while(!stop.load(std::memory_order_acquire)&&!token.stop_requested()){
-            {std::lock_guard lock(concurrency::ContainerLock::get_mutex(point_data.get()));
+            {std::lock_guard lock(raven::concurrency::ContainerLock::get_mutex(point_data.get()));
              n=n==1?2:1;for(auto& v:*point_data)v=Value(n);}
-            {std::lock_guard lock(concurrency::ContainerLock::get_mutex(point_list.get()));
+            {std::lock_guard lock(raven::concurrency::ContainerLock::get_mutex(point_list.get()));
              point_list->push_back(point);point_list->pop_back();}
         }
     });
