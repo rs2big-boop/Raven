@@ -742,8 +742,10 @@ The `stdlib/graphics` helpers `graphics_ui_virtual_list`,
 `graphics_ui_virtual_activation(list,node)` manage a reusable button-row pool.
 The binder receives `(tree,slot,logical_index)` and updates the row data;
 force a refresh if data changes without scrolling. A too-small pool reports
-an error instead of silently leaving rows unbound; a failed binder disables
-all slots and can be retried. Binders update row data without polling input.
+an error instead of silently leaving rows unbound; a failed binder or a
+viewport resize exceeding the pool capacity disables all slots and
+invalidates the cached binding. Resize to a supported viewport or rebuild
+with a larger pool, then refresh before accepting input. Binders update row data without polling input.
 Consume activation events before refresh, as in the window example.
 For keyboard navigation or programmatic selection, call
 `gfx_ui_virtual_scroll_to(tree,column,index,alignment)` (or

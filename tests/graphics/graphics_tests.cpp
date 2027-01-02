@@ -6549,3 +6549,31 @@ println(graphics_ui_choice_value(c),graphics_ui_choice_value(c2));gfx_ui_close(t
     std::ostringstream out;Interpreter interpreter(out);interpreter.interpret(stmts);
     EXPECT_EQ(out.str(),"High C\n");
 }
+
+TEST(GraphicsTest, VirtualListOversizedViewportDisablesStaleRowsAndRecovers) {
+    const std::string source=R"RVN(
+import "stdlib/graphics";
+let t=gfx_ui_create(["column",0,0,0,0,0]);let l=graphics_ui_virtual_list(t,0,1000000,20,4);
+let calls=0;
+fn bind(tree,slot,index){calls+=1;assert(graphics_ui_virtual_activation(l,slot)==index,"logical index");gfx_ui_widget(tree,slot,["button",str(index),index!=999998,false]);}
+gfx_ui_layout(t,120,60);
+assert(graphics_ui_virtual_refresh(l,bind),"first");assert(calls==4,"initial binds");
+gfx_ui_set_scroll(t,0,2000);graphics_ui_virtual_refresh(l,bind);
+assert(calls==8&&l.first==100,"scroll binds");
+gfx_ui_layout(t,120,120);let caught=false;
+try{graphics_ui_virtual_refresh(l,bind);}catch(e){caught=true;}
+assert(caught&&l.first==-1,"too small invalidates");
+for slot in l.slots{assert(!gfx_ui_enabled(t,slot),"disable stale");}
+let e=gfx_ui_dispatch_events(t,{"mouse_x":5,"mouse_y":5,"ui_events":[[7,5,5,""]]});
+assert(len(e.activations)==0,"no stale activation");
+gfx_ui_layout(t,120,60);assert(graphics_ui_virtual_refresh(l,bind)&&calls==12,"recovery");
+assert(graphics_ui_virtual_focus(l,999999,bind,"end"),"focus last");
+assert(graphics_ui_virtual_focused_index(l)==999999,"focus mapping");
+assert(!graphics_ui_virtual_focus(l,999998,bind,"end"),"disabled logical row");
+println(caught,gfx_ui_stats(t).nodes,graphics_ui_virtual_focused_index(l),calls);gfx_ui_close(t);
+
+    )RVN";
+    Lexer lexer(source);Parser parser(lexer.tokenize());auto statements=parser.parse();ASSERT_FALSE(parser.has_error());
+    std::ostringstream out;Interpreter interp(out);interp.interpret(statements);
+    EXPECT_EQ(out.str(),"true 5 -1 19\n");
+}

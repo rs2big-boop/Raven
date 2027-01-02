@@ -172,14 +172,21 @@ fn graphics_ui_virtual_list(tree,column,count,row_height,pool_size) {
 fn graphics_ui_virtual_refresh(list,bind_row,force=false) {
     assert(type(bind_row)=="function","Virtual row binder must be a function");
     let rows=gfx_ui_virtual_range(list.tree,list.column);
-    assert(rows[1]-rows[0]<=len(list.slots),"Virtual row pool is too small for the viewport");
+    if rows[1]-rows[0]>len(list.slots) {
+        // A resize can invalidate a previously sufficient pool. Do not
+        // leave old rows interactive when the caller catches this error.
+        list.first=-1;
+        for slot in list.slots {gfx_ui_set_enabled(list.tree,slot,false);}
+        panic("Virtual row pool is too small for the viewport");
+    }
     if(!force&&list.first==rows[0]){return false;}
     // Rebinding changes logical index but not data; bind every active slot
     // before the next event poll/render. If binding throws, leave first
     // invalid so that callers can retry the complete refresh.
+    list.first=-1;
     for slot in list.slots {gfx_ui_set_enabled(list.tree,slot,false);}
-    gfx_ui_virtual_start(list.tree,list.column,rows[0]);
     try {
+        gfx_ui_virtual_start(list.tree,list.column,rows[0]);
         for slot in list.slots {
             let index=gfx_ui_virtual_index(list.tree,list.column,slot);
             if index>=0 {
